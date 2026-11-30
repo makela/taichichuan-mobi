@@ -86,6 +86,11 @@ that requires another opens when that one is finished. Practices are open to
 members at once, or once a given lesson is passed. `/account` has logging out
 and deleting the account.
 
+Guests, listed by email address in the file `GUESTS_FILE`, have every lesson
+open, free, as members. Before the launch, `PREVIEW` lets only them register:
+others are answered as usual but get no email, the pages don't offer
+registering, and the lessons are shown only to those logged in.
+
 Memberships are Stripe subscriptions, monthly or yearly. The account page sends
 members to Stripe's checkout page to pay, and to Stripe's customer portal to
 change or cancel; the membership lasts until the end of the paid period (plus a

@@ -47,6 +47,11 @@ pub struct Members {
     dev: bool,
     /// Payments; without them, memberships can't be bought.
     stripe: Option<Stripe>,
+    /// Addresses whose accounts have every lesson open, free, as members.
+    guests: HashSet<String>,
+    /// Before the launch: only guests may register, and the lessons are
+    /// shown only to those logged in.
+    preview: bool,
 }
 
 impl Members {
@@ -139,8 +144,13 @@ impl Members {
                 Some(stripe)
             }
         };
+        let guests = guests_from(setting("GUESTS_FILE"))?;
+        let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
+        tracing::info!(guests = guests.len(), preview, "Guests read");
         Ok(Self {
             stripe,
+            guests,
+            preview,
             course,
             accounts: Accounts::new(pool),
             mailer,
@@ -149,6 +159,31 @@ impl Members {
             dev,
         })
     }
+}
+
+/// The guests in the file `GUESTS_FILE`, if set.
+fn guests_from(file: Option<String>) -> Result<HashSet<String>, String> {
+    let Some(file) = file else {
+        return Ok(HashSet::new());
+    };
+    std::fs::read_to_string(&file)
+        .map_err(|error| error.to_string())
+        .and_then(|text| read_guests(&text))
+        .map_err(|error| format!("GUESTS_FILE {file}: {error}"))
+}
+
+/// The guests' addresses in `text`, one per line, in lower case as they are
+/// compared; empty lines and lines starting with # are skipped.
+fn read_guests(text: &str) -> Result<HashSet<String>, String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            accounts::parse_email(line)
+                .map(|email| email.to_lowercase())
+                .ok_or(format!("not an email address: {line}"))
+        })
+        .collect()
 }
 
 pub fn router(members: Arc<Members>) -> Router {
@@ -238,6 +273,8 @@ struct Visit {
     user: Option<User>,
     /// The secret in the session cookie, if one was sent.
     session: Option<String>,
+    /// Before the launch, see `Members::preview`.
+    preview: bool,
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -269,6 +306,7 @@ impl Members {
             t: Translations::for_language(language),
             user,
             session,
+            preview: self.preview,
         })
     }
 
@@ -312,6 +350,8 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
                     a href=(href("/lessons", language)) { (t.lessons_title) }
                     " · "
                     a href=(href("/account", language)) { (t.account_title) }
+                } @else if visit.preview {
+                    a href=(href("/login", language)) { (t.login_title) }
                 } @else {
                     a href=(href("/login", language)) { (t.login_title) }
                     " · "
@@ -386,11 +426,18 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
         &html! {
             h2 { (title) }
             p { (intro) }
+            @if visit.preview && kind == LinkKind::Register {
+                p { (t.preview_note) }
+            }
             @if let Some(error) = error {
                 p.error role="alert" { (error) }
             }
             (email_form(t, language, kind, email))
-            p { (other) }
+            // Before the launch, registering isn't offered to those who
+            // came to log in.
+            @if !(visit.preview && kind == LinkKind::Login) {
+                p { (other) }
+            }
         },
     )
 }
@@ -476,11 +523,19 @@ async fn send_link(
         )
             .into_response());
     };
-    if let Some(token) = members
-        .accounts
-        .new_link(&email, language, kind, Utc::now())
-        .await?
-    {
+    // Before the launch, others are answered the same, but get no email,
+    // so the answer tells nobody who is a guest.
+    let invited = !members.preview || kind == LinkKind::Login || members.is_guest_email(&email);
+    let token = if invited {
+        members
+            .accounts
+            .new_link(&email, language, kind, Utc::now())
+            .await?
+    } else {
+        tracing::info!("A registration before the launch, not by a guest");
+        None
+    };
+    if let Some(token) = token {
         let link = format!(
             "{}/login/confirm?token={token}&lang={}",
             members.site_url,
@@ -636,8 +691,10 @@ async fn account_page(
     };
     let (language, t) = (visit.language, &visit.t);
     let member = user.is_member(Utc::now());
+    let guest = members.is_guest(user);
     let membership = match (&user.member_until, member) {
         (Some(until), true) => t.member_until.replace("{date}", &date(until, language)),
+        _ if guest => t.guest_member.to_string(),
         _ => t.not_member.to_string(),
     };
     Ok((
@@ -659,7 +716,7 @@ async fn account_page(
                         form.email-form method="post" action=(href("/membership/manage", language)) {
                             button type="submit" { (t.manage_membership) }
                         }
-                    } @else if !member {
+                    } @else if !member && !guest {
                         p { (t.membership_intro) }
                         form.email-form method="post" action=(href("/membership/checkout", language)) {
                             label.checkbox {
@@ -951,7 +1008,7 @@ async fn checkout(
         "yearly" => &stripe.yearly,
         _ => return Ok(redirect("/account", language)),
     };
-    if user.is_member(Utc::now()) || form.withdrawal.as_deref() != Some("yes") {
+    if members.is_member(user) || form.withdrawal.as_deref() != Some("yes") {
         return Ok(redirect("/account", language));
     }
     match stripe
@@ -1230,9 +1287,23 @@ impl Members {
             return Ok(None);
         };
         Ok(Some(Progress {
-            member: user.is_member(Utc::now()),
+            member: self.is_member(user),
             completed: self.accounts.completed(user.id).await?,
         }))
+    }
+
+    fn is_guest(&self, user: &User) -> bool {
+        self.is_guest_email(&user.email)
+    }
+
+    fn is_guest_email(&self, email: &str) -> bool {
+        self.guests.contains(&email.to_lowercase())
+    }
+
+    /// Whether `user` may open the members' lessons: by a paid membership,
+    /// or as a guest.
+    fn is_member(&self, user: &User) -> bool {
+        user.is_member(Utc::now()) || self.is_guest(user)
     }
 
     fn access(&self, id: LessonId, progress: Option<&Progress>) -> Access {
@@ -1334,6 +1405,9 @@ async fn course_page(
     headers: HeaderMap,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
+    if visit.preview && visit.user.is_none() {
+        return Ok(redirect("/login", visit.language));
+    }
     let progress = members.progress(&visit).await?;
     let (language, t) = (visit.language, &visit.t);
     let status = |position: usize, set: &Set| -> Markup {
@@ -1393,6 +1467,9 @@ async fn set_page(
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
+    if visit.preview && visit.user.is_none() {
+        return Ok(redirect("/login", language));
+    }
     let Some((position, set)) = members.course.find_set(&set_slug) else {
         return Ok(not_found(language));
     };
@@ -1657,6 +1734,8 @@ mod tests {
             site_url: "https://example.test".to_string(),
             dev,
             stripe,
+            guests: HashSet::new(),
+            preview: false,
         }))
     }
 
@@ -1785,6 +1864,100 @@ mod tests {
             assert_eq!(reply.location(), "/lessons?lang=en");
             Ok(reply.session().ok_or("no session cookie")?)
         }
+    }
+
+    /// A site before the launch, with ann@example.fi as the only guest.
+    async fn preview_site() -> Result<Site, Box<dyn std::error::Error>> {
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
+        members.guests = read_guests("# Friends\n\nAnn@Example.fi\n")?;
+        members.preview = true;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        Ok(Site {
+            app,
+            members,
+            outbox,
+        })
+    }
+
+    #[test]
+    fn guests_are_read_one_address_per_line() {
+        assert_eq!(
+            read_guests("ann@example.fi\n  # a note\n\n BOB@example.fi \n"),
+            Ok(HashSet::from([
+                "ann@example.fi".to_string(),
+                "bob@example.fi".to_string()
+            ]))
+        );
+        assert!(read_guests("ann@example.fi\nnot an address\n").is_err());
+    }
+
+    #[tokio::test]
+    async fn before_the_launch_only_guests_register_and_see_the_lessons() -> TestResult {
+        let site = preview_site().await?;
+
+        // Visitors see nothing of the course, and aren't offered registering.
+        for uri in ["/lessons?lang=en", "/lessons/slow-set?lang=en"] {
+            let reply = site.get(uri, None).await?;
+            assert_eq!(reply.location(), "/login?lang=en", "{uri}");
+        }
+        let reply = site.get("/login?lang=en", None).await?;
+        assert!(!reply.body.contains(r#"href="/register?lang=en""#));
+        let reply = site.get("/register?lang=en", None).await?;
+        assert!(
+            reply
+                .body
+                .contains("The lessons are open only to invited guests for now.")
+        );
+
+        // Others are told the same as guests, but get no email.
+        let reply = site
+            .post(
+                "/register?lang=en",
+                None,
+                "email=bob%40example.fi&terms=yes",
+            )
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(
+            reply
+                .body
+                .contains("A link to finish registering is on its way")
+        );
+        assert_eq!(site.sent_tokens().await.len(), 0);
+
+        // A guest registers, and has the members' lessons open, free.
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        assert!(!user.is_member(Utc::now()));
+        site.members
+            .accounts
+            .complete(user.id, "slow-set/opening", Utc::now())
+            .await?;
+        let reply = site
+            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(reply.body.contains("Hook the hand"));
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains("You are a guest: all the lessons are open to you, free.")
+        );
+        Ok(())
     }
 
     /// An account unused for nearly two years gets one warning, and is

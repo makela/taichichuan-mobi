@@ -18,6 +18,10 @@
 #         monthlyPrice = "price_...";
 #         yearlyPrice = "price_...";
 #       };
+#       # Friends with every lesson open, free; with preview, only they can
+#       # register, before the launch.
+#       guestsFile = "/var/lib/secrets/taichichuan-mobi/guests";
+#       preview = true;
 #     };
 #     test = {
 #       package = pkgs.callPackage /srv/taichichuan-mobi-test/nix/package.nix { };
@@ -97,6 +101,26 @@ let
           '';
         };
 
+        guestsFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "/var/lib/secrets/taichichuan-mobi/guests";
+          description = ''
+            File with guests' email addresses, one per line (# starts a
+            comment). Their accounts have every lesson open, free, as
+            members. Read when the service starts: restart it after a change.
+          '';
+        };
+
+        preview = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Before the launch: only the guests in guestsFile can register,
+            and the lessons are shown only to those logged in.
+          '';
+        };
+
         mailFrom = lib.mkOption {
           type = lib.types.str;
           default = "Taiji-Timo <taichitimo@gmail.com>";
@@ -173,6 +197,7 @@ let
     let
       members = instance.contentDir != null;
       smtpPassword = members && instance.smtp.passwordFile != null;
+      guests = members && instance.guestsFile != null;
       stripe = members && instance.stripe.secretKeyFile != null;
     in
     lib.nameValuePair "taichichuan-mobi-${name}" {
@@ -200,6 +225,12 @@ let
       }
       // lib.optionalAttrs (members && instance.smtp.user != null) {
         SMTP_USER = instance.smtp.user;
+      }
+      // lib.optionalAttrs members {
+        PREVIEW = if instance.preview then "true" else "false";
+      }
+      // lib.optionalAttrs guests {
+        GUESTS_FILE = "%d/guests";
       }
       // lib.optionalAttrs smtpPassword {
         # %d is the service's credentials directory, see LoadCredential.
@@ -258,6 +289,7 @@ let
         SupplementaryGroups = [ "taichichuan-mobi" ];
         LoadCredential =
           lib.optional smtpPassword "smtp-password:${instance.smtp.passwordFile}"
+          ++ lib.optional guests "guests:${instance.guestsFile}"
           ++ lib.optionals stripe [
             "stripe-secret-key:${instance.stripe.secretKeyFile}"
             "stripe-webhook-secret:${instance.stripe.webhookSecretFile}"
@@ -291,6 +323,10 @@ let
             stripe.webhookSecretFile != null && stripe.monthlyPrice != null && stripe.yearlyPrice != null
           );
         message = "${option}.stripe: a secretKeyFile needs webhookSecretFile, monthlyPrice and yearlyPrice.";
+      }
+      {
+        assertion = (instance.guestsFile == null && !instance.preview) || instance.contentDir != null;
+        message = "${option}: guestsFile and preview are for the members' pages, which need contentDir.";
       }
       {
         assertion = stripe.secretKeyFile == null || instance.contentDir != null;

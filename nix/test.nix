@@ -1,6 +1,6 @@
 # Runs nix/module.nix in a NixOS virtual machine: two instances start, serve
 # the page with their own addresses, and the sandbox holds. A third has the
-# test course: a member registers, logs in with the emailed link and opens a
+# test course: a guest registers, logs in with the emailed link and opens a
 # lesson and its video. Run with
 # `nix flake check` or `nix build .#checks.x86_64-linux.module -L`.
 { pkgs, self }:
@@ -19,6 +19,7 @@
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         port = 3103;
         contentDir = "/srv/course";
+        guestsFile = "${pkgs.writeText "guests" "# Friends\nann@example.fi\n"}";
         # The local stand-in below, which logs the emails.
         smtp = {
           host = "127.0.0.1";
@@ -81,7 +82,7 @@
         machine.succeed("curl -sf -o /dev/null http://127.0.0.1:3100/favicon.ico")
         machine.succeed("test \"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/missing)\" = 404")
 
-    with subtest("members register, log in by email and open lessons"):
+    with subtest("guests register, log in by email and open lessons"):
         machine.wait_for_unit("taichichuan-mobi-members.service")
         machine.wait_for_open_port(2525)
         machine.wait_for_open_port(3103)
@@ -100,6 +101,7 @@
         session = cookie.group(1)
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep -q 'Stand still'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/video?lang=en' | grep -q 'not a real video'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep -q 'You are a guest'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.
         machine.fail(f"journalctl -b --no-pager -u taichichuan-mobi-members | grep -q {token.group(1)}")
