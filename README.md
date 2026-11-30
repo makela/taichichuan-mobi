@@ -88,8 +88,9 @@ and deleting the account.
 
 Guests, listed by email address in the file `GUESTS_FILE`, have every lesson
 open, free, as members. Before the launch, `PREVIEW` lets only them register:
-others are answered as usual but get no email, the pages don't offer
-registering, and the lessons are shown only to those logged in.
+others are answered as usual but get no email, the register page says the
+lessons are for invited guests, and the lessons are shown only to those logged
+in.
 
 Memberships are Stripe subscriptions, monthly or yearly. The account page sends
 members to Stripe's checkout page to pay, and to Stripe's customer portal to

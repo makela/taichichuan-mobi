@@ -350,8 +350,6 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
                     a href=(href("/lessons", language)) { (t.lessons_title) }
                     " · "
                     a href=(href("/account", language)) { (t.account_title) }
-                } @else if visit.preview {
-                    a href=(href("/login", language)) { (t.login_title) }
                 } @else {
                     a href=(href("/login", language)) { (t.login_title) }
                     " · "
@@ -433,11 +431,7 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
                 p.error role="alert" { (error) }
             }
             (email_form(t, language, kind, email))
-            // Before the launch, registering isn't offered to those who
-            // came to log in.
-            @if !(visit.preview && kind == LinkKind::Login) {
-                p { (other) }
-            }
+            p { (other) }
         },
     )
 }
@@ -1903,13 +1897,18 @@ mod tests {
     async fn before_the_launch_only_guests_register_and_see_the_lessons() -> TestResult {
         let site = preview_site().await?;
 
-        // Visitors see nothing of the course, and aren't offered registering.
+        // Visitors see nothing of the course. Logging in still points to
+        // registering, as guests come to log in before they have an account.
         for uri in ["/lessons?lang=en", "/lessons/slow-set?lang=en"] {
             let reply = site.get(uri, None).await?;
             assert_eq!(reply.location(), "/login?lang=en", "{uri}");
         }
         let reply = site.get("/login?lang=en", None).await?;
-        assert!(!reply.body.contains(r#"href="/register?lang=en""#));
+        assert!(
+            reply
+                .body
+                .contains(r#"No account yet? <a href="/register?lang=en">"#)
+        );
         let reply = site.get("/register?lang=en", None).await?;
         assert!(
             reply
