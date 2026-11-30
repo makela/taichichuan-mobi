@@ -41,17 +41,17 @@
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
-//! A run-through practises movements taught in earlier lessons of the form,
+//! A reiteration practises movements taught in earlier lessons of the form,
 //! in the form's order. It takes its place among the lessons and is passed
 //! like them, but its movements stay those of the lessons that teach them:
 //!
 //! ```toml
 //! [[lesson]]
 //! slug = "movements-11-13"
-//! title = { en = "Movements 11–13", fi = "Liikkeet 11–13" }
+//! title = { en = "Reiteration", fi = "Toisto" }
 //! movements = [11, 12, 13]     # each taught in a lesson above
 //! passing = "practice"
-//! run_through = true
+//! reiteration = true
 //! ```
 //!
 //! Practices are not passed, and need no order:
@@ -124,7 +124,7 @@ struct LessonEntry {
     free: bool,
     opens_after: Option<String>,
     #[serde(default)]
-    run_through: bool,
+    reiteration: bool,
 }
 
 #[derive(Deserialize)]
@@ -264,9 +264,9 @@ fn check_lesson(
     paid_seen: &mut bool,
 ) -> Result<(), String> {
     let Some(count) = form_movements else {
-        if !lesson.movements.is_empty() || lesson.passing.is_some() || lesson.run_through {
+        if !lesson.movements.is_empty() || lesson.passing.is_some() || lesson.reiteration {
             return Err(format!(
-                "lesson {key:?}: practices have no movements, passing or run_through"
+                "lesson {key:?}: practices have no movements, passing or reiteration"
             ));
         }
         if lesson.free && lesson.opens_after.is_some() {
@@ -285,10 +285,10 @@ fn check_lesson(
                 "lesson {key:?}: movement {movement} is not between 1 and {count}"
             ));
         }
-        if lesson.run_through {
+        if lesson.reiteration {
             if !taught.contains(&movement) {
                 return Err(format!(
-                    "lesson {key:?}: movement {movement} isn't taught in a lesson above this run-through"
+                    "lesson {key:?}: movement {movement} isn't taught in a lesson above this reiteration"
                 ));
             }
         } else if !taught.insert(movement) {
@@ -811,19 +811,19 @@ mod tests {
     type SetFiles<'a> = (&'a str, String, &'a [&'a str]);
 
     #[test]
-    fn run_throughs_go_over_taught_movements_in_order() -> TestResult {
+    fn reiterations_go_over_taught_movements_in_order() -> TestResult {
         let lessons = form_lesson("x", "[1]", "")
             + &form_lesson("y", "[2]", "")
-            + &form_lesson("r", "[1, 2]", "run_through = true")
+            + &form_lesson("r", "[1, 2]", "reiteration = true")
             + &form_lesson("z", "[3]", "");
         let content = TempContent::new(
-            "run-through",
+            "reiteration",
             &set("a", "movements = 89"),
             &[("a", &lessons, &["x", "y", "r", "z"])],
         )?;
         let course = Course::load(&content.0)?;
-        let (id, run_through) = course.find("a", "r").ok_or("r")?;
-        assert_eq!(run_through.movements, [1, 2]);
+        let (id, reiteration) = course.find("a", "r").ok_or("r")?;
+        assert_eq!(reiteration.movements, [1, 2]);
 
         // It is passed in its place like any lesson.
         let completed: HashSet<String> = ["a/x", "a/y"]
@@ -935,20 +935,20 @@ mod tests {
                 "movement 2 is already",
             ),
             (
-                "run-through-ahead",
+                "reiteration-ahead",
                 form.clone(),
                 vec![(
                     "a",
-                    form_lesson("x", "[1]", "") + &form_lesson("r", "[1, 2]", "run_through = true"),
+                    form_lesson("x", "[1]", "") + &form_lesson("r", "[1, 2]", "reiteration = true"),
                     &["x", "r"],
                 )],
                 "movement 2 isn't taught in a lesson above",
             ),
             (
-                "run-through-practice",
+                "reiteration-practice",
                 practices.clone(),
-                vec![("p", lesson("x", "run_through = true"), x)],
-                "practices have no movements, passing or run_through",
+                vec![("p", lesson("x", "reiteration = true"), x)],
+                "practices have no movements, passing or reiteration",
             ),
             (
                 "no-passing",
@@ -995,7 +995,7 @@ mod tests {
                 "practice-passing",
                 practices.clone(),
                 vec![("p", lesson("x", "passing = \"quiz\""), x)],
-                "practices have no movements, passing or run_through",
+                "practices have no movements, passing or reiteration",
             ),
             (
                 "free-waiting",
