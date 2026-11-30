@@ -1196,6 +1196,39 @@ impl Members {
             .access(id, progress.map(Progress::learner).as_ref())
     }
 
+    /// The set's lesson at `position` if the visitor may open it. Only such
+    /// lessons are linked, so that walking past a locked lesson doesn't look
+    /// like it is open.
+    fn open_lesson(
+        &self,
+        set: usize,
+        position: usize,
+        progress: Option<&Progress>,
+    ) -> Option<&Lesson> {
+        let id = LessonId {
+            set,
+            lesson: position,
+        };
+        self.course
+            .lesson(id)
+            .filter(|_| self.access(id, progress).is_open())
+    }
+
+    /// Where a member waiting for an earlier lesson goes on from: the first
+    /// lesson of the set that is open and not passed yet.
+    fn resume_lesson(&self, set: usize, progress: Option<&Progress>) -> Option<&Lesson> {
+        let count = self.course.sets().get(set)?.lessons.len();
+        (0..count).find_map(|position| {
+            let id = LessonId {
+                set,
+                lesson: position,
+            };
+            (self.access(id, progress) == Access::Open)
+                .then(|| self.course.lesson(id))
+                .flatten()
+        })
+    }
+
     /// Whether a lesson of a form can be passed by marking it practised.
     fn can_mark_done(&self, lesson: &Lesson) -> bool {
         match lesson.passing {
@@ -1408,8 +1441,11 @@ async fn lesson_page(
     let previous = id
         .lesson
         .checked_sub(1)
-        .and_then(|previous| set.lessons.get(previous));
-    let next = set.lessons.get(id.lesson + 1);
+        .and_then(|position| members.open_lesson(id.set, position, progress.as_ref()));
+    let next = members.open_lesson(id.set, id.lesson + 1, progress.as_ref());
+    let resume = (access == Access::NeedsPrevious)
+        .then(|| members.resume_lesson(id.set, progress.as_ref()))
+        .flatten();
     let number = t
         .lesson_number
         .replace("{number}", &(id.lesson + 1).to_string());
@@ -1446,6 +1482,10 @@ async fn lesson_page(
             }
         } @else {
             p { (members.lock_text(t, language, access)) }
+            @if let Some(resume) = resume {
+                @let link = set_href(set, Some(resume), language);
+                p { (linked_markup(t.continue_from, &[("lesson", link.as_str(), resume.title(language))])) }
+            }
         }
         p.lesson-nav {
             @if let Some(previous) = previous {
@@ -2022,11 +2062,8 @@ mod tests {
         assert!(reply.body.contains("To pass: answer a quiz"));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
         assert!(!reply.body.contains("Mark as practised"));
-        assert!(
-            reply
-                .body
-                .contains(r#"<a href="/lessons/slow-set/single-whip?lang=en" rel="next">"#)
-        );
+        // Single Whip waits for this one to be passed, so it isn't linked.
+        assert!(!reply.body.contains(r#"rel="next""#));
         assert!(
             reply
                 .body
@@ -2066,6 +2103,10 @@ mod tests {
                 .body
                 .contains("opens when you have passed the one before it")
         );
+        // It points to where to go on from.
+        assert!(reply.body.contains(
+            r#"<p>Continue from <a href="/lessons/slow-set/preparation?lang=en">Preparation</a>.</p>"#
+        ));
 
         let reply = site
             .get("/lessons/slow-set/preparation?lang=fi", Some(&session))
@@ -2084,6 +2125,11 @@ mod tests {
             .get("/lessons/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("You have passed this lesson."));
+        assert!(
+            reply
+                .body
+                .contains(r#"<a href="/lessons/slow-set/opening?lang=en" rel="next">"#)
+        );
 
         // A quiz lesson can't be marked practised outside development.
         let reply = site
