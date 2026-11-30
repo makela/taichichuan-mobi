@@ -58,8 +58,10 @@ which are forms (the slow set, the fast set, weapons) or practices beside them,
 and each set's `<set>/lessons.toml` lists its lessons, with each lesson's text in
 `<set>/<lesson>/en.md` and `fi.md` (Markdown; subheadings with `###`). The format
 is described at the top of `src/lessons.rs`, and `tests/lessons` has a made-up
-example. The server refuses to start if the course has mistakes, such as a
-movement in two lessons, and says what is wrong.
+example. A form's lessons can also include run-throughs (`run_through = true`)
+of movements taught in lessons above them, passed in their place like the
+others. The server refuses to start if the course has mistakes, such as a
+movement taught in two lessons, and says what is wrong.
 
 A lesson can have a video: `<set>/<lesson>/video.mp4`, or `video-en.mp4` and
 `video-fi.mp4` for each language. The site serves it only to those who may open

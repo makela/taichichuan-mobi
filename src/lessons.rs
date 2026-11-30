@@ -41,6 +41,19 @@
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
+//! A run-through practises movements taught in earlier lessons of the form,
+//! in the form's order. It takes its place among the lessons and is passed
+//! like them, but its movements stay those of the lessons that teach them:
+//!
+//! ```toml
+//! [[lesson]]
+//! slug = "movements-11-13"
+//! title = { en = "Movements 11–13", fi = "Liikkeet 11–13" }
+//! movements = [11, 12, 13]     # each taught in a lesson above
+//! passing = "practice"
+//! run_through = true
+//! ```
+//!
 //! Practices are not passed, and need no order:
 //!
 //! ```toml
@@ -110,6 +123,8 @@ struct LessonEntry {
     #[serde(default)]
     free: bool,
     opens_after: Option<String>,
+    #[serde(default)]
+    run_through: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +185,8 @@ pub struct Lesson {
     /// How a lesson of a form is passed; practices aren't.
     pub passing: Option<Passing>,
     pub free: bool,
+    /// Practises movements taught in earlier lessons of the form.
+    pub run_through: bool,
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
     titles: Titles,
@@ -238,19 +255,20 @@ fn read_toml<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
 }
 
 /// Checks a lesson of a set with `form_movements` movements, or of
-/// practices with None. `movements` and `paid_seen` carry what the set's
-/// lessons before it have: their movements, and whether any isn't free.
+/// practices with None. `taught` and `paid_seen` carry what the set's
+/// lessons before it have: the movements they teach, and whether any isn't
+/// free.
 fn check_lesson(
     key: &str,
     lesson: &LessonEntry,
     form_movements: Option<u8>,
-    movements: &mut HashSet<u8>,
+    taught: &mut HashSet<u8>,
     paid_seen: &mut bool,
 ) -> Result<(), String> {
     let Some(count) = form_movements else {
-        if !lesson.movements.is_empty() || lesson.passing.is_some() {
+        if !lesson.movements.is_empty() || lesson.passing.is_some() || lesson.run_through {
             return Err(format!(
-                "lesson {key:?}: practices have no movements or passing"
+                "lesson {key:?}: practices have no movements, passing or run_through"
             ));
         }
         if lesson.free && lesson.opens_after.is_some() {
@@ -269,7 +287,13 @@ fn check_lesson(
                 "lesson {key:?}: movement {movement} is not between 1 and {count}"
             ));
         }
-        if !movements.insert(movement) {
+        if lesson.run_through {
+            if !taught.contains(&movement) {
+                return Err(format!(
+                    "lesson {key:?}: movement {movement} isn't taught in a lesson above this run-through"
+                ));
+            }
+        } else if !taught.insert(movement) {
             return Err(format!(
                 "lesson {key:?}: movement {movement} is already in another lesson"
             ));
@@ -404,6 +428,7 @@ impl Course {
                     movements: lesson.movements,
                     passing: lesson.passing,
                     free: lesson.free,
+                    run_through: lesson.run_through,
                     opens_after: None,
                     titles: lesson.title,
                     html,
@@ -789,6 +814,38 @@ mod tests {
     type SetFiles<'a> = (&'a str, String, &'a [&'a str]);
 
     #[test]
+    fn run_throughs_go_over_taught_movements_in_order() -> TestResult {
+        let lessons = form_lesson("x", "[1]", "")
+            + &form_lesson("y", "[2]", "")
+            + &form_lesson("r", "[1, 2]", "run_through = true")
+            + &form_lesson("z", "[3]", "");
+        let content = TempContent::new(
+            "run-through",
+            &set("a", "movements = 89"),
+            &[("a", &lessons, &["x", "y", "r", "z"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        let (id, run_through) = course.find("a", "r").ok_or("r")?;
+        assert!(run_through.run_through);
+        assert_eq!(run_through.movements, [1, 2]);
+        assert!(!course.find("a", "z").ok_or("z")?.1.run_through);
+
+        // It is passed in its place like any lesson.
+        let completed: HashSet<String> = ["a/x", "a/y"]
+            .iter()
+            .map(|key| (*key).to_string())
+            .collect();
+        let learner = Learner {
+            member: true,
+            completed: &completed,
+        };
+        assert_eq!(course.access(id, Some(&learner)), Access::Open);
+        let z = LessonId { set: 0, lesson: 3 };
+        assert_eq!(course.access(z, Some(&learner)), Access::NeedsPrevious);
+        Ok(())
+    }
+
+    #[test]
     #[expect(clippy::too_many_lines, reason = "one case per mistake")]
     fn rejects_mistakes_in_the_content() -> TestResult {
         let form = set("a", "movements = 89");
@@ -883,6 +940,22 @@ mod tests {
                 "movement 2 is already",
             ),
             (
+                "run-through-ahead",
+                form.clone(),
+                vec![(
+                    "a",
+                    form_lesson("x", "[1]", "") + &form_lesson("r", "[1, 2]", "run_through = true"),
+                    &["x", "r"],
+                )],
+                "movement 2 isn't taught in a lesson above",
+            ),
+            (
+                "run-through-practice",
+                practices.clone(),
+                vec![("p", lesson("x", "run_through = true"), x)],
+                "practices have no movements, passing or run_through",
+            ),
+            (
                 "no-passing",
                 form.clone(),
                 vec![("a", lesson("x", "movements = [1]"), x)],
@@ -927,7 +1000,7 @@ mod tests {
                 "practice-passing",
                 practices.clone(),
                 vec![("p", lesson("x", "passing = \"quiz\""), x)],
-                "practices have no movements or passing",
+                "practices have no movements, passing or run_through",
             ),
             (
                 "free-waiting",

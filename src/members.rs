@@ -1401,7 +1401,10 @@ async fn set_page(
                     (lesson.title(language))
                 }
                 span.lesson-meta {
-                    @if set.kind == Kind::Form {
+                    // A run-through's title usually names its movements already.
+                    @if lesson.run_through {
+                        " · " (t.run_through)
+                    } @else if set.kind == Kind::Form {
                         " · " (movements_text(t, &lesson.movements))
                     }
                     @if lesson.free { " · " (t.free) }
@@ -1479,6 +1482,7 @@ async fn lesson_page(
             a href=(set_href(set, None, language)) { (set.title(language)) }
             @if set.kind == Kind::Form {
                 " · " (number) " · " (movements_text(t, &lesson.movements))
+                @if lesson.run_through { " · " (t.run_through) }
             }
             @if lesson.free { " · " (t.free) }
         }
