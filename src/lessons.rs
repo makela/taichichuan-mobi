@@ -185,8 +185,6 @@ pub struct Lesson {
     /// How a lesson of a form is passed; practices aren't.
     pub passing: Option<Passing>,
     pub free: bool,
-    /// Practises movements taught in earlier lessons of the form.
-    pub run_through: bool,
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
     titles: Titles,
@@ -428,7 +426,6 @@ impl Course {
                     movements: lesson.movements,
                     passing: lesson.passing,
                     free: lesson.free,
-                    run_through: lesson.run_through,
                     opens_after: None,
                     titles: lesson.title,
                     html,
@@ -826,9 +823,7 @@ mod tests {
         )?;
         let course = Course::load(&content.0)?;
         let (id, run_through) = course.find("a", "r").ok_or("r")?;
-        assert!(run_through.run_through);
         assert_eq!(run_through.movements, [1, 2]);
-        assert!(!course.find("a", "z").ok_or("z")?.1.run_through);
 
         // It is passed in its place like any lesson.
         let completed: HashSet<String> = ["a/x", "a/y"]

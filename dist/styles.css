@@ -299,6 +299,33 @@ p {
   opacity: 0.55;
 }
 
+/* A form's lessons, numbered by their movements in a column of its own. */
+.lessons.by-movement {
+  display: grid;
+  grid-template-columns: fit-content(9rem) 1fr;
+  column-gap: 0.75rem;
+  padding-left: 0;
+  list-style: none;
+}
+
+.lessons.by-movement li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+/* A wrapped title lines up after the status icon. */
+.lessons.by-movement .lesson-entry {
+  padding-left: 1.4em;
+  text-indent: -1.4em;
+}
+
+.movement-numbers {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
 p.lesson-meta {
   margin-top: 1rem;
   padding-bottom: 0;

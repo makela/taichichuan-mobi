@@ -1176,8 +1176,28 @@ fn movements_text(t: &Translations, movements: &[u8]) -> String {
     } else {
         t.movements
     };
-    let numbers: Vec<String> = movements.iter().map(u8::to_string).collect();
-    format!("{label} {}", numbers.join(", "))
+    format!("{label} {}", movement_numbers(movements))
+}
+
+/// E.g. "3, 28, 53" or "11–13": consecutive movements as a range.
+fn movement_numbers(movements: &[u8]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut rest = movements;
+    while let Some((&first, _)) = rest.split_first() {
+        let run = rest
+            .iter()
+            .zip(first..)
+            .take_while(|(movement, expected)| **movement == *expected)
+            .count();
+        let last = rest[run - 1];
+        parts.push(if run > 1 {
+            format!("{first}–{last}")
+        } else {
+            first.to_string()
+        });
+        rest = &rest[run..];
+    }
+    parts.join(", ")
 }
 
 fn passing_text(t: &Translations, passing: Passing) -> &'static str {
@@ -1390,24 +1410,24 @@ async fn set_page(
         let status = lesson_status(t, access);
         html! {
             li class=[status.map(|(class, _, _)| class)] {
-                @if let Some((class, label, icon)) = status {
-                    span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
-                        (PreEscaped(icon))
-                    }
+                // A form's lessons are numbered by the movements they have.
+                @if set.kind == Kind::Form {
+                    span.movement-numbers { (movement_numbers(&lesson.movements)) }
                 }
-                @if access.is_open() {
-                    a href=(set_href(set, Some(lesson), language)) { (lesson.title(language)) }
-                } @else {
-                    (lesson.title(language))
-                }
-                span.lesson-meta {
-                    // A run-through's title usually names its movements already.
-                    @if lesson.run_through {
-                        " · " (t.run_through)
-                    } @else if set.kind == Kind::Form {
-                        " · " (movements_text(t, &lesson.movements))
+                span.lesson-entry {
+                    @if let Some((class, label, icon)) = status {
+                        span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
+                            (PreEscaped(icon))
+                        }
                     }
-                    @if lesson.free { " · " (t.free) }
+                    @if access.is_open() {
+                        a href=(set_href(set, Some(lesson), language)) { (lesson.title(language)) }
+                    } @else {
+                        (lesson.title(language))
+                    }
+                    @if lesson.free {
+                        span.lesson-meta { " · " (t.free) }
+                    }
                 }
             }
         }
@@ -1427,7 +1447,7 @@ async fn set_page(
                     p { (members.lock_text(t, language, Access::NeedsSet(required))) }
                 }
                 @if set.kind == Kind::Form {
-                    ol.lessons {
+                    ol.lessons.by-movement {
                         @for (lesson_position, lesson) in set.lessons.iter().enumerate() {
                             (item(lesson_position, lesson))
                         }
@@ -1474,15 +1494,11 @@ async fn lesson_page(
     let resume = (access == Access::NeedsPrevious)
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
-    let number = t
-        .lesson_number
-        .replace("{number}", &(id.lesson + 1).to_string());
     let content = html! {
         p.lesson-meta {
             a href=(set_href(set, None, language)) { (set.title(language)) }
             @if set.kind == Kind::Form {
-                " · " (number) " · " (movements_text(t, &lesson.movements))
-                @if lesson.run_through { " · " (t.run_through) }
+                " · " (movements_text(t, &lesson.movements))
             }
             @if lesson.free { " · " (t.free) }
         }
@@ -1879,6 +1895,16 @@ mod tests {
     }
 
     #[test]
+    fn movement_numbers_join_consecutive_ones_into_ranges() {
+        assert_eq!(movement_numbers(&[1]), "1");
+        assert_eq!(movement_numbers(&[2, 3]), "2–3");
+        assert_eq!(movement_numbers(&[3, 28, 53]), "3, 28, 53");
+        assert_eq!(movement_numbers(&[7, 9, 10, 11, 13]), "7, 9–11, 13");
+        assert_eq!(movement_numbers(&[62, 63, 64, 65, 66, 67, 68]), "62–68");
+        assert_eq!(movement_numbers(&[]), "");
+    }
+
+    #[test]
     fn dates_are_written_as_usual_in_each_language() {
         assert_eq!(date("2026-12-04T10:00:00Z", Language::Fi), "4.12.2026");
         assert_eq!(date("2026-12-04T10:00:00Z", Language::En), "2026-12-04");
@@ -2033,7 +2059,7 @@ mod tests {
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            "<li>Preparation<span class=\"lesson-meta\"> · Movement 1 · Free</span></li>"
+            r#"<ol class="lessons by-movement"><li><span class="movement-numbers">1</span><span class="lesson-entry">Preparation<span class="lesson-meta"> · Free</span></span></li><li><span class="movement-numbers">2–3</span>"#
         ));
         assert!(
             !reply
@@ -2073,7 +2099,7 @@ mod tests {
                 .contains(r#"<a href="/lessons/slow-set/opening?lang=en">Opening</a>"#)
         );
         assert!(reply.body.contains(
-            &format!(r#"<li class="locked"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip<span class="lesson-meta"> · Movements 5, 30</span></li>"#)
+            &format!(r#"<li class="locked"><span class="movement-numbers">5, 30</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip</span></li>"#)
         ));
 
         let reply = site
@@ -2081,7 +2107,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Lesson 2 · Movements 2, 3 · Free</p><h2>Opening</h2><video "#
+            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><video "#
         ));
         assert!(
             reply
@@ -2183,7 +2209,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/lessons/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Movement 1 · Free</span></li>"#)));
+        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/lessons/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Free</span></span></li>"#)));
         Ok(())
     }
 
@@ -2202,7 +2228,7 @@ mod tests {
         let reply = site
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></li><li class="locked"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Silk Reeling<span class="lesson-meta"></span></li>"#)));
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Silk Reeling</span></li>"#)));
         let reply = site
             .get("/lessons/practices/standing?lang=en", Some(&session))
             .await?;
@@ -2242,7 +2268,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(&format!(r#"aria-label="Lukittu" title="Lukittu">{ICON_LOCKED}</span>Nopea avaus<span class="lesson-meta"> · Liike 1</span>"#))
+                .contains(&format!(r#"<li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Lukittu" title="Lukittu">{ICON_LOCKED}</span>Nopea avaus</span></li>"#))
         );
         let reply = site
             .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
