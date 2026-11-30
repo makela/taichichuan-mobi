@@ -1145,6 +1145,30 @@ fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
     }
 }
 
+// Status icons in the lesson listing, drawn in the text colour that the
+// status's class sets.
+const ICON_DONE: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const ICON_OPEN: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+const ICON_LOCKED: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>"#;
+
+/// A lesson's status in the listing: its class, its name for screen
+/// readers and as a tooltip, and its icon. Visitors who aren't logged in
+/// see no status.
+fn lesson_status(
+    t: &Translations,
+    access: Access,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    match access {
+        Access::NeedsLogin => None,
+        Access::Done => Some(("done", t.done, ICON_DONE)),
+        Access::Open => Some(("open", t.open, ICON_OPEN)),
+        Access::NeedsMembership
+        | Access::NeedsPrevious
+        | Access::NeedsSet(_)
+        | Access::NeedsLesson(_) => Some(("locked", t.locked, ICON_LOCKED)),
+    }
+}
+
 /// E.g. "Movement 1" or "Movements 5, 30".
 fn movements_text(t: &Translations, movements: &[u8]) -> String {
     let label = if movements.len() == 1 {
@@ -1363,8 +1387,14 @@ async fn set_page(
             lesson: lesson_position,
         };
         let access = members.access(id, progress.as_ref());
+        let status = lesson_status(t, access);
         html! {
-            li {
+            li class=[status.map(|(class, _, _)| class)] {
+                @if let Some((class, label, icon)) = status {
+                    span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
+                        (PreEscaped(icon))
+                    }
+                }
                 @if access.is_open() {
                     a href=(set_href(set, Some(lesson), language)) { (lesson.title(language)) }
                 } @else {
@@ -1375,11 +1405,6 @@ async fn set_page(
                         " · " (movements_text(t, &lesson.movements))
                     }
                     @if lesson.free { " · " (t.free) }
-                    @match access {
-                        Access::Done => { " · " (t.done) }
-                        Access::Open | Access::NeedsLogin => {}
-                        _ => { " · " (t.locked) }
-                    }
                 }
             }
         }
@@ -2044,7 +2069,7 @@ mod tests {
                 .contains(r#"<a href="/lessons/slow-set/opening?lang=en">Opening</a>"#)
         );
         assert!(reply.body.contains(
-            "<li>Single Whip<span class=\"lesson-meta\"> · Movements 5, 30 · Locked</span></li>"
+            &format!(r#"<li class="locked"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip<span class="lesson-meta"> · Movements 5, 30</span></li>"#)
         ));
 
         let reply = site
@@ -2154,7 +2179,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("Movement 1 · Free · Passed</span>"));
+        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/lessons/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Movement 1 · Free</span></li>"#)));
         Ok(())
     }
 
@@ -2173,7 +2198,7 @@ mod tests {
         let reply = site
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<ul class="lessons"><li><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></li><li>Silk Reeling<span class="lesson-meta"> · Locked</span></li>"#));
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></li><li class="locked"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Silk Reeling<span class="lesson-meta"></span></li>"#)));
         let reply = site
             .get("/lessons/practices/standing?lang=en", Some(&session))
             .await?;
@@ -2213,7 +2238,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains("Nopea avaus<span class=\"lesson-meta\"> · Liike 1 · Lukittu</span>")
+                .contains(&format!(r#"aria-label="Lukittu" title="Lukittu">{ICON_LOCKED}</span>Nopea avaus<span class="lesson-meta"> · Liike 1</span>"#))
         );
         let reply = site
             .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
