@@ -1222,6 +1222,20 @@ fn lesson_status(
 }
 
 /// E.g. "Movement 1" or "Movements 5, 30".
+/// A lesson's title in the links to the previous and the next lesson; a
+/// reiteration's with its movements, as they share their title.
+fn nav_title(t: &Translations, lesson: &Lesson, language: Language) -> String {
+    if lesson.reiteration {
+        format!(
+            "{}, {}",
+            lesson.title(language),
+            movements_text(t, &lesson.movements).to_lowercase()
+        )
+    } else {
+        lesson.title(language).to_string()
+    }
+}
+
 fn movements_text(t: &Translations, movements: &[u8]) -> String {
     let label = if movements.len() == 1 {
         t.movement
@@ -1321,6 +1335,41 @@ impl Members {
         self.course
             .lesson(id)
             .filter(|_| self.access(id, progress).is_open())
+    }
+
+    /// A lesson's text without the sections waiting for later lessons that
+    /// aren't passed yet.
+    fn lesson_text(
+        &self,
+        id: LessonId,
+        lesson: &Lesson,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Markup {
+        html! {
+            @for section in lesson.text(language) {
+                @if self.unpassed(id.set, section.opens_after, progress).is_none() {
+                    (PreEscaped(&section.heading))
+                    (PreEscaped(&section.body))
+                }
+            }
+        }
+    }
+
+    /// The set's lesson at `position`, if any and not passed yet: a section
+    /// of a lesson text waiting for it stays hidden.
+    fn unpassed(
+        &self,
+        set: usize,
+        position: Option<usize>,
+        progress: Option<&Progress>,
+    ) -> Option<&Lesson> {
+        let lesson = self.course.lesson(LessonId {
+            set,
+            lesson: position?,
+        })?;
+        let passed = progress.is_some_and(|progress| progress.completed.contains(&lesson.key));
+        (!passed).then_some(lesson)
     }
 
     /// Where a member waiting for an earlier lesson goes on from: the first
@@ -1581,7 +1630,7 @@ async fn lesson_page(
         }
         h2 { (lesson.title(language)) }
         @if access.is_open() {
-            div.lesson-text { (PreEscaped(lesson.html(language))) }
+            div.lesson-text { (members.lesson_text(id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
                 p.passing { (t.passing_label) ": " (passing_text(t, passing)) }
                 @if access == Access::Done {
@@ -1604,13 +1653,17 @@ async fn lesson_page(
         }
         p.lesson-nav {
             @if let Some(previous) = previous {
-                a href=(set_href(set, Some(previous), language)) rel="prev" { "← " (t.previous_lesson) }
+                a href=(set_href(set, Some(previous), language)) rel="prev" {
+                    "← " (t.previous_lesson) ": " (nav_title(t, previous, language))
+                }
                 " · "
             }
             a href=(set_href(set, None, language)) { (set.title(language)) }
             @if let Some(next) = next {
                 " · "
-                a href=(set_href(set, Some(next), language)) rel="next" { (t.next_lesson) " →" }
+                a href=(set_href(set, Some(next), language)) rel="next" {
+                    (t.next_lesson) ": " (nav_title(t, next, language)) " →"
+                }
             }
         }
     };

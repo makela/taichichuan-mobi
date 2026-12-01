@@ -35,6 +35,11 @@
 //! "### After ..., movements 17 and 50" or "### Liikkeen ... jälkeen,
 //! liikkeet 17 ja 50".
 //!
+//! Such a heading with a link starts a section on how the movement starts
+//! after the linked one. When the lesson teaching the linked movement comes
+//! later in the form, the section, heading and all, is shown once that lesson
+//! is passed. The section goes on to the next heading of its level or higher.
+//!
 //! Each set in `course.toml`:
 //!
 //! ```toml
@@ -89,7 +94,7 @@
 //! and practices are only in sets that require no other set.
 
 use maud::html;
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -205,11 +210,13 @@ pub struct Lesson {
     /// How a lesson of a form is passed; practices aren't.
     pub passing: Option<Passing>,
     pub free: bool,
+    /// Goes over movements taught in earlier lessons of the form.
+    pub reiteration: bool,
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
     titles: Titles,
     /// Rendered from Markdown, in English and in Finnish.
-    html: [String; 2],
+    text: [Vec<Section>; 2],
     /// The lesson's directory, which has its videos.
     dir: PathBuf,
     /// The videos the texts show, by file name.
@@ -221,11 +228,11 @@ impl Lesson {
         self.titles.get(language)
     }
 
-    /// The lesson text as HTML, safe to include in a page as is.
-    pub fn html(&self, language: Language) -> &str {
+    /// The lesson text in its sections.
+    pub fn text(&self, language: Language) -> &[Section] {
         match language {
-            Language::En => &self.html[0],
-            Language::Fi => &self.html[1],
+            Language::En => &self.text[0],
+            Language::Fi => &self.text[1],
         }
     }
 
@@ -233,6 +240,17 @@ impl Lesson {
     pub fn video(&self, name: &str) -> Option<PathBuf> {
         self.videos.contains(name).then(|| self.dir.join(name))
     }
+}
+
+/// A part of a lesson text, as HTML safe to include in a page as is.
+#[derive(Debug, Default, PartialEq)]
+pub struct Section {
+    /// The heading that starts the section, if any.
+    pub heading: String,
+    pub body: String,
+    /// The position in the set of a later lesson to pass before the section
+    /// is shown: the one teaching the movement this section starts after.
+    pub opens_after: Option<usize>,
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
@@ -420,16 +438,22 @@ impl Course {
                 }
 
                 let lesson_dir = dir.join(set).join(&lesson.slug);
-                let (html, videos) = lesson_texts(&lesson_dir, &key, &links)?;
+                let (mut text, videos) = lesson_texts(&lesson_dir, &key, &links)?;
+                // Sections after lessons passed before this one are open anyway
+                let position = lessons.len();
+                for section in text.iter_mut().flatten() {
+                    section.opens_after = section.opens_after.filter(|&after| after > position);
+                }
                 lessons.push(Lesson {
                     slug: lesson.slug,
                     key,
                     movements: lesson.movements,
                     passing: lesson.passing,
                     free: lesson.free,
+                    reiteration: lesson.reiteration,
                     opens_after: None,
                     titles: lesson.title,
-                    html,
+                    text,
                     dir: lesson_dir,
                     videos,
                 });
@@ -637,14 +661,18 @@ fn markdown_events(source: &str) -> Vec<Event<'_>> {
     .collect()
 }
 
-/// The lesson that teaches each movement of a form, by its slug.
-fn teaching_lessons(lessons: &[LessonEntry]) -> HashMap<u8, String> {
+/// The lesson that teaches each movement of a form, by its position in the
+/// set and its slug.
+fn teaching_lessons(lessons: &[LessonEntry]) -> HashMap<u8, (usize, String)> {
     let mut teaching = HashMap::new();
-    for lesson in lessons.iter().filter(|lesson| !lesson.reiteration) {
+    for (position, lesson) in lessons.iter().enumerate() {
+        if lesson.reiteration {
+            continue;
+        }
         for &movement in &lesson.movements {
             teaching
                 .entry(movement)
-                .or_insert_with(|| lesson.slug.clone());
+                .or_insert_with(|| (position, lesson.slug.clone()));
         }
     }
     teaching
@@ -656,7 +684,7 @@ fn lesson_texts(
     lesson_dir: &Path,
     key: &str,
     links: &MovementLinks,
-) -> Result<([String; 2], HashSet<String>), String> {
+) -> Result<([Vec<Section>; 2], HashSet<String>), String> {
     let (set, lesson) = key.split_once('/').unwrap_or((key, ""));
     let videos_url = format!("/lessons/{set}/{lesson}/videos/");
     let mut videos = HashSet::new();
@@ -664,12 +692,12 @@ fn lesson_texts(
         let path = lesson_dir.join(format!("{}.md", language.code()));
         let source = std::fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let (html, names) = render_lesson_text(&source, &videos_url, links, language)
+        let (sections, names) = render_lesson_text(&source, &videos_url, links, language)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         videos.extend(names);
-        Ok::<_, String>(html)
+        Ok::<_, String>(sections)
     };
-    let html = [text(Language::En)?, text(Language::Fi)?];
+    let sections = [text(Language::En)?, text(Language::Fi)?];
     for name in &videos {
         if !lesson_dir.join(name).is_file() {
             tracing::warn!(
@@ -679,32 +707,33 @@ fn lesson_texts(
             );
         }
     }
-    Ok((html, videos))
+    Ok((sections, videos))
 }
 
 /// What a lesson text's `movement:` links go to: the lesson of the set
 /// that teaches each movement.
 struct MovementLinks<'a> {
     set: &'a str,
-    teaching: &'a HashMap<u8, String>,
+    teaching: &'a HashMap<u8, (usize, String)>,
 }
 
 impl MovementLinks<'_> {
     /// The address of `movement:<number>`, at the movement's heading in the
-    /// lesson that teaches it.
-    fn url(&self, number: &str, language: Language) -> Result<String, String> {
-        let lesson = number
+    /// lesson that teaches it, and that lesson's position in the set.
+    fn url(&self, number: &str, language: Language) -> Result<(String, usize), String> {
+        let (position, lesson) = number
             .parse::<u8>()
             .ok()
             .and_then(|movement| self.teaching.get(&movement))
             .ok_or_else(|| {
                 format!("movement:{number}: no lesson of the set teaches that movement")
             })?;
-        Ok(format!(
+        let url = format!(
             "/lessons/{}/{lesson}?lang={}#movement-{number}",
             self.set,
             language.code()
-        ))
+        );
+        Ok((url, *position))
     }
 }
 
@@ -756,8 +785,9 @@ fn numbers_from(mut text: &str) -> Vec<&str> {
 
 /// Gives each heading that names movements their anchors, where the links to
 /// them land: the heading's anchor is the first's, and the others get their
-/// own at its start.
-fn anchor_movement_headings(events: &mut Vec<Event>) {
+/// own at its start. Tells for each heading in order whether it names any.
+fn anchor_movement_headings(events: &mut Vec<Event>) -> Vec<bool> {
+    let mut named = Vec::new();
     let mut position = 0;
     while position < events.len() {
         if !matches!(
@@ -784,6 +814,7 @@ fn anchor_movement_headings(events: &mut Vec<Event>) {
             .into_iter()
             .map(String::from)
             .collect();
+        named.push(!numbers.is_empty());
         if let Some((first, rest)) = numbers.split_first() {
             if let Event::Start(Tag::Heading { id, .. }) = &mut events[start] {
                 *id = Some(format!("movement-{first}").into());
@@ -796,6 +827,83 @@ fn anchor_movement_headings(events: &mut Vec<Event>) {
         }
         position += 1;
     }
+    named
+}
+
+/// Splits a lesson text into sections at the headings that start a section
+/// after a movement: those that name movements and link to the one they
+/// start after, by `heading_links`, the position of the lesson teaching the
+/// first linked movement in each heading in order, if any. Such a section
+/// goes on to the next heading of its level or higher, outside other blocks.
+fn split_sections(
+    events: Vec<Event>,
+    heading_links: &[Option<usize>],
+    named: &[bool],
+) -> Vec<Section> {
+    struct Part<'a> {
+        heading: Vec<Event<'a>>,
+        body: Vec<Event<'a>>,
+        opens_after: Option<usize>,
+        level: Option<HeadingLevel>,
+    }
+    let new_part = |opens_after, level| Part {
+        heading: Vec::new(),
+        body: Vec::new(),
+        opens_after,
+        level,
+    };
+    let mut parts = vec![new_part(None, None)];
+    let mut depth = 0usize;
+    let mut ordinal = 0;
+    let mut in_heading = false;
+    for event in events {
+        if let Event::Start(Tag::Heading { level, .. }) = &event {
+            let after = heading_links
+                .get(ordinal)
+                .copied()
+                .flatten()
+                .filter(|_| named.get(ordinal).copied().unwrap_or(false));
+            ordinal += 1;
+            let current = parts.last().and_then(|part| part.level);
+            if depth == 0 && after.is_some() {
+                parts.push(new_part(after, Some(*level)));
+                in_heading = true;
+            } else if depth == 0 && current.is_some_and(|current| *level <= current) {
+                parts.push(new_part(None, None));
+            }
+        }
+        match &event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        let ends_heading =
+            in_heading && depth == 0 && matches!(event, Event::End(TagEnd::Heading(_)));
+        if let Some(part) = parts.last_mut() {
+            if in_heading {
+                part.heading.push(event);
+            } else {
+                part.body.push(event);
+            }
+        }
+        if ends_heading {
+            in_heading = false;
+        }
+    }
+    let to_html = |events: Vec<Event>| {
+        let mut html = String::new();
+        pulldown_cmark::html::push_html(&mut html, events.into_iter());
+        html
+    };
+    parts
+        .into_iter()
+        .filter(|part| !part.heading.is_empty() || !part.body.is_empty())
+        .map(|part| Section {
+            heading: to_html(part.heading),
+            body: to_html(part.body),
+            opens_after: part.opens_after,
+        })
+        .collect()
 }
 
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
@@ -804,19 +912,30 @@ fn anchor_movement_headings(events: &mut Vec<Event>) {
 /// with the brackets' text as its caption, and the first one has the notice
 /// under it that the videos are for the member's own practice; a link to
 /// `movement:<number>` goes to the movement in the lesson that teaches it,
-/// see `MovementLinks`, and a heading of a movement gets its anchor. Also
-/// gives the videos' file names.
+/// see `MovementLinks`, and a heading of a movement gets its anchor. In
+/// sections, see `split_sections`. Also gives the videos' file names.
 fn render_lesson_text(
     source: &str,
     videos_url: &str,
     links: &MovementLinks,
     language: Language,
-) -> Result<(String, Vec<String>), String> {
+) -> Result<(Vec<Section>, Vec<String>), String> {
     let events = markdown_events(source);
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
     let mut names = Vec::new();
+    // The lesson teaching the first movement each heading links to
+    let mut heading_links: Vec<Option<usize>> = Vec::new();
+    let mut in_heading = false;
     let mut rest = events.into_iter();
     while let Some(event) = rest.next() {
+        match &event {
+            Event::Start(Tag::Heading { .. }) => {
+                heading_links.push(None);
+                in_heading = true;
+            }
+            Event::End(TagEnd::Heading(_)) => in_heading = false,
+            _ => {}
+        }
         let event = match event {
             Event::Start(Tag::Link {
                 link_type,
@@ -824,7 +943,10 @@ fn render_lesson_text(
                 title,
                 id,
             }) if dest_url.starts_with("movement:") => {
-                let url = links.url(&dest_url["movement:".len()..], language)?;
+                let (url, position) = links.url(&dest_url["movement:".len()..], language)?;
+                if in_heading && let Some(first @ None) = heading_links.last_mut() {
+                    *first = Some(position);
+                }
                 Event::Start(Tag::Link {
                     link_type,
                     dest_url: url.into(),
@@ -864,10 +986,8 @@ fn render_lesson_text(
         out.push(Event::Html(player.into()));
         names.push(name);
     }
-    anchor_movement_headings(&mut out);
-    let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, out.into_iter());
-    Ok((html, names))
+    let naming = anchor_movement_headings(&mut out);
+    Ok((split_sections(out, &heading_links, &naming), names))
 }
 
 /// A video's file name must be a plain one in the lesson's directory.
@@ -914,6 +1034,71 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// `render_lesson_text` with the sections joined into one HTML.
+    fn joined_text(
+        source: &str,
+        videos_url: &str,
+        links: &MovementLinks,
+        language: Language,
+    ) -> Result<(String, Vec<String>), String> {
+        let (sections, names) = render_lesson_text(source, videos_url, links, language)?;
+        let mut html = String::new();
+        for section in &sections {
+            html.push_str(&section.heading);
+            html.push_str(&section.body);
+        }
+        Ok((html, names))
+    }
+
+    #[test]
+    fn sections_after_movements_tell_the_lesson_teaching_the_linked_one() -> TestResult {
+        let teaching = HashMap::from([
+            (3, (2, "embrace".to_string())),
+            (30, (20, "cloud-hands".to_string())),
+        ]);
+        let links = MovementLinks {
+            set: "s",
+            teaching: &teaching,
+        };
+        let source = "Intro, see [Cloud Hands](movement:30).\n\n\
+            ### After [Embrace](movement:3), movement 4\n\nFrom embrace.\n\n\
+            #### Details\n\nMore.\n\n\
+            ### After [Cloud Hands](movement:30), movements 31 and 59\n\nFrom clouds.\n\n\
+            > ### After [Cloud Hands](movement:30), movement 74\n\n\
+            ### Compare with [Cloud Hands](movement:30)\n\nLast.\n";
+        let (sections, _) = render_lesson_text(source, "/v/", &links, Language::En)?;
+        let summary: Vec<(bool, Option<usize>, &str)> = sections
+            .iter()
+            .map(|section| {
+                let start = section.body.find('<').map_or("", |at| &section.body[at..]);
+                (
+                    section.heading.is_empty(),
+                    section.opens_after,
+                    &start[..start.len().min(12)],
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (true, None, "<p>Intro, se"),
+                (false, Some(2), "<p>From embr"),
+                (false, Some(20), "<p>From clou"),
+                (true, None, "<h3>Compare "),
+            ],
+            "{sections:#?}"
+        );
+        assert!(
+            sections[1]
+                .heading
+                .starts_with(r#"<h3 id="movement-4">After "#)
+        );
+        assert!(sections[1].body.contains("<h4>Details</h4>\n<p>More.</p>"));
+        // In a quote, the heading starts no section of its own
+        assert!(sections[2].body.contains("<blockquote>"));
+        Ok(())
+    }
 
     /// A content directory with `course` as course.toml and, for each set,
     /// its lessons.toml and texts for the lessons named, removed when dropped.
@@ -1086,8 +1271,7 @@ mod tests {
             set: "a",
             teaching: &teaching,
         };
-        let (html, names) =
-            render_lesson_text(source, "/lessons/a/b/videos/", &links, Language::En)?;
+        let (html, names) = joined_text(source, "/lessons/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
         assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
         assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
@@ -1098,7 +1282,7 @@ mod tests {
             html.contains(r#"<img src="p.png" alt="A picture" />"#),
             "{html}"
         );
-        let (html, _) = render_lesson_text("![Edestä](front.mp4)", "/v/", &links, Language::Fi)?;
+        let (html, _) = joined_text("![Edestä](front.mp4)", "/v/", &links, Language::Fi)?;
         assert!(
             html.contains("src=\"/v/front.mp4?lang=fi\">Selaimesi ei pysty"),
             "{html}"
@@ -1108,13 +1292,13 @@ mod tests {
 
     #[test]
     fn movements_are_linked_at_their_headings_in_the_lessons_teaching_them() -> TestResult {
-        let teaching = HashMap::from([(12, "play-the-guitar".to_string())]);
+        let teaching = HashMap::from([(12, (7, "play-the-guitar".to_string()))]);
         let links = MovementLinks {
             set: "slow-set",
             teaching: &teaching,
         };
         let source = "12. [Play the Guitar](movement:12)\n\n### After [Brush](movement:12), movement 12\n\n### Liike 7\n\n### Movements\n\n### After Cross, movements 17 and 50\n\n### Liikkeen [X](movement:12) jälkeen, liikkeet 4, 29, 54 ja 57\n\n### After [Tai Chi Starting Movement 2](movement:12), movement 3\n";
-        let (html, _) = render_lesson_text(source, "/v/", &links, Language::Fi)?;
+        let (html, _) = joined_text(source, "/v/", &links, Language::Fi)?;
         assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
         assert!(
             html.contains(r#"<h3 id="movement-12">After <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
