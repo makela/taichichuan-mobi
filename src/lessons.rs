@@ -29,8 +29,8 @@
 //! 12. [Play the Guitar](movement:12)
 //! ```
 //!
-//! A heading that links to a movement, "### After [Brush Left Knee and
-//! Push](movement:11)" or "### Liikkeen [...](movement:11) jälkeen", starts a
+//! A heading that links to a movement, "### After: [Brush Left Knee and
+//! Push](movement:11)" or "### Edeltävä liike: [...](movement:11)", starts a
 //! section on how the lesson's movements that come after it start, here 12,
 //! which goes on to the next heading of its level or higher. It is where the
 //! links to those movements land (`#movement-12`). These sections come first
