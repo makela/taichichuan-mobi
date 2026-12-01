@@ -37,7 +37,7 @@
 //! slug = "preparation"
 //! title = { en = "Preparation", fi = "Valmistautuminen" }
 //! movements = [1]              # the form's movements, repetitions included
-//! passing = "practice"         # "practice", "quiz" or "review"
+//! passing = "practice"         # "practice" or "quiz"
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
@@ -82,8 +82,6 @@ pub enum Passing {
     Practice,
     /// The member answers a quiz.
     Quiz,
-    /// The member sends a video, and the teacher approves it.
-    Review,
 }
 
 #[derive(Deserialize)]
@@ -711,7 +709,7 @@ mod tests {
         assert_eq!(id, LessonId { set: 1, lesson: 2 });
         assert_eq!(whip.key, "slow-set/single-whip");
         assert_eq!(whip.movements, [5, 30]);
-        assert_eq!(whip.passing, Some(Passing::Review));
+        assert_eq!(whip.passing, Some(Passing::Quiz));
         assert!(!whip.free);
         assert_eq!(whip.title(Language::Fi), "Yksittäinen ruoska");
         assert_eq!(course.sets()[1].title(Language::Fi), "Hidas sarja");

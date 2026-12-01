@@ -16,4 +16,4 @@ free = true
 slug = "single-whip"
 title = { en = "Single Whip", fi = "Yksittäinen ruoska" }
 movements = [5, 30]
-passing = "review"
+passing = "quiz"

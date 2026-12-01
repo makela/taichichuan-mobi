@@ -31,9 +31,10 @@ use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_fo
 
 const SESSION_COOKIE: &str = "session";
 
-/// Shown in development under quiz and review lessons, which can be marked
-/// practised there until quizzes and video reviews are made.
-const DEV_PASSING_NOTE: &str = "Development only: quizzes and video reviews aren't made yet, so this lesson can be marked practised.";
+/// Shown in development under quiz lessons, which can be marked practised
+/// there until quizzes are made.
+const DEV_PASSING_NOTE: &str =
+    "Development only: quizzes aren't made yet, so this lesson can be marked practised.";
 
 pub struct Members {
     course: Course,
@@ -1255,7 +1256,6 @@ fn passing_text(t: &Translations, passing: Passing) -> &'static str {
     match passing {
         Passing::Practice => t.passing_practice,
         Passing::Quiz => t.passing_quiz,
-        Passing::Review => t.passing_review,
     }
 }
 
@@ -2458,7 +2458,7 @@ mod tests {
             .get("/lessons/practices/push-hands?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
-        // single-whip is passed by a review, so it is marked here directly.
+        // single-whip is passed by a quiz, so it is marked here directly.
         site.members
             .accounts
             .complete(user.id, "slow-set/single-whip", Utc::now())
