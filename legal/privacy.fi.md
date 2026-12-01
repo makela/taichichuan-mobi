@@ -7,7 +7,7 @@ henkilötietoja.
 ## Rekisterinpitäjä
 
 Taiji-Timo, Y-tunnus 2212553-3\
-Sähköposti: taichitimo@gmail.com
+Sähköposti: timo@taichichuan.mobi
 
 ## Mitä tietoja ja miksi
 
@@ -30,7 +30,8 @@ Sähköposti: taichitimo@gmail.com
   kunnes kirjaudut ulos. Se on palvelulle välttämätön, joten siihen ei kysytä
   suostumusta. Kirjautumislinkit toimivat kerran 30 minuutin ajan. Evästeiden
   ja linkkien salaisuuksista tallennetaan vain sekoitetut muodot.
-- **Palvelimen lokit:** verkkopalvelin kirjaa pyynnöt IP-osoitteineen
+- **Palvelimen lokit:** verkkopalvelin kirjaa pyynnöt IP-osoitteineen ja
+  sähköpostipalvelin lähetetyt viestit vastaanottajineen mutta ilman sisältöä
   palvelun turvaamiseksi ja vikojen selvittämiseksi. Niitä säilytetään
   enintään 30 päivää. Peruste: oikeutettu etu.
 
@@ -41,9 +42,8 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-- **Google** (Gmail) lähettää kirjautumissähköpostit. Google voi käsitellä
-  tietoja EU:n ja ETA:n ulkopuolella EU:n ja Yhdysvaltojen välisen
-  tietosuojakehyksen tai Euroopan komission vakiolausekkeiden nojalla.
+
+Sähköpostit lähetetään Taiji-Timon omalta sähköpostipalvelimelta EU:ssa.
 
 ## Kuinka kauan tietoja säilytetään
 

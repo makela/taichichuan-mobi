@@ -66,4 +66,4 @@ as a consumer.
 
 ## Contact
 
-taichitimo@gmail.com
+timo@taichichuan.mobi

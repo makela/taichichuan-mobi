@@ -7,10 +7,11 @@
 #     www = {
 #       # The lessons and the members' pages; without this, the front page only.
 #       contentDir = "/srv/taichichuan-mobi-course";
+#       # Through the server's own mail server.
 #       smtp = {
-#         host = "smtp.gmail.com";
-#         user = "taichitimo@gmail.com";
-#         passwordFile = "/var/lib/secrets/taichichuan-mobi/gmail-app-password";
+#         host = "localhost";
+#         port = 25;
+#         encryption = "none";
 #       };
 #       stripe = {
 #         secretKeyFile = "/var/lib/secrets/taichichuan-mobi/stripe-secret-key";
@@ -123,15 +124,15 @@ let
 
         mailFrom = lib.mkOption {
           type = lib.types.str;
-          default = "Taiji-Timo <taichitimo@gmail.com>";
-          description = "Who the login emails are from (MAIL_FROM). With Gmail, the account's own address.";
+          default = "Taiji-Timo <timo@taichichuan.mobi>";
+          description = "Who the login emails are from (MAIL_FROM). The mail server must be allowed to send for its domain (SPF, DKIM).";
         };
 
         smtp = {
           host = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            example = "smtp.gmail.com";
+            example = "localhost";
             description = "SMTP server the login emails are sent through; needed with contentDir.";
           };
           port = lib.mkOption {
@@ -156,8 +157,8 @@ let
           passwordFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            example = "/var/lib/secrets/taichichuan-mobi/gmail-app-password";
-            description = "File with the SMTP password, e.g. a Gmail app password. Needed with a user.";
+            example = "/var/lib/secrets/taichichuan-mobi/smtp-password";
+            description = "File with the SMTP password. Needed with a user.";
           };
         };
 

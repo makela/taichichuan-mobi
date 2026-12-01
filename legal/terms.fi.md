@@ -68,4 +68,4 @@ oikeuksiasi kuluttajana.
 
 ## Yhteystiedot
 
-taichitimo@gmail.com
+timo@taichichuan.mobi
