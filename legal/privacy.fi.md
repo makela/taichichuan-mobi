@@ -1,4 +1,4 @@
-Päivitetty 28.11.2026
+Päivitetty 1.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi-sivuston Taiji-Timon
 oppitunnit käsittelevät, miksi, ja mitkä oikeutesi ovat. Pelkkä etusivu ei kerää
@@ -15,6 +15,10 @@ Sähköposti: taichitimo@gmail.com
   milloin viimeksi käytit oppitunteja.
   Niitä käytetään kirjautumiseen sähköpostilinkeillä ja oppituntien
   tarjoamiseen. Peruste: sopimuksemme (tilisi ja käyttöehdot).
+- **Vieraat:** jos sinut on kutsuttu vieraaksi, sähköpostiosoitteesi on
+  vieraiden luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään, jotta
+  voit rekisteröityä ennen avaamista ja saat oppitunnit maksutta. Peruste:
+  oikeutettu etu.
 - **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin. Sitä käytetään
   oppituntien avaamiseen järjestyksessä. Peruste: sopimus.
 - **Jäsenyys:** mihin asti jäsenyytesi on maksettu sekä asiakkuutesi ja
@@ -50,6 +54,8 @@ myydä tai käytetä markkinointiin.
 - Jos tiliä ei käytetä kahteen vuoteen, se poistetaan samalla tavalla, ellei
   jäsenyys ole maksettu. Sähköposti kertoo siitä kuukautta ennen;
   kirjautuminen säilyttää tilin.
+- Vieraan osoite säilyy vieraiden luettelossa, kunnes pyydät poistamaan sen
+  tai vieraskutsut päättyvät.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua.
   Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
 

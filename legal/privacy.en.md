@@ -1,4 +1,4 @@
-Updated 28 November 2026
+Updated 1 December 2026
 
 This notice tells what personal data the Taiji-Timo lessons at
 taichichuan.mobi handle, why, and what your rights are. The front page alone
@@ -14,6 +14,9 @@ Email: taichitimo@gmail.com
 - **Account:** your email address, the language you chose, when you
   registered, and when you last used the lessons. They are used to log you in by emailed links and to give you the
   lessons. Basis: the contract between us (your account and these terms).
+- **Guests:** if you were invited as a guest, your email address is on a list
+  of guests, also before you register. It is used to let you register before
+  the launch and to give you the lessons free. Basis: legitimate interest.
 - **Progress:** which lessons you have passed, and when. It is used to open
   the lessons in order. Basis: contract.
 - **Membership:** until when your membership is paid, and the identifiers of
@@ -49,6 +52,8 @@ used for marketing.
 - If an account isn't used for two years, it is deleted in the same way,
   unless a membership is paid. An email tells you a month before; logging in
   keeps the account.
+- A guest's address stays on the list of guests until you ask to be taken
+  off it, or the guest invitations end.
 - Login links are removed once used, or after 30 minutes. A login ends after
   30 days, or when you log out.
 

@@ -1,4 +1,4 @@
-Päivitetty 24.11.2026
+Päivitetty 1.12.2026
 
 Nämä ehdot koskevat Taiji-Timon (Y-tunnus 2212553-3) taijin verkko-oppitunteja
 taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
@@ -11,6 +11,8 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 - Tili on yhdelle henkilölle. Älä anna muiden käyttää tiliäsi.
 - Maksuttomat oppitunnit ja harjoitteet ovat avoinna kaikille
   rekisteröityneille.
+- Taiji-Timon kutsumat vieraat saavat jäsenten oppitunnit maksutta ilman
+  jäsenyyttä.
 
 ## Jäsenyys
 

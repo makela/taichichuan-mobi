@@ -1,4 +1,4 @@
-Updated 24 November 2026
+Updated 1 December 2026
 
 These terms apply to the online Tai Chi lessons of Taiji-Timo (business ID
 2212553-3, Finland) at taichichuan.mobi. How personal data is handled is told
@@ -9,6 +9,8 @@ in the [privacy notice](/privacy?lang=en).
 - You register with your email address and log in with links sent to it.
 - An account is for one person. Don't let others use your account.
 - The free lessons and practices are open to everyone registered.
+- Guests invited by Taiji-Timo get the members' lessons free, without a
+  membership.
 
 ## Membership
 
