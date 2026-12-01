@@ -29,10 +29,11 @@
 //! 12. [Play the Guitar](movement:12)
 //! ```
 //!
-//! A heading that starts with the movement's number, "### Movement 12, ..."
-//! or "### Liike 12, ...", is where such a link lands (`#movement-12`), as
-//! is one of several, "### Movements 17 and 50, ..." or "### Liikkeet 17 ja
-//! 50, ...".
+//! A heading that names the movement, like "### After [Brush Left Knee and
+//! Push](movement:11), movement 12" or "### Liikkeen ... jälkeen, liike 12",
+//! is where such a link lands (`#movement-12`), as is one that names several,
+//! "### After ..., movements 17 and 50" or "### Liikkeen ... jälkeen,
+//! liikkeet 17 ja 50".
 //!
 //! Each set in `course.toml`:
 //!
@@ -707,34 +708,94 @@ impl MovementLinks<'_> {
     }
 }
 
-/// The movements a heading starts with, like "Movement 12, after ...",
-/// "Movements 17 and 50, after ..." or "Liikkeet 4, 29 ja 54, ...".
+/// The movements a heading names, like "After ..., movement 12",
+/// "After ..., movements 17 and 50" or "Liikkeen ... jälkeen, liikkeet 4, 29
+/// ja 54", given its text outside its links.
 fn heading_movements(heading: &str) -> Vec<&str> {
-    let Some((word, mut rest)) = heading.split_once(' ') else {
-        return Vec::new();
-    };
-    if !matches!(word, "Movement" | "Movements" | "Liike" | "Liikkeet") {
-        return Vec::new();
+    const WORDS: [&str; 4] = ["movements ", "movement ", "liikkeet ", "liike "];
+    // In ASCII lower case only, so its positions are the heading's
+    let lower = heading.to_ascii_lowercase();
+    for (start, _) in lower.char_indices() {
+        let after_word = lower[..start].ends_with(|c: char| c.is_alphanumeric());
+        let Some(word) = WORDS.iter().find(|word| lower[start..].starts_with(*word)) else {
+            continue;
+        };
+        if after_word {
+            continue;
+        }
+        let numbers = numbers_from(&heading[start + word.len()..]);
+        if !numbers.is_empty() {
+            return numbers;
+        }
     }
+    Vec::new()
+}
+
+/// The numbers `text` starts with, like "17 and 50" or "4, 29 ja 54".
+fn numbers_from(mut text: &str) -> Vec<&str> {
     let mut numbers = Vec::new();
     loop {
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         if digits == 0 {
             break;
         }
-        numbers.push(&rest[..digits]);
-        rest = &rest[digits..];
+        numbers.push(&text[..digits]);
+        text = &text[digits..];
         // On to the next number, if one follows
         let Some(next) = [", ", " and ", " ja "]
             .iter()
-            .find_map(|separator| rest.strip_prefix(separator))
+            .find_map(|separator| text.strip_prefix(separator))
             .filter(|next| next.starts_with(|c: char| c.is_ascii_digit()))
         else {
             break;
         };
-        rest = next;
+        text = next;
     }
     numbers
+}
+
+/// Gives each heading that names movements their anchors, where the links to
+/// them land: the heading's anchor is the first's, and the others get their
+/// own at its start.
+fn anchor_movement_headings(events: &mut Vec<Event>) {
+    let mut position = 0;
+    while position < events.len() {
+        if !matches!(
+            events[position],
+            Event::Start(Tag::Heading { id: None, .. })
+        ) {
+            position += 1;
+            continue;
+        }
+        let start = position;
+        let mut text = String::new();
+        let mut in_link = 0;
+        while let Some(event) = events.get(position) {
+            match event {
+                Event::End(TagEnd::Heading(_)) => break,
+                Event::Start(Tag::Link { .. }) => in_link += 1,
+                Event::End(TagEnd::Link) => in_link -= 1,
+                Event::Text(part) if in_link == 0 => text.push_str(part),
+                _ => {}
+            }
+            position += 1;
+        }
+        let numbers: Vec<String> = heading_movements(&text)
+            .into_iter()
+            .map(String::from)
+            .collect();
+        if let Some((first, rest)) = numbers.split_first() {
+            if let Event::Start(Tag::Heading { id, .. }) = &mut events[start] {
+                *id = Some(format!("movement-{first}").into());
+            }
+            for (offset, number) in rest.iter().enumerate() {
+                let span = format!(r#"<span id="movement-{number}"></span>"#);
+                events.insert(start + 1 + offset, Event::InlineHtml(span.into()));
+            }
+            position += rest.len();
+        }
+        position += 1;
+    }
 }
 
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
@@ -771,28 +832,6 @@ fn render_lesson_text(
                     id,
                 })
             }
-            Event::Text(text) => {
-                // A heading of movements is where the links to them land:
-                // the heading's anchor is the first's, and the others get
-                // their own at its start.
-                let mut others = Vec::new();
-                if let Some(Event::Start(Tag::Heading { id: id @ None, .. })) = out.last_mut() {
-                    let numbers = heading_movements(&text);
-                    if let Some((first, rest)) = numbers.split_first() {
-                        *id = Some(format!("movement-{first}").into());
-                        others = rest
-                            .iter()
-                            .map(|number| format!(r#"<span id="movement-{number}"></span>"#))
-                            .collect();
-                    }
-                }
-                out.extend(
-                    others
-                        .into_iter()
-                        .map(|span| Event::InlineHtml(span.into())),
-                );
-                Event::Text(text)
-            }
             other => other,
         };
         let Event::Start(Tag::Image { dest_url, .. }) = &event else {
@@ -825,6 +864,7 @@ fn render_lesson_text(
         out.push(Event::Html(player.into()));
         names.push(name);
     }
+    anchor_movement_headings(&mut out);
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, out.into_iter());
     Ok((html, names))
@@ -1073,11 +1113,11 @@ mod tests {
             set: "slow-set",
             teaching: &teaching,
         };
-        let source = "12. [Play the Guitar](movement:12)\n\n### Movement 12, after Brush\n\n### Liike 7\n\n### Movements\n\n### Movements 17 and 50, after Cross\n\n### Liikkeet 4, 29, 54 ja 57, liikkeen X jälkeen\n";
+        let source = "12. [Play the Guitar](movement:12)\n\n### After [Brush](movement:12), movement 12\n\n### Liike 7\n\n### Movements\n\n### After Cross, movements 17 and 50\n\n### Liikkeen [X](movement:12) jälkeen, liikkeet 4, 29, 54 ja 57\n\n### After [Tai Chi Starting Movement 2](movement:12), movement 3\n";
         let (html, _) = render_lesson_text(source, "/v/", &links, Language::Fi)?;
         assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
         assert!(
-            html.contains(r#"<h3 id="movement-12">Movement 12, after Brush</h3>"#),
+            html.contains(r#"<h3 id="movement-12">After <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
             "{html}"
         );
         assert!(
@@ -1085,8 +1125,10 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<h3>Movements</h3>"), "{html}");
-        assert!(html.contains(r#"<h3 id="movement-17"><span id="movement-50"></span>Movements 17 and 50, after Cross</h3>"#), "{html}");
-        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeet 4, 29, 54 ja 57, liikkeen X jälkeen</h3>"#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-17"><span id="movement-50"></span>After Cross, movements 17 and 50</h3>"#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeen <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">X</a> jälkeen, liikkeet 4, 29, 54 ja 57</h3>"#), "{html}");
+        // The names in the links don't count
+        assert!(html.contains(r#"<h3 id="movement-3">After "#), "{html}");
         for source in ["[x](movement:13)", "[x](movement:twelve)", "[x](movement:)"] {
             let Err(message) = render_lesson_text(source, "/v/", &links, Language::En) else {
                 return Err(format!("{source}: accepted").into());
