@@ -1531,7 +1531,7 @@ async fn set_page(
                     }
                 }
                 p.lesson-nav {
-                    a href=(href("/lessons", language)) { (t.all_lessons) }
+                    a href=(href("/lessons", language)) { (t.lessons_title) }
                 }
             },
         ),
@@ -2591,6 +2591,21 @@ mod tests {
             let uri = format!("/lessons/slow-set/opening/videos/{file}?lang=en");
             let reply = site.get(&uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{file}");
+        }
+        Ok(())
+    }
+
+    /// A set's page links back to the lessons, the list of all sets.
+    #[tokio::test]
+    async fn set_pages_link_back_to_the_lessons() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        for (language, link) in [("en", "Lessons"), ("fi", "Oppitunnit")] {
+            let uri = format!("/lessons/practices?lang={language}");
+            let reply = site.get(&uri, Some(&session)).await?;
+            assert!(reply.body.contains(&format!(
+                r#"<p class="lesson-nav"><a href="/lessons?lang={language}">{link}</a></p>"#
+            )));
         }
         Ok(())
     }
