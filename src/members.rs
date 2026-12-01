@@ -200,7 +200,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/lessons/{set}", get(set_page))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
         .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
-        .route("/lessons/{set}/{lesson}/video", get(lesson_video))
+        .route("/lessons/{set}/{lesson}/videos/{file}", get(lesson_video))
         .route("/membership/checkout", post(checkout))
         .route("/membership/welcome", get(welcome))
         .route("/membership/manage", post(manage_membership))
@@ -1575,13 +1575,6 @@ async fn lesson_page(
         }
         h2 { (lesson.title(language)) }
         @if access.is_open() {
-            @if lesson.video(language).is_some() {
-                video.lesson-video controls preload="metadata" controlslist="nodownload"
-                    src=(href(&format!("/lessons/{}/{}/video", set.slug, lesson.slug), language)) {
-                    (t.video_unsupported)
-                }
-                p.video-notice { (t.video_notice) }
-            }
             div.lesson-text { (PreEscaped(lesson.html(language))) }
             @if let Some(passing) = lesson.passing {
                 p.passing { (t.passing_label) ": " (passing_text(t, passing)) }
@@ -1633,11 +1626,11 @@ async fn lesson_page(
         .into_response())
 }
 
-/// A lesson's video, for those who may open the lesson. The browser asks
-/// for it in parts (Range requests) as it plays and seeks.
+/// A video a lesson's text shows, for those who may open the lesson. The
+/// browser asks for it in parts (Range requests) as it plays and seeks.
 async fn lesson_video(
     State(members): State<Arc<Members>>,
-    UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
+    UrlPath((set_slug, lesson_slug, file)): UrlPath<(String, String, String)>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     request: Request,
 ) -> Page {
@@ -1652,7 +1645,7 @@ async fn lesson_video(
         Access::NeedsLogin => return Ok(redirect("/login", language)),
         _ => return Ok(StatusCode::FORBIDDEN.into_response()),
     }
-    let Some(path) = lesson.video(language) else {
+    let Some(path) = lesson.video(&file) else {
         return Ok(not_found(language));
     };
     let Ok(mut response) = ServeFile::new(path).oneshot(request).await;
@@ -2279,7 +2272,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><video "#
+            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text">"#
         ));
         assert!(
             reply
@@ -2523,7 +2516,7 @@ mod tests {
     async fn videos_are_shown_to_those_who_may_open_the_lesson() -> TestResult {
         let site = site(false).await?;
         let reply = site
-            .get("/lessons/slow-set/opening/video?lang=en", None)
+            .get("/lessons/slow-set/opening/videos/video.mp4?lang=en", None)
             .await?;
         assert_eq!(reply.location(), "/login?lang=en");
 
@@ -2531,7 +2524,8 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<video class="lesson-video" controls preload="metadata" controlslist="nodownload" src="/lessons/slow-set/opening/video?lang=fi">"#));
+        assert!(reply.body.contains(r#"<figure class="lesson-video"><video controls preload="metadata" controlslist="nodownload" src="/lessons/slow-set/opening/videos/video.mp4?lang=fi">"#));
+        assert!(reply.body.contains("<figcaption>Avaus edestä</figcaption>"));
         assert!(reply.body.contains("käyttöehtojen vastaista"));
         let reply = site
             .get("/lessons/slow-set/preparation?lang=en", Some(&session))
@@ -2539,7 +2533,10 @@ mod tests {
         assert!(!reply.body.contains("<video"));
 
         let reply = site
-            .get("/lessons/slow-set/opening/video?lang=en", Some(&session))
+            .get(
+                "/lessons/slow-set/opening/videos/video.mp4?lang=en",
+                Some(&session),
+            )
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: opening\n");
@@ -2548,7 +2545,7 @@ mod tests {
         assert_eq!(reply.headers[header::CONTENT_DISPOSITION], "inline");
 
         let request = Request::builder()
-            .uri("/lessons/slow-set/opening/video?lang=en")
+            .uri("/lessons/slow-set/opening/videos/video.mp4?lang=en")
             .header(header::COOKIE, format!("session={session}"))
             .header(header::RANGE, "bytes=0-2")
             .header(header::ACCEPT_ENCODING, "gzip, br")
@@ -2561,7 +2558,7 @@ mod tests {
 
         let reply = site
             .get(
-                "/lessons/slow-set/single-whip/video?lang=en",
+                "/lessons/slow-set/single-whip/videos/video-fi.mp4?lang=en",
                 Some(&session),
             )
             .await?;
@@ -2569,11 +2566,17 @@ mod tests {
         assert_eq!(reply.body, "");
         let reply = site
             .get(
-                "/lessons/slow-set/preparation/video?lang=en",
+                "/lessons/slow-set/preparation/videos/video.mp4?lang=en",
                 Some(&session),
             )
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        // Only videos a text shows, not the lesson's other files
+        for file in ["en.md", "other.mp4", "..%2Fopening%2Fvideo.mp4"] {
+            let uri = format!("/lessons/slow-set/opening/videos/{file}?lang=en");
+            let reply = site.get(&uri, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{file}");
+        }
         Ok(())
     }
 

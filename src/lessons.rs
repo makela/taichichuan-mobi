@@ -7,12 +7,20 @@
 //! <set>/lessons.toml            the set's lessons, in order
 //! <set>/<lesson>/en.md          lesson text in English, Markdown
 //! <set>/<lesson>/fi.md          lesson text in Finnish
-//! <set>/<lesson>/video.mp4      optional video, the same in both languages, or
-//! <set>/<lesson>/video-en.mp4   a video in English
-//! <set>/<lesson>/video-fi.mp4   and in Finnish
+//! <set>/<lesson>/<name>.mp4     videos, shown where a text puts them
 //! ```
 //!
-//! A video in one language only is shown in both.
+//! A text puts a video in its place like a Markdown image, on a line of its
+//! own, with the caption in the brackets:
+//!
+//! ```markdown
+//! ![Swing hands from the front](front.mp4)
+//! ```
+//!
+//! The file is in the lesson's directory, its name of letters, digits, `-`
+//! and `_`. Each language's text shows the videos it names, the same files or
+//! its own. A video named but missing is warned about, not refused, as videos
+//! are copied to the server separately.
 //!
 //! Each set in `course.toml`:
 //!
@@ -67,7 +75,8 @@
 //! Without either, a practice is open to members from the start. Free lessons
 //! and practices are only in sets that require no other set.
 
-use pulldown_cmark::{Event, Options, Parser};
+use maud::html;
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -188,8 +197,10 @@ pub struct Lesson {
     titles: Titles,
     /// Rendered from Markdown, in English and in Finnish.
     html: [String; 2],
-    /// The video files for English and Finnish, if any.
-    videos: Option<[PathBuf; 2]>,
+    /// The lesson's directory, which has its videos.
+    dir: PathBuf,
+    /// The videos the texts show, by file name.
+    videos: HashSet<String>,
 }
 
 impl Lesson {
@@ -205,29 +216,9 @@ impl Lesson {
         }
     }
 
-    /// The lesson's video file in `language`, if it has a video.
-    pub fn video(&self, language: Language) -> Option<&Path> {
-        let [en, fi] = self.videos.as_ref()?;
-        Some(match language {
-            Language::En => en,
-            Language::Fi => fi,
-        })
-    }
-}
-
-/// The videos of the lesson in `lesson_dir`, for English and Finnish.
-fn find_videos(lesson_dir: &Path) -> Option<[PathBuf; 2]> {
-    let existing = |name: &str| {
-        let path = lesson_dir.join(name);
-        path.is_file().then_some(path)
-    };
-    let common = existing("video.mp4");
-    let en = existing("video-en.mp4").or_else(|| common.clone());
-    let fi = existing("video-fi.mp4").or(common);
-    match (en, fi) {
-        (Some(en), Some(fi)) => Some([en, fi]),
-        (Some(only), None) | (None, Some(only)) => Some([only.clone(), only]),
-        (None, None) => None,
+    /// The file of the video `name`, if a text of the lesson shows it.
+    pub fn video(&self, name: &str) -> Option<PathBuf> {
+        self.videos.contains(name).then(|| self.dir.join(name))
     }
 }
 
@@ -411,13 +402,27 @@ impl Course {
                 }
 
                 let lesson_dir = dir.join(set).join(&lesson.slug);
-                let text = |code: &str| {
-                    let path = lesson_dir.join(format!("{code}.md"));
-                    std::fs::read_to_string(&path)
-                        .map(|text| render_markdown(&text))
-                        .map_err(|error| format!("{}: {error}", path.display()))
+                let videos_url = format!("/lessons/{set}/{}/videos/", lesson.slug);
+                let mut videos = HashSet::new();
+                let mut text = |language: Language| {
+                    let path = lesson_dir.join(format!("{}.md", language.code()));
+                    let source = std::fs::read_to_string(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    let (html, names) = render_lesson_text(&source, &videos_url, language)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    videos.extend(names);
+                    Ok::<_, String>(html)
                 };
-                let html = [text("en")?, text("fi")?];
+                let html = [text(Language::En)?, text(Language::Fi)?];
+                for name in &videos {
+                    if !lesson_dir.join(name).is_file() {
+                        tracing::warn!(
+                            lesson = key,
+                            video = name,
+                            "A video the lesson shows is missing"
+                        );
+                    }
+                }
                 lessons.push(Lesson {
                     slug: lesson.slug,
                     key,
@@ -427,7 +432,8 @@ impl Course {
                     opens_after: None,
                     titles: lesson.title,
                     html,
-                    videos: find_videos(&lesson_dir),
+                    dir: lesson_dir,
+                    videos,
                 });
             }
             sets.push(Set {
@@ -616,17 +622,110 @@ impl Access {
 /// lesson texts can't add scripts, styles or anything else the pages'
 /// Content-Security-Policy would block.
 pub fn render_markdown(source: &str) -> String {
-    let parser = Parser::new_ext(
+    let mut html = String::new();
+    pulldown_cmark::html::push_html(&mut html, markdown_events(source).into_iter());
+    html
+}
+
+fn markdown_events(source: &str) -> Vec<Event<'_>> {
+    Parser::new_ext(
         source,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
     )
     .map(|event| match event {
         Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
         other => other,
-    });
+    })
+    .collect()
+}
+
+/// A lesson text to HTML, as `render_markdown`, with its videos in their
+/// places: an image of an .mp4 file on a line of its own becomes a player of
+/// the file at `videos_url` + its name, with the brackets' text as its
+/// caption. The first one has the notice under it that the videos are for
+/// the member's own practice. Also gives the videos' file names.
+fn render_lesson_text(
+    source: &str,
+    videos_url: &str,
+    language: Language,
+) -> Result<(String, Vec<String>), String> {
+    let events = markdown_events(source);
+    let mut out = Vec::with_capacity(events.len());
+    let mut names = Vec::new();
+    let mut rest = events.into_iter();
+    while let Some(event) = rest.next() {
+        let Event::Start(Tag::Image { dest_url, .. }) = &event else {
+            out.push(event);
+            continue;
+        };
+        if !dest_url.to_ascii_lowercase().ends_with(".mp4") {
+            out.push(event);
+            continue;
+        }
+        let name = dest_url.to_string();
+        check_video_name(&name)?;
+        let mut caption = String::new();
+        for inner in rest.by_ref() {
+            match inner {
+                Event::End(TagEnd::Image) => break,
+                Event::Text(text) | Event::Code(text) => caption.push_str(&text),
+                _ => {}
+            }
+        }
+        // Alone in its paragraph, which the player takes the place of
+        let alone = matches!(out.last(), Some(Event::Start(Tag::Paragraph)))
+            && matches!(rest.next(), Some(Event::End(TagEnd::Paragraph)));
+        if !alone {
+            return Err(format!("put the video {name} on a line of its own"));
+        }
+        out.pop();
+        let src = format!("{videos_url}{name}?lang={}", language.code());
+        let player = video_player(&src, &caption, names.is_empty(), language);
+        out.push(Event::Html(player.into()));
+        names.push(name);
+    }
     let mut html = String::new();
-    pulldown_cmark::html::push_html(&mut html, parser);
-    html
+    pulldown_cmark::html::push_html(&mut html, out.into_iter());
+    Ok((html, names))
+}
+
+/// A video's file name must be a plain one in the lesson's directory.
+fn check_video_name(name: &str) -> Result<(), String> {
+    // .mp4 in lower case only: an .MP4 is taken for a video too, and refused here
+    let plain = name.strip_suffix(".mp4").is_some_and(|stem| {
+        !stem.is_empty()
+            && stem
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    });
+    if plain {
+        Ok(())
+    } else {
+        Err(format!(
+            "the video {name}: name it with letters, digits, - and _, ending .mp4, in the lesson's directory"
+        ))
+    }
+}
+
+/// A lesson's video player, with its caption and, under the first one, the
+/// notice on sharing.
+fn video_player(src: &str, caption: &str, first: bool, language: Language) -> String {
+    let t = crate::Translations::for_language(language);
+    html! {
+        figure.lesson-video {
+            video controls preload="metadata" controlslist="nodownload" src=(src) {
+                (t.video_unsupported)
+            }
+            @if !caption.is_empty() {
+                figcaption { (caption) }
+            }
+        }
+        @if first {
+            p.video-notice { (t.video_notice) }
+        }
+    }
+    .into_string()
+        + "\n"
 }
 
 #[cfg(test)]
@@ -722,15 +821,16 @@ mod tests {
         let (_, preparation) = course
             .find("slow-set", "preparation")
             .ok_or("preparation")?;
-        assert_eq!(preparation.video(Language::En), None);
+        assert_eq!(preparation.video("video.mp4"), None);
         let (_, opening) = course.find("slow-set", "opening").ok_or("opening")?;
         let video = Path::new("tests/lessons/slow-set/opening/video.mp4");
-        assert_eq!(opening.video(Language::En), Some(video));
-        assert_eq!(opening.video(Language::Fi), Some(video));
-        // single-whip has a Finnish video only, shown in English too.
+        assert_eq!(opening.video("video.mp4").as_deref(), Some(video));
+        // Only the videos the texts show
+        assert_eq!(opening.video("other.mp4"), None);
+        assert_eq!(opening.video("en.md"), None);
+        // single-whip's texts both show its one video.
         let video = Path::new("tests/lessons/slow-set/single-whip/video-fi.mp4");
-        assert_eq!(whip.video(Language::En), Some(video));
-        assert_eq!(whip.video(Language::Fi), Some(video));
+        assert_eq!(whip.video("video-fi.mp4").as_deref(), Some(video));
         Ok(())
     }
 
@@ -794,6 +894,51 @@ mod tests {
             Access::NeedsLogin
         );
         assert!(Open.is_open() && Done.is_open() && !NeedsPrevious.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn videos_are_shown_where_the_text_puts_them() -> TestResult {
+        let source = "Before.\n\n![Swing <hands> *front*](front.mp4)\n\nBetween.\n\n![](steps.mp4)\n\n![A picture](p.png)\n";
+        let (html, names) = render_lesson_text(source, "/lessons/a/b/videos/", Language::En)?;
+        assert_eq!(names, ["front.mp4", "steps.mp4"]);
+        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
+        assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
+        // The notice once, under the first video
+        assert_eq!(html.matches("video-notice").count(), 1);
+        // Other images stay images
+        assert!(
+            html.contains(r#"<img src="p.png" alt="A picture" />"#),
+            "{html}"
+        );
+        let (html, _) = render_lesson_text("![Edestä](front.mp4)", "/v/", Language::Fi)?;
+        assert!(
+            html.contains("src=\"/v/front.mp4?lang=fi\">Selaimesi ei pysty"),
+            "{html}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn videos_are_refused_inline_or_outside_the_lesson() -> TestResult {
+        for (source, error) in [
+            (
+                "Look: ![x](a.mp4)",
+                "put the video a.mp4 on a line of its own",
+            ),
+            (
+                "![x](a.mp4) and more",
+                "put the video a.mp4 on a line of its own",
+            ),
+            ("![x](../b/a.mp4)", "the video ../b/a.mp4: name it"),
+            ("![x](.mp4)", "the video .mp4: name it"),
+            ("![x](A.MP4)", "the video A.MP4: name it"),
+        ] {
+            let Err(message) = render_lesson_text(source, "/v/", Language::En) else {
+                return Err(format!("{source}: accepted").into());
+            };
+            assert!(message.starts_with(error), "{source}: {message}");
+        }
         Ok(())
     }
 

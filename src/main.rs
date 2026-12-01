@@ -455,6 +455,7 @@ struct Translations {
     lesson_done: &'static str,
     server_error_title: &'static str,
     server_error: &'static str,
+    /// Under a lesson's first video, see `lessons::render_lesson_text`
     video_notice: &'static str,
     video_unsupported: &'static str,
     lesson_count: &'static str,

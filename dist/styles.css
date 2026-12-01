@@ -438,12 +438,22 @@ p.lesson-meta {
   opacity: 0.7;
 }
 
+/* A video in a lesson's text, with its caption, lined up with the text */
 .lesson-video {
+  margin: 0.75rem 2.25rem 0.5rem;
+}
+
+.lesson-video video {
   display: block;
-  width: calc(100% - 3rem);
-  margin: 0.75rem 1.5rem 0.25rem;
+  width: 100%;
   border-radius: 0.5rem;
   background: black;
+}
+
+.lesson-video figcaption {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  opacity: 0.8;
 }
 
 .video-notice {

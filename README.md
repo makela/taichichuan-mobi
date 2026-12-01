@@ -63,10 +63,13 @@ of movements taught in lessons above them, passed in their place like the
 others. The server refuses to start if the course has mistakes, such as a
 movement taught in two lessons, and says what is wrong.
 
-A lesson can have a video: `<set>/<lesson>/video.mp4`, or `video-en.mp4` and
-`video-fi.mp4` for each language. The site serves it only to those who may open
-the lesson, and a note under it says that downloading or sharing the
-videos is against the terms of use. Before adding a video, remove its metadata,
+A lesson's text shows videos where it puts them, written like Markdown images
+on lines of their own, `![Caption](front.mp4)`, with the files in the lesson's
+directory. The site serves a video only to those who may open the lesson, and
+only if a text shows it; a note under the first one says that downloading or
+sharing the videos is against the terms of use. A video named in a text but
+missing is only warned about when the server starts, as the videos are copied
+to the server separately. Before adding a video, remove its metadata,
 which in phone videos includes the location, and move its index to the start so
 that it starts playing before it has all loaded:
 
