@@ -36,9 +36,11 @@
 //! liikkeet 17 ja 50".
 //!
 //! Such a heading with a link starts a section on how the movement starts
-//! after the linked one. When the lesson teaching the linked movement comes
-//! later in the form, the section, heading and all, is shown once that lesson
-//! is passed. The section goes on to the next heading of its level or higher.
+//! after the linked one, which goes on to the next heading of its level or
+//! higher. These sections come first on the lesson's page, before the rest of
+//! its text, their headings marked "← ". When the lesson teaching the linked
+//! movement comes later in the form, the section is shown once that lesson is
+//! passed.
 //!
 //! Each set in `course.toml`:
 //!
@@ -251,6 +253,9 @@ pub struct Section {
     /// The heading that starts the section, if any.
     pub heading: String,
     pub body: String,
+    /// On how the movement starts after another: shown before the rest of
+    /// the text, its heading starting with "← ".
+    pub starts_after: bool,
     /// The position in the set of a later lesson to pass before the section
     /// is shown: the one teaching the movement this section starts after.
     pub opens_after: Option<usize>,
@@ -871,6 +876,8 @@ fn anchor_movement_headings(events: &mut Vec<Event>) -> Vec<bool> {
 /// start after, by `heading_links`, the position of the lesson teaching the
 /// first linked movement in each heading in order, if any. Such a section
 /// goes on to the next heading of its level or higher, outside other blocks.
+/// Its `opens_after` is that lesson, until `Course::load` keeps later ones
+/// only.
 fn split_sections(
     events: Vec<Event>,
     heading_links: &[Option<usize>],
@@ -893,7 +900,7 @@ fn split_sections(
     let mut ordinal = 0;
     let mut in_heading = false;
     for event in events {
-        if let Event::Start(Tag::Heading { level, .. }) = &event {
+        if let &Event::Start(Tag::Heading { level, .. }) = &event {
             let after = heading_links
                 .get(ordinal)
                 .copied()
@@ -902,9 +909,14 @@ fn split_sections(
             ordinal += 1;
             let current = parts.last().and_then(|part| part.level);
             if depth == 0 && after.is_some() {
-                parts.push(new_part(after, Some(*level)));
+                let mut part = new_part(after, Some(level));
+                part.heading.push(event);
+                part.heading.push(Event::Text("← ".into()));
+                parts.push(part);
                 in_heading = true;
-            } else if depth == 0 && current.is_some_and(|current| *level <= current) {
+                depth += 1;
+                continue;
+            } else if depth == 0 && current.is_some_and(|current| level <= current) {
                 parts.push(new_part(None, None));
             }
         }
@@ -937,6 +949,7 @@ fn split_sections(
         .map(|part| Section {
             heading: to_html(part.heading),
             body: to_html(part.body),
+            starts_after: part.opens_after.is_some(),
             opens_after: part.opens_after,
         })
         .collect()
@@ -1150,8 +1163,15 @@ mod tests {
         assert!(
             sections[1]
                 .heading
-                .starts_with(r#"<h3 id="movement-4">After "#)
+                .starts_with(r#"<h3 id="movement-4">← After "#),
+            "{}",
+            sections[1].heading
         );
+        let starts: Vec<bool> = sections
+            .iter()
+            .map(|section| section.starts_after)
+            .collect();
+        assert_eq!(starts, [false, true, true, false]);
         assert!(sections[1].body.contains("<h4>Details</h4>\n<p>More.</p>"));
         // In a quote, the heading starts no section of its own
         assert!(sections[2].body.contains("<blockquote>"));
@@ -1359,7 +1379,7 @@ mod tests {
         let (html, _) = joined_text(source, "/v/", &links, Language::Fi)?;
         assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
         assert!(
-            html.contains(r#"<h3 id="movement-12">After <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
+            html.contains(r#"<h3 id="movement-12">← After <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
             "{html}"
         );
         assert!(
@@ -1368,9 +1388,9 @@ mod tests {
         );
         assert!(html.contains("<h3>Movements</h3>"), "{html}");
         assert!(html.contains(r#"<h3 id="movement-17"><span id="movement-50"></span>After Cross, movements 17 and 50</h3>"#), "{html}");
-        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeen <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">X</a> jälkeen, liikkeet 4, 29, 54 ja 57</h3>"#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-4">← <span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeen <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">X</a> jälkeen, liikkeet 4, 29, 54 ja 57</h3>"#), "{html}");
         // The names in the links don't count
-        assert!(html.contains(r#"<h3 id="movement-3">After "#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-3">← After "#), "{html}");
         for source in ["[x](movement:13)", "[x](movement:twelve)", "[x](movement:)"] {
             let Err(message) = render_lesson_text(source, "/v/", &links, Language::En) else {
                 return Err(format!("{source}: accepted").into());

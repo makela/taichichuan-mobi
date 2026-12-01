@@ -23,7 +23,7 @@ use tower_http::services::ServeFile;
 
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
-    Access, Course, Kind, Learner, Lesson, LessonId, Passing, Set, render_markdown,
+    Access, Course, Kind, Learner, Lesson, LessonId, Passing, Section, Set, render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::stripe::{self, Stripe, Webhook};
@@ -1223,7 +1223,7 @@ fn lesson_status(
 
 /// E.g. "Movement 1" or "Movements 5, 30".
 /// "← After: X, Y": links to the lessons a lesson starts after, at the
-/// movements it starts after.
+/// movements it starts after, for a text without sections on them.
 fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: Language) -> Markup {
     html! {
         "← " (t.after_lessons) ": "
@@ -1377,21 +1377,43 @@ impl Members {
             .collect()
     }
 
-    /// A lesson's text without the sections waiting for later lessons that
-    /// aren't passed yet.
+    /// A lesson's text, first the ways into its movement: the sections on
+    /// how it starts after another, without those waiting for later lessons
+    /// not passed yet, or if the text has none, links to the lessons it
+    /// starts after. Then the rest of the text.
     fn lesson_text(
         &self,
+        t: &Translations,
         id: LessonId,
         lesson: &Lesson,
         progress: Option<&Progress>,
         language: Language,
     ) -> Markup {
+        let Some(set) = self.course.sets().get(id.set) else {
+            return html! {};
+        };
+        let sections = lesson.text(language);
+        let shown = |section: &&Section| {
+            self.unpassed(id.set, section.opens_after, progress)
+                .is_none()
+        };
+        let has_starts = sections.iter().any(|section| section.starts_after);
+        let after = if has_starts {
+            Vec::new()
+        } else {
+            self.after_lessons(id, lesson, progress)
+        };
         html! {
-            @for section in lesson.text(language) {
-                @if self.unpassed(id.set, section.opens_after, progress).is_none() {
-                    (PreEscaped(&section.heading))
-                    (PreEscaped(&section.body))
-                }
+            @if !after.is_empty() {
+                p.lesson-after { (after_links(t, set, &after, language)) }
+            }
+            @for section in sections.iter().filter(|section| section.starts_after).filter(shown) {
+                (PreEscaped(&section.heading))
+                (PreEscaped(&section.body))
+            }
+            @for section in sections.iter().filter(|section| !section.starts_after) {
+                (PreEscaped(&section.heading))
+                (PreEscaped(&section.body))
             }
         }
     }
@@ -1649,7 +1671,6 @@ async fn lesson_page(
     // A form's lessons go in order, on to the next once this one is passed;
     // practices are each on their own.
     let in_order = set.kind == Kind::Form && access == Access::Done;
-    let after = members.after_lessons(id, lesson, progress.as_ref());
     let next = members
         .open_lesson(id.set, id.lesson + 1, progress.as_ref())
         .filter(|_| in_order);
@@ -1659,9 +1680,6 @@ async fn lesson_page(
     let content = html! {
         p.lesson-meta {
             a href=(set_href(set, None, language)) { (set.title(language)) }
-            @if !after.is_empty() {
-                " · " (after_links(t, set, &after, language))
-            }
             @if set.kind == Kind::Form {
                 " · " (movements_text(t, &lesson.movements))
             }
@@ -1669,7 +1687,7 @@ async fn lesson_page(
         }
         h2 { (lesson.title(language)) }
         @if access.is_open() {
-            div.lesson-text { (members.lesson_text(id, lesson, progress.as_ref(), language)) }
+            div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
                 p.passing { (t.passing_label) ": " (passing_text(t, passing)) }
                 @if access == Access::Done {
@@ -2362,12 +2380,12 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · ← After: <a href="/lessons/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text">"#
+            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/lessons/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
         ));
         assert!(
             reply
                 .body
-                .contains(r#"<div class="lesson-text"><p>Raise the arms.</p>"#)
+                .contains("Preparation</a></p><p>Raise the arms.</p>")
         );
         assert!(reply.body.contains("To pass: answer a quiz"));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
