@@ -212,6 +212,9 @@ pub struct Lesson {
     pub free: bool,
     /// Goes over movements taught in earlier lessons of the form.
     pub reiteration: bool,
+    /// The lessons teaching the movements this one's start after, by their
+    /// positions in the set, each with that movement's number.
+    pub after: Vec<(usize, u8)>,
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
     titles: Titles,
@@ -444,6 +447,8 @@ impl Course {
                 for section in text.iter_mut().flatten() {
                     section.opens_after = section.opens_after.filter(|&after| after > position);
                 }
+                let after =
+                    after_lessons(&teaching, &lesson.movements, lesson.reiteration, position);
                 lessons.push(Lesson {
                     slug: lesson.slug,
                     key,
@@ -451,6 +456,7 @@ impl Course {
                     passing: lesson.passing,
                     free: lesson.free,
                     reiteration: lesson.reiteration,
+                    after,
                     opens_after: None,
                     titles: lesson.title,
                     text,
@@ -676,6 +682,36 @@ fn teaching_lessons(lessons: &[LessonEntry]) -> HashMap<u8, (usize, String)> {
         }
     }
     teaching
+}
+
+/// The lessons, other than the one at `own`, teaching the movements that
+/// `movements` start after, by their positions in the set and with the
+/// movement's number, in the order of `movements`. A reiteration starts
+/// after the one before its first movement only.
+fn after_lessons(
+    teaching: &HashMap<u8, (usize, String)>,
+    movements: &[u8],
+    reiteration: bool,
+    own: usize,
+) -> Vec<(usize, u8)> {
+    let starts = if reiteration {
+        movements.get(..1).unwrap_or_default()
+    } else {
+        movements
+    };
+    let mut after: Vec<(usize, u8)> = Vec::new();
+    for movement in starts {
+        let Some(previous) = movement.checked_sub(1) else {
+            continue;
+        };
+        if let Some(&(position, _)) = teaching.get(&previous)
+            && position != own
+            && !after.iter().any(|&(seen, _)| seen == position)
+        {
+            after.push((position, previous));
+        }
+    }
+    after
 }
 
 /// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in
@@ -1049,6 +1085,28 @@ mod tests {
             html.push_str(&section.body);
         }
         Ok((html, names))
+    }
+
+    #[test]
+    fn lessons_start_after_the_lessons_teaching_the_movements_before() {
+        let teaching = HashMap::from([
+            (1, (0, "a".to_string())),
+            (2, (1, "b".to_string())),
+            (3, (2, "c".to_string())),
+            (4, (1, "b".to_string())),
+            (5, (2, "c".to_string())),
+        ]);
+        assert_eq!(after_lessons(&teaching, &[1], false, 0), []);
+        assert_eq!(
+            after_lessons(&teaching, &[2, 4], false, 1),
+            [(0, 1), (2, 3)]
+        );
+        // Once per lesson, never itself
+        assert_eq!(after_lessons(&teaching, &[3, 5], false, 2), [(1, 2)]);
+        assert_eq!(after_lessons(&teaching, &[4, 5], false, 1), [(2, 3)]);
+        // A reiteration by its first movement
+        assert_eq!(after_lessons(&teaching, &[3, 4, 5], true, 3), [(1, 2)]);
+        assert_eq!(after_lessons(&teaching, &[], true, 3), []);
     }
 
     #[test]

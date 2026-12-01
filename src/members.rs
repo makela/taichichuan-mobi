@@ -1222,7 +1222,7 @@ fn lesson_status(
 }
 
 /// E.g. "Movement 1" or "Movements 5, 30".
-/// A lesson's title in the links to the previous and the next lesson; a
+/// A lesson's title in the link to the next lesson; a
 /// reiteration's with its movements, as they share their title.
 fn nav_title(t: &Translations, lesson: &Lesson, language: Language) -> String {
     if lesson.reiteration {
@@ -1335,6 +1335,32 @@ impl Members {
         self.course
             .lesson(id)
             .filter(|_| self.access(id, progress).is_open())
+    }
+
+    /// The lessons teaching the movements `lesson` starts after, each with
+    /// the movement, as far as the visitor may see them: earlier lessons that
+    /// are open, and later ones passed.
+    fn after_lessons(
+        &self,
+        id: LessonId,
+        lesson: &Lesson,
+        progress: Option<&Progress>,
+    ) -> Vec<(&Lesson, u8)> {
+        lesson
+            .after
+            .iter()
+            .filter_map(|&(position, movement)| {
+                let shown = if position < id.lesson {
+                    self.open_lesson(id.set, position, progress)
+                } else {
+                    self.unpassed(id.set, Some(position), progress)
+                        .is_none()
+                        .then(|| self.open_lesson(id.set, position, progress))
+                        .flatten()
+                };
+                shown.map(|shown| (shown, movement))
+            })
+            .collect()
     }
 
     /// A lesson's text without the sections waiting for later lessons that
@@ -1609,11 +1635,7 @@ async fn lesson_page(
     // A form's lessons go in order; practices are each on their own, so
     // they link only back to their set.
     let in_order = set.kind == Kind::Form;
-    let previous = id
-        .lesson
-        .checked_sub(1)
-        .filter(|_| in_order)
-        .and_then(|position| members.open_lesson(id.set, position, progress.as_ref()));
+    let after = members.after_lessons(id, lesson, progress.as_ref());
     let next = members
         .open_lesson(id.set, id.lesson + 1, progress.as_ref())
         .filter(|_| in_order);
@@ -1652,9 +1674,13 @@ async fn lesson_page(
             }
         }
         p.lesson-nav {
-            @if let Some(previous) = previous {
-                a href=(set_href(set, Some(previous), language)) rel="prev" {
-                    "← " (t.previous_lesson) ": " (nav_title(t, previous, language))
+            @if !after.is_empty() {
+                "← " (t.after_lessons) ": "
+                @for (index, (previous, movement)) in after.iter().enumerate() {
+                    @if index > 0 { ", " }
+                    a href={ (set_href(set, Some(previous), language)) "#movement-" (movement) } {
+                        (previous.title(language))
+                    }
                 }
                 " · "
             }
