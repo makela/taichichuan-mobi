@@ -1,4 +1,4 @@
-//! The login emails, and how they are sent: by SMTP, e.g. through Gmail, or,
+//! The login emails, and how they are sent: by SMTP, e.g. through the server's own mail server, or,
 //! without `SMTP_HOST`, only logged.
 
 use lettre::message::{Mailbox, MultiPart};
@@ -10,7 +10,7 @@ use crate::Language;
 use crate::accounts::{LINK_LIFETIME, LinkKind};
 
 /// Who the emails are from, by default.
-pub const DEFAULT_FROM: &str = "Taiji-Timo <taichitimo@gmail.com>";
+pub const DEFAULT_FROM: &str = "Taiji-Timo <timo@taichichuan.mobi>";
 
 /// How long sending one email may take before giving up.
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -102,11 +102,14 @@ pub fn login_link(
     link: &str,
 ) -> Result<Message, String> {
     let minutes = LINK_LIFETIME.num_minutes();
+    let site = site_of(link);
     let (subject, greeting, intro, button, expiry, ignore) = match (language, kind) {
         (Language::En, LinkKind::Login) => (
             "Your link to log in to Taiji-Timo",
             "Hi!",
-            "Here is your link to log in to the Taiji-Timo lessons:",
+            format!(
+                "You asked for a link to log in to the Taiji-Timo lessons at {site}. Here it is:"
+            ),
             "Log in",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't ask for it, just ignore this email.",
@@ -114,7 +117,9 @@ pub fn login_link(
         (Language::En, LinkKind::Register) => (
             "Finish registering to Taiji-Timo",
             "Hi!",
-            "Thank you for registering to the Taiji-Timo lessons! Finish with this link:",
+            format!(
+                "Thank you for registering to the Taiji-Timo lessons at {site}! Finish with this link:"
+            ),
             "Finish registering",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't register, just ignore this email, and no account is made.",
@@ -122,7 +127,9 @@ pub fn login_link(
         (Language::Fi, LinkKind::Login) => (
             "Kirjautumislinkkisi Taiji-Timoon",
             "Hei!",
-            "Tällä linkillä kirjaudut Taiji-Timon oppitunneille:",
+            format!(
+                "Pyysit linkkiä Taiji-Timon oppitunneille kirjautumiseen osoitteessa {site}. Tässä se on:"
+            ),
             "Kirjaudu sisään",
             format!("Linkki toimii kerran {minutes} minuutin ajan."),
             "Jos et pyytänyt linkkiä, voit jättää tämän viestin huomiotta.",
@@ -130,7 +137,9 @@ pub fn login_link(
         (Language::Fi, LinkKind::Register) => (
             "Viimeistele rekisteröitymisesi Taiji-Timoon",
             "Hei!",
-            "Kiitos, että rekisteröidyit Taiji-Timon oppitunneille! Viimeistele rekisteröityminen tällä linkillä:",
+            format!(
+                "Kiitos, että rekisteröidyit Taiji-Timon oppitunneille osoitteessa {site}! Viimeistele rekisteröityminen tällä linkillä:"
+            ),
             "Viimeistele rekisteröityminen",
             format!("Linkki toimii kerran {minutes} minuutin ajan."),
             "Jos et rekisteröitynyt, voit jättää tämän viestin huomiotta, eikä tiliä luoda.",
@@ -141,7 +150,7 @@ pub fn login_link(
         to,
         language,
         subject,
-        &[greeting, intro],
+        &[greeting, &intro],
         (button, link),
         &[&format!("{expiry} {ignore}")],
     )
@@ -194,8 +203,15 @@ pub fn inactivity_warning(
     )
 }
 
+/// The site's host name in `link`, e.g. taichichuan.mobi, which tells the
+/// reader where the email comes from.
+fn site_of(link: &str) -> &str {
+    let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 /// An email as they all are: paragraphs, a button with its link, more
-/// paragraphs and the signature, as HTML and as plain text.
+/// paragraphs and the signature with the site and the business ID, as HTML and as plain text.
 fn email(
     from: &Mailbox,
     to: &str,
@@ -206,8 +222,13 @@ fn email(
     after: &[&str],
 ) -> Result<Message, String> {
     let to: Mailbox = to.parse().map_err(|error| format!("{to}: {error}"))?;
+    let business_id = match language {
+        Language::En => "Business ID",
+        Language::Fi => "Y-tunnus",
+    };
+    let signature = format!("Taiji-Timo · {} · {business_id} 2212553-3", site_of(link));
     let text = format!(
-        "{}\n\n{link}\n\n{}\n\nTimo\n",
+        "{}\n\n{link}\n\n{}\n\nTimo\n{signature}\n",
         before.join("\n\n"),
         after.join("\n\n")
     );
@@ -228,7 +249,10 @@ fn email(
                         }
                     }
                     @for paragraph in after { p { (paragraph) } }
-                    p { "Timo" }
+                    p {
+                        "Timo" br;
+                        span style="color:#5b6b7a;font-size:14px" { (signature) }
+                    }
                 }
             }
         }
@@ -239,4 +263,41 @@ fn email(
         .subject(subject)
         .multipart(MultiPart::alternative_plain_html(text, html.into_string()))
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_is_the_links_host() {
+        assert_eq!(
+            site_of("https://taichichuan.mobi/login/confirm?token=x"),
+            "taichichuan.mobi"
+        );
+        assert_eq!(
+            site_of("http://localhost:3000/login?token=x"),
+            "localhost:3000"
+        );
+        assert_eq!(site_of("example.test"), "example.test");
+    }
+
+    #[test]
+    fn login_email_says_where_it_comes_from() -> Result<(), String> {
+        let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
+        let link = "https://taichichuan.mobi/login/confirm?token=x";
+        for (language, says) in [
+            (Language::En, "lessons at taichichuan.mobi."),
+            (Language::Fi, "osoitteessa taichichuan.mobi."),
+        ] {
+            let message = login_link(&from, "ann@example.fi", language, LinkKind::Login, link)?;
+            let raw = String::from_utf8_lossy(&message.formatted()).replace("=\r\n", "");
+            assert!(raw.contains(says), "{raw}");
+            assert!(
+                raw.contains("taichichuan.mobi =C2=B7"),
+                "the signature: {raw}"
+            );
+        }
+        Ok(())
+    }
 }
