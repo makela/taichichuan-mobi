@@ -30,7 +30,9 @@
 //! ```
 //!
 //! A heading that starts with the movement's number, "### Movement 12, ..."
-//! or "### Liike 12, ...", is where such a link lands (`#movement-12`).
+//! or "### Liike 12, ...", is where such a link lands (`#movement-12`), as
+//! is one of several, "### Movements 17 and 50, ..." or "### Liikkeet 17 ja
+//! 50, ...".
 //!
 //! Each set in `course.toml`:
 //!
@@ -705,15 +707,34 @@ impl MovementLinks<'_> {
     }
 }
 
-/// The anchor of a heading that starts with a movement's number, like
-/// "Movement 12, after ..." or "Liike 12, ...".
-fn movement_anchor(heading: &str) -> Option<String> {
-    let (word, rest) = heading.split_once(' ')?;
-    if !matches!(word, "Movement" | "Liike") {
-        return None;
+/// The movements a heading starts with, like "Movement 12, after ...",
+/// "Movements 17 and 50, after ..." or "Liikkeet 4, 29 ja 54, ...".
+fn heading_movements(heading: &str) -> Vec<&str> {
+    let Some((word, mut rest)) = heading.split_once(' ') else {
+        return Vec::new();
+    };
+    if !matches!(word, "Movement" | "Movements" | "Liike" | "Liikkeet") {
+        return Vec::new();
     }
-    let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    (!number.is_empty()).then(|| format!("movement-{number}"))
+    let mut numbers = Vec::new();
+    loop {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 {
+            break;
+        }
+        numbers.push(&rest[..digits]);
+        rest = &rest[digits..];
+        // On to the next number, if one follows
+        let Some(next) = [", ", " and ", " ja "]
+            .iter()
+            .find_map(|separator| rest.strip_prefix(separator))
+            .filter(|next| next.starts_with(|c: char| c.is_ascii_digit()))
+        else {
+            break;
+        };
+        rest = next;
+    }
+    numbers
 }
 
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
@@ -751,9 +772,25 @@ fn render_lesson_text(
                 })
             }
             Event::Text(text) => {
+                // A heading of movements is where the links to them land:
+                // the heading's anchor is the first's, and the others get
+                // their own at its start.
+                let mut others = Vec::new();
                 if let Some(Event::Start(Tag::Heading { id: id @ None, .. })) = out.last_mut() {
-                    *id = movement_anchor(&text).map(Into::into);
+                    let numbers = heading_movements(&text);
+                    if let Some((first, rest)) = numbers.split_first() {
+                        *id = Some(format!("movement-{first}").into());
+                        others = rest
+                            .iter()
+                            .map(|number| format!(r#"<span id="movement-{number}"></span>"#))
+                            .collect();
+                    }
                 }
+                out.extend(
+                    others
+                        .into_iter()
+                        .map(|span| Event::InlineHtml(span.into())),
+                );
                 Event::Text(text)
             }
             other => other,
@@ -1036,7 +1073,7 @@ mod tests {
             set: "slow-set",
             teaching: &teaching,
         };
-        let source = "12. [Play the Guitar](movement:12)\n\n### Movement 12, after Brush\n\n### Liike 7\n\n### Movements\n";
+        let source = "12. [Play the Guitar](movement:12)\n\n### Movement 12, after Brush\n\n### Liike 7\n\n### Movements\n\n### Movements 17 and 50, after Cross\n\n### Liikkeet 4, 29, 54 ja 57, liikkeen X jälkeen\n";
         let (html, _) = render_lesson_text(source, "/v/", &links, Language::Fi)?;
         assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
         assert!(
@@ -1048,6 +1085,8 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<h3>Movements</h3>"), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-17"><span id="movement-50"></span>Movements 17 and 50, after Cross</h3>"#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeet 4, 29, 54 ja 57, liikkeen X jälkeen</h3>"#), "{html}");
         for source in ["[x](movement:13)", "[x](movement:twelve)", "[x](movement:)"] {
             let Err(message) = render_lesson_text(source, "/v/", &links, Language::En) else {
                 return Err(format!("{source}: accepted").into());
