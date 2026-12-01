@@ -1222,6 +1222,20 @@ fn lesson_status(
 }
 
 /// E.g. "Movement 1" or "Movements 5, 30".
+/// "← After: X, Y": links to the lessons a lesson starts after, at the
+/// movements it starts after.
+fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: Language) -> Markup {
+    html! {
+        "← " (t.after_lessons) ": "
+        @for (index, (previous, movement)) in after.iter().enumerate() {
+            @if index > 0 { ", " }
+            a href={ (set_href(set, Some(previous), language)) "#movement-" (movement) } rel="prev" {
+                (previous.title(language))
+            }
+        }
+    }
+}
+
 /// A lesson's title in the link to the next lesson; a
 /// reiteration's with its movements, as they share their title.
 fn nav_title(t: &Translations, lesson: &Lesson, language: Language) -> String {
@@ -1632,9 +1646,9 @@ async fn lesson_page(
         return Ok(redirect("/login", language));
     }
     let t = &visit.t;
-    // A form's lessons go in order; practices are each on their own, so
-    // they link only back to their set.
-    let in_order = set.kind == Kind::Form;
+    // A form's lessons go in order, on to the next once this one is passed;
+    // practices are each on their own.
+    let in_order = set.kind == Kind::Form && access == Access::Done;
     let after = members.after_lessons(id, lesson, progress.as_ref());
     let next = members
         .open_lesson(id.set, id.lesson + 1, progress.as_ref())
@@ -1645,6 +1659,9 @@ async fn lesson_page(
     let content = html! {
         p.lesson-meta {
             a href=(set_href(set, None, language)) { (set.title(language)) }
+            @if !after.is_empty() {
+                " · " (after_links(t, set, &after, language))
+            }
             @if set.kind == Kind::Form {
                 " · " (movements_text(t, &lesson.movements))
             }
@@ -1673,20 +1690,8 @@ async fn lesson_page(
                 p { (linked_markup(t.continue_from, &[("lesson", link.as_str(), resume.title(language))])) }
             }
         }
-        p.lesson-nav {
-            @if !after.is_empty() {
-                "← " (t.after_lessons) ": "
-                @for (index, (previous, movement)) in after.iter().enumerate() {
-                    @if index > 0 { ", " }
-                    a href={ (set_href(set, Some(previous), language)) "#movement-" (movement) } {
-                        (previous.title(language))
-                    }
-                }
-                " · "
-            }
-            a href=(set_href(set, None, language)) { (set.title(language)) }
-            @if let Some(next) = next {
-                " · "
+        @if let Some(next) = next {
+            p.lesson-nav {
                 a href=(set_href(set, Some(next), language)) rel="next" {
                     (t.next_lesson) ": " (nav_title(t, next, language)) " →"
                 }
@@ -2357,7 +2362,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text">"#
+            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · ← After: <a href="/lessons/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text">"#
         ));
         assert!(
             reply
@@ -2494,11 +2499,12 @@ mod tests {
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
-        // Practices aren't in an order: only the way back to their set,
-        // though Standing before it is open.
+        // Practices aren't in an order: no way on, though Standing before it
+        // is open, only back to their set above.
+        assert!(!reply.body.contains("lesson-nav"), "{}", reply.body);
         assert!(
             reply.body.contains(
-                r#"<p class="lesson-nav"><a href="/lessons/practices?lang=en">Practices</a></p>"#
+                r#"<p class="lesson-meta"><a href="/lessons/practices?lang=en">Practices</a></p>"#
             ),
             "{}",
             reply.body
