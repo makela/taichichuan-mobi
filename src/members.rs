@@ -1557,11 +1557,17 @@ async fn lesson_page(
         return Ok(redirect("/login", language));
     }
     let t = &visit.t;
+    // A form's lessons go in order; practices are each on their own, so
+    // they link only back to their set.
+    let in_order = set.kind == Kind::Form;
     let previous = id
         .lesson
         .checked_sub(1)
+        .filter(|_| in_order)
         .and_then(|position| members.open_lesson(id.set, position, progress.as_ref()));
-    let next = members.open_lesson(id.set, id.lesson + 1, progress.as_ref());
+    let next = members
+        .open_lesson(id.set, id.lesson + 1, progress.as_ref())
+        .filter(|_| in_order);
     let resume = (access == Access::NeedsPrevious)
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
@@ -2409,6 +2415,15 @@ mod tests {
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
+        // Practices aren't in an order: only the way back to their set,
+        // though Standing before it is open.
+        assert!(
+            reply.body.contains(
+                r#"<p class="lesson-nav"><a href="/lessons/practices?lang=en">Practices</a></p>"#
+            ),
+            "{}",
+            reply.body
+        );
         let reply = site
             .get("/lessons/practices/push-hands?lang=en", Some(&session))
             .await?;
