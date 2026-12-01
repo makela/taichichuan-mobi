@@ -22,6 +22,16 @@
 //! its own. A video named but missing is warned about, not refused, as videos
 //! are copied to the server separately.
 //!
+//! A form's lesson texts link to a movement by its number, to the lesson that
+//! teaches it, at the movement's heading there:
+//!
+//! ```markdown
+//! 12. [Play the Guitar](movement:12)
+//! ```
+//!
+//! A heading that starts with the movement's number, "### Movement 12, ..."
+//! or "### Liike 12, ...", is where such a link lands (`#movement-12`).
+//!
 //! Each set in `course.toml`:
 //!
 //! ```toml
@@ -78,7 +88,7 @@
 use maud::html;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::Language;
@@ -367,6 +377,11 @@ impl Course {
             if lessons_file.lessons.is_empty() {
                 return Err(format!("set {set:?} has no lessons"));
             }
+            let teaching = teaching_lessons(&lessons_file.lessons);
+            let links = MovementLinks {
+                set,
+                teaching: &teaching,
+            };
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
             let mut paid_seen = false;
@@ -402,27 +417,7 @@ impl Course {
                 }
 
                 let lesson_dir = dir.join(set).join(&lesson.slug);
-                let videos_url = format!("/lessons/{set}/{}/videos/", lesson.slug);
-                let mut videos = HashSet::new();
-                let mut text = |language: Language| {
-                    let path = lesson_dir.join(format!("{}.md", language.code()));
-                    let source = std::fs::read_to_string(&path)
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
-                    let (html, names) = render_lesson_text(&source, &videos_url, language)
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
-                    videos.extend(names);
-                    Ok::<_, String>(html)
-                };
-                let html = [text(Language::En)?, text(Language::Fi)?];
-                for name in &videos {
-                    if !lesson_dir.join(name).is_file() {
-                        tracing::warn!(
-                            lesson = key,
-                            video = name,
-                            "A video the lesson shows is missing"
-                        );
-                    }
-                }
+                let (html, videos) = lesson_texts(&lesson_dir, &key, &links)?;
                 lessons.push(Lesson {
                     slug: lesson.slug,
                     key,
@@ -639,21 +634,130 @@ fn markdown_events(source: &str) -> Vec<Event<'_>> {
     .collect()
 }
 
+/// The lesson that teaches each movement of a form, by its slug.
+fn teaching_lessons(lessons: &[LessonEntry]) -> HashMap<u8, String> {
+    let mut teaching = HashMap::new();
+    for lesson in lessons.iter().filter(|lesson| !lesson.reiteration) {
+        for &movement in &lesson.movements {
+            teaching
+                .entry(movement)
+                .or_insert_with(|| lesson.slug.clone());
+        }
+    }
+    teaching
+}
+
+/// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in
+/// Finnish, and the videos they show, warning about the missing ones.
+fn lesson_texts(
+    lesson_dir: &Path,
+    key: &str,
+    links: &MovementLinks,
+) -> Result<([String; 2], HashSet<String>), String> {
+    let (set, lesson) = key.split_once('/').unwrap_or((key, ""));
+    let videos_url = format!("/lessons/{set}/{lesson}/videos/");
+    let mut videos = HashSet::new();
+    let mut text = |language: Language| {
+        let path = lesson_dir.join(format!("{}.md", language.code()));
+        let source = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let (html, names) = render_lesson_text(&source, &videos_url, links, language)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        videos.extend(names);
+        Ok::<_, String>(html)
+    };
+    let html = [text(Language::En)?, text(Language::Fi)?];
+    for name in &videos {
+        if !lesson_dir.join(name).is_file() {
+            tracing::warn!(
+                lesson = key,
+                video = name,
+                "A video the lesson shows is missing"
+            );
+        }
+    }
+    Ok((html, videos))
+}
+
+/// What a lesson text's `movement:` links go to: the lesson of the set
+/// that teaches each movement.
+struct MovementLinks<'a> {
+    set: &'a str,
+    teaching: &'a HashMap<u8, String>,
+}
+
+impl MovementLinks<'_> {
+    /// The address of `movement:<number>`, at the movement's heading in the
+    /// lesson that teaches it.
+    fn url(&self, number: &str, language: Language) -> Result<String, String> {
+        let lesson = number
+            .parse::<u8>()
+            .ok()
+            .and_then(|movement| self.teaching.get(&movement))
+            .ok_or_else(|| {
+                format!("movement:{number}: no lesson of the set teaches that movement")
+            })?;
+        Ok(format!(
+            "/lessons/{}/{lesson}?lang={}#movement-{number}",
+            self.set,
+            language.code()
+        ))
+    }
+}
+
+/// The anchor of a heading that starts with a movement's number, like
+/// "Movement 12, after ..." or "Liike 12, ...".
+fn movement_anchor(heading: &str) -> Option<String> {
+    let (word, rest) = heading.split_once(' ')?;
+    if !matches!(word, "Movement" | "Liike") {
+        return None;
+    }
+    let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    (!number.is_empty()).then(|| format!("movement-{number}"))
+}
+
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
-/// places: an image of an .mp4 file on a line of its own becomes a player of
-/// the file at `videos_url` + its name, with the brackets' text as its
-/// caption. The first one has the notice under it that the videos are for
-/// the member's own practice. Also gives the videos' file names.
+/// places and its links to movements made: an image of an .mp4 file on a
+/// line of its own becomes a player of the file at `videos_url` + its name,
+/// with the brackets' text as its caption, and the first one has the notice
+/// under it that the videos are for the member's own practice; a link to
+/// `movement:<number>` goes to the movement in the lesson that teaches it,
+/// see `MovementLinks`, and a heading of a movement gets its anchor. Also
+/// gives the videos' file names.
 fn render_lesson_text(
     source: &str,
     videos_url: &str,
+    links: &MovementLinks,
     language: Language,
 ) -> Result<(String, Vec<String>), String> {
     let events = markdown_events(source);
-    let mut out = Vec::with_capacity(events.len());
+    let mut out: Vec<Event> = Vec::with_capacity(events.len());
     let mut names = Vec::new();
     let mut rest = events.into_iter();
     while let Some(event) = rest.next() {
+        let event = match event {
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) if dest_url.starts_with("movement:") => {
+                let url = links.url(&dest_url["movement:".len()..], language)?;
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url: url.into(),
+                    title,
+                    id,
+                })
+            }
+            Event::Text(text) => {
+                if let Some(Event::Start(Tag::Heading { id: id @ None, .. })) = out.last_mut() {
+                    *id = movement_anchor(&text).map(Into::into);
+                }
+                Event::Text(text)
+            }
+            other => other,
+        };
         let Event::Start(Tag::Image { dest_url, .. }) = &event else {
             out.push(event);
             continue;
@@ -900,7 +1004,13 @@ mod tests {
     #[test]
     fn videos_are_shown_where_the_text_puts_them() -> TestResult {
         let source = "Before.\n\n![Swing <hands> *front*](front.mp4)\n\nBetween.\n\n![](steps.mp4)\n\n![A picture](p.png)\n";
-        let (html, names) = render_lesson_text(source, "/lessons/a/b/videos/", Language::En)?;
+        let teaching = HashMap::new();
+        let links = MovementLinks {
+            set: "a",
+            teaching: &teaching,
+        };
+        let (html, names) =
+            render_lesson_text(source, "/lessons/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
         assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
         assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
@@ -911,7 +1021,7 @@ mod tests {
             html.contains(r#"<img src="p.png" alt="A picture" />"#),
             "{html}"
         );
-        let (html, _) = render_lesson_text("![Edestä](front.mp4)", "/v/", Language::Fi)?;
+        let (html, _) = render_lesson_text("![Edestä](front.mp4)", "/v/", &links, Language::Fi)?;
         assert!(
             html.contains("src=\"/v/front.mp4?lang=fi\">Selaimesi ei pysty"),
             "{html}"
@@ -920,7 +1030,43 @@ mod tests {
     }
 
     #[test]
+    fn movements_are_linked_at_their_headings_in_the_lessons_teaching_them() -> TestResult {
+        let teaching = HashMap::from([(12, "play-the-guitar".to_string())]);
+        let links = MovementLinks {
+            set: "slow-set",
+            teaching: &teaching,
+        };
+        let source = "12. [Play the Guitar](movement:12)\n\n### Movement 12, after Brush\n\n### Liike 7\n\n### Movements\n";
+        let (html, _) = render_lesson_text(source, "/v/", &links, Language::Fi)?;
+        assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
+        assert!(
+            html.contains(r#"<h3 id="movement-12">Movement 12, after Brush</h3>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<h3 id="movement-7">Liike 7</h3>"#),
+            "{html}"
+        );
+        assert!(html.contains("<h3>Movements</h3>"), "{html}");
+        for source in ["[x](movement:13)", "[x](movement:twelve)", "[x](movement:)"] {
+            let Err(message) = render_lesson_text(source, "/v/", &links, Language::En) else {
+                return Err(format!("{source}: accepted").into());
+            };
+            assert!(
+                message.ends_with("no lesson of the set teaches that movement"),
+                "{message}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn videos_are_refused_inline_or_outside_the_lesson() -> TestResult {
+        let teaching = HashMap::new();
+        let links = MovementLinks {
+            set: "a",
+            teaching: &teaching,
+        };
         for (source, error) in [
             (
                 "Look: ![x](a.mp4)",
@@ -934,7 +1080,7 @@ mod tests {
             ("![x](.mp4)", "the video .mp4: name it"),
             ("![x](A.MP4)", "the video A.MP4: name it"),
         ] {
-            let Err(message) = render_lesson_text(source, "/v/", Language::En) else {
+            let Err(message) = render_lesson_text(source, "/v/", &links, Language::En) else {
                 return Err(format!("{source}: accepted").into());
             };
             assert!(message.starts_with(error), "{source}: {message}");
