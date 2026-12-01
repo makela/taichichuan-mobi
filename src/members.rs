@@ -1709,10 +1709,10 @@ async fn lesson_page(
             }
         }
         @if let Some(next) = next {
-            p.lesson-nav {
-                a href=(set_href(set, Some(next), language)) rel="next" {
-                    (t.next_lesson) ": " (nav_title(t, next, language)) " →"
-                }
+            p.lesson-nav.lesson-next {
+                (t.next_lesson) ": "
+                a href=(set_href(set, Some(next), language)) rel="next" { (nav_title(t, next, language)) }
+                " →"
             }
         }
     };

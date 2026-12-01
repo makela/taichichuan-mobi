@@ -367,7 +367,10 @@ p.lesson-meta {
   font-size: 0.875rem;
 }
 
-.lesson-text h3 {
+/* The ways into a lesson's movement, and on to the next lesson, alike */
+.lesson-text h3,
+.lesson-text .lesson-after,
+.lesson-nav.lesson-next {
   margin: 1rem 1.75rem 0.25rem;
   font-family: "Electrolize", sans-serif;
   font-weight: 400;
