@@ -60,7 +60,7 @@
     machine.wait_for_open_port(3101)
 
     with subtest("site serves the page in both languages"):
-        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=en' | grep -q 'Online Tai Chi Classes'")
+        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=en' | grep -q 'Online Tai Chi Teaching'")
         machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=fi' | grep -q 'Taijiopetusta'")
         machine.succeed("curl -sf -H 'Accept-Language: fi' http://127.0.0.1:3100/ | grep -q '<html lang=\"fi\">'")
 

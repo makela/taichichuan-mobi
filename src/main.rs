@@ -488,8 +488,8 @@ impl Translations {
     fn for_language(language: Language) -> Self {
         match language {
             Language::En => Self {
-                site_title: "Online Tai Chi Classes",
-                description: "Private online Tai Chi classes for beginners and fellow Tung-style practitioners. Book a free introductory session with Timo.",
+                site_title: "Online Tai Chi Teaching",
+                description: "Private online Tai Chi teaching for beginners and fellow Tung-style practitioners. Book a free introductory session with Timo.",
                 quote_first_line: "Practice Tai Chi.",
                 quote_second_line: "It's good for you.",
                 quote_attribution: "Master Tung Chen Wei",
@@ -594,7 +594,7 @@ impl Translations {
             },
             Language::Fi => Self {
                 site_title: "Taijiopetusta",
-                description: "Yksityisiä taijin verkkotunteja aloittelijoille ja Tung-tyylin harjoittelijoille. Varaa maksuton tutustumistunti Timon kanssa.",
+                description: "Yksityistä taijiopetusta verkossa aloittelijoille ja Tung-tyylin harjoittelijoille. Varaa maksuton tutustumistunti Timon kanssa.",
                 quote_first_line: "Harjoittele taijia.",
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
@@ -1192,7 +1192,7 @@ mod tests {
             body.contains("</blockquote><figcaption>- Master Tung Chen Wei</figcaption></figure>")
         );
         assert!(body.contains(r#"<html lang="en">"#));
-        assert!(body.contains("<title>Online Tai Chi Classes ☯ Taiji-Timo</title>"));
+        assert!(body.contains("<title>Online Tai Chi Teaching ☯ Taiji-Timo</title>"));
         assert!(body.contains("<footer><p>Taiji-Timo · Business ID 2212553-3</p></footer>"));
         assert!(
             !body.contains("role='banner'"),
@@ -1280,8 +1280,8 @@ mod tests {
     #[tokio::test]
     async fn index_head_describes_page_for_search_and_sharing() -> TestResult {
         for (lang, description) in [
-            ("en", "Private online Tai Chi classes"),
-            ("fi", "Yksityisiä taijin verkkotunteja"),
+            ("en", "Private online Tai Chi teaching"),
+            ("fi", "Yksityistä taijiopetusta verkossa"),
         ] {
             let (_, _, body) = get(&format!("/?lang={lang}"), None).await?;
             let url = format!("https://example.test/?lang={lang}");
