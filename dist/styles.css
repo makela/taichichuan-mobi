@@ -268,6 +268,20 @@ p {
   line-height: 1.5;
 }
 
+/* The lists of sets and lessons have no markers: the status icons and a
+   form's movement numbers are in their place. */
+.lessons {
+  padding-left: 0;
+  list-style: none;
+}
+
+/* A wrapped title lines up after the status icon. */
+.lessons .lesson-entry {
+  display: block;
+  padding-left: 1.4em;
+  text-indent: -1.4em;
+}
+
 .lesson-meta {
   opacity: 0.7;
 }
@@ -305,20 +319,12 @@ p {
   display: grid;
   grid-template-columns: max-content 1fr;
   column-gap: 0.75rem;
-  padding-left: 0;
-  list-style: none;
 }
 
 .lessons.by-movement li {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-}
-
-/* A wrapped title lines up after the status icon. */
-.lessons.by-movement .lesson-entry {
-  padding-left: 1.4em;
-  text-indent: -1.4em;
 }
 
 .movement-numbers {
