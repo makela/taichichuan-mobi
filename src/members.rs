@@ -16,7 +16,7 @@ use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -198,6 +198,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account/delete", post(delete_account))
         .route("/lessons", get(course_page))
         .route("/lessons/{set}", get(set_page))
+        .route("/lessons/{set}/videos/{file}", get(set_video))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
         .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
         .route("/lessons/{set}/{lesson}/videos/{file}", get(lesson_video))
@@ -1622,6 +1623,10 @@ async fn set_page(
             set.title(language),
             &html! {
                 h2 { (set.title(language)) }
+                @let intro = set.intro(language, visit.user.is_some());
+                @if !intro.is_empty() {
+                    div.lesson-text.set-intro { (PreEscaped(intro)) }
+                }
                 @if visit.user.is_none() {
                     (needs_login(t, language))
                 }
@@ -1756,6 +1761,33 @@ async fn lesson_video(
     let Some(path) = lesson.video(&file) else {
         return Ok(not_found(language));
     };
+    Ok(serve_video(path, request).await)
+}
+
+/// A video a set's intro shows, for those logged in.
+async fn set_video(
+    State(members): State<Arc<Members>>,
+    UrlPath((set_slug, file)): UrlPath<(String, String)>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    request: Request,
+) -> Page {
+    let visit = members.visit(query, request.headers()).await?;
+    let language = visit.language;
+    let Some((_, set)) = members.course.find_set(&set_slug) else {
+        return Ok(not_found(language));
+    };
+    if visit.user.is_none() {
+        return Ok(redirect("/login", language));
+    }
+    let Some(path) = set.video(&file) else {
+        return Ok(not_found(language));
+    };
+    Ok(serve_video(path, request).await)
+}
+
+/// The video file at `path`, in the parts the browser asks for (Range
+/// requests) as it plays and seeks.
+async fn serve_video(path: PathBuf, request: Request) -> Response {
     let Ok(mut response) = ServeFile::new(path).oneshot(request).await;
     let response_headers = response.headers_mut();
     for (name, value) in page_headers() {
@@ -1765,7 +1797,7 @@ async fn lesson_video(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("inline"),
     );
-    Ok(response.into_response())
+    response.into_response()
 }
 
 async fn complete_lesson(
@@ -2710,6 +2742,48 @@ mod tests {
                 r#"<p class="lesson-nav"><a href="/lessons?lang={language}">{link}</a></p>"#
             )));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn set_intros_show_their_videos_to_those_logged_in() -> TestResult {
+        let site = site(false).await?;
+        let reply = site.get("/lessons/slow-set?lang=en", None).await?;
+        assert!(reply.body.contains(r#"<h2>Slow Set</h2><div class="lesson-text set-intro"><p>The slow set, step by step"#), "{}", reply.body);
+        assert!(!reply.body.contains("<video"));
+        let reply = site
+            .get("/lessons/slow-set/videos/intro.mp4?lang=en", None)
+            .await?;
+        assert_eq!(reply.location(), "/login?lang=en");
+
+        let session = site.register("ann@example.fi").await?;
+        let reply = site
+            .get("/lessons/slow-set?lang=fi", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/lessons/slow-set/videos/intro.mp4?lang=fi">"#));
+        assert!(reply.body.contains("<figcaption>Koko sarja</figcaption>"));
+        let reply = site
+            .get("/lessons/slow-set/videos/intro.mp4?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body, "not a real video: intro\n");
+        assert_eq!(reply.headers[header::CONTENT_TYPE], "video/mp4");
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "private, no-store");
+        // Only the videos the intro shows, not the set's other files
+        for uri in [
+            "/lessons/slow-set/videos/en.md?lang=en",
+            "/lessons/slow-set/videos/lessons.toml?lang=en",
+            "/lessons/slow-set/videos/other.mp4?lang=en",
+            "/lessons/practices/videos/intro.mp4?lang=en",
+            "/lessons/no-such-set/videos/intro.mp4?lang=en",
+        ] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        }
+        let reply = site
+            .get("/lessons/practices?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("set-intro"));
         Ok(())
     }
 

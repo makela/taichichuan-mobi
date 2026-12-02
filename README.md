@@ -56,7 +56,8 @@ The course is members' material and is not in this repository. It is read at
 start-up from the directory in `CONTENT_DIR`: `course.toml` lists its sets,
 which are forms (the slow set, the fast set, weapons) or practices beside them,
 and each set's `<set>/lessons.toml` lists its lessons, with each lesson's text in
-`<set>/<lesson>/en.md` and `fi.md` (Markdown; subheadings with `###`). The format
+`<set>/<lesson>/en.md` and `fi.md` (Markdown; subheadings with `###`). A set
+can have an intro above its lessons, in `<set>/en.md` and `fi.md`. The format
 is described at the top of `src/lessons.rs`, and `tests/lessons` has a made-up
 example. A form's lessons can also include reiterations (`reiteration = true`)
 of movements taught in lessons above them, passed in their place like the
@@ -66,7 +67,8 @@ movement taught in two lessons, and says what is wrong.
 A lesson's text shows videos where it puts them, written like Markdown images
 on lines of their own, `![Caption](front.mp4)`, with the files in the lesson's
 directory. The site serves a video only to those who may open the lesson, and
-only if a text shows it; a note under the first one says that downloading or
+only if a text shows it (a set intro's videos, from the set's directory, to
+those logged in); a note under the first one says that downloading or
 sharing the videos is against the terms of use. A video named in a text but
 missing is only warned about when the server starts, as the videos are copied
 to the server separately. Before adding a video, remove its metadata,
