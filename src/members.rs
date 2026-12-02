@@ -31,10 +31,10 @@ use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_fo
 
 const SESSION_COOKIE: &str = "session";
 
-/// Shown in development under quiz lessons, which can be marked practised
+/// Shown in development under quiz lessons, which can be marked practiced
 /// there until quizzes are made.
 const DEV_PASSING_NOTE: &str =
-    "Development only: quizzes aren't made yet, so this lesson can be marked practised.";
+    "Development only: quizzes aren't made yet, so this lesson can be marked practiced.";
 
 pub struct Members {
     course: Course,
@@ -1197,7 +1197,7 @@ fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
     }
 }
 
-// Status icons in the lesson listing, drawn in the text colour that the
+// Status icons in the lesson listing, drawn in the text color that the
 // status's class sets.
 const ICON_DONE: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 const ICON_OPEN: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
@@ -1449,7 +1449,7 @@ impl Members {
         })
     }
 
-    /// Whether a lesson of a form can be passed by marking it practised.
+    /// Whether a lesson of a form can be passed by marking it practiced.
     fn can_mark_done(&self, lesson: &Lesson) -> bool {
         match lesson.passing {
             Some(Passing::Practice) => true,
@@ -2389,7 +2389,7 @@ mod tests {
         );
         assert!(reply.body.contains("To pass: answer a quiz"));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
-        assert!(!reply.body.contains("Mark as practised"));
+        assert!(!reply.body.contains("Mark as practiced"));
         // Single Whip waits for this one to be passed, so it isn't linked.
         assert!(!reply.body.contains(r#"rel="next""#));
         assert!(
@@ -2459,7 +2459,7 @@ mod tests {
                 .contains(r#"<a href="/lessons/slow-set/opening?lang=en" rel="next">"#)
         );
 
-        // A quiz lesson can't be marked practised outside development.
+        // A quiz lesson can't be marked practiced outside development.
         let reply = site
             .post(
                 "/lessons/slow-set/opening/complete?lang=en",
@@ -2507,7 +2507,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(!reply.body.contains("To pass"));
-        assert!(!reply.body.contains("Mark as practised"));
+        assert!(!reply.body.contains("Mark as practiced"));
 
         site.members
             .accounts
@@ -2557,7 +2557,7 @@ mod tests {
             .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(!reply.body.contains("Practise fast-opening"));
+        assert!(!reply.body.contains("Practice fast-opening"));
 
         for key in ["slow-set/preparation", "slow-set/opening"] {
             site.members
@@ -2606,7 +2606,7 @@ mod tests {
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("Development only: quizzes"));
-        assert!(reply.body.contains("Mark as practised"));
+        assert!(reply.body.contains("Mark as practiced"));
 
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(reply.body.contains("Development: start a month"));

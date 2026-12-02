@@ -1,1 +1,1 @@
-Practise standing.
+Practice standing.

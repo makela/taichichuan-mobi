@@ -37,11 +37,11 @@ in the [privacy notice](/privacy?lang=en).
   your account, is not allowed.** Breaking this may lead to your account being
   closed without a refund.
 
-## Practise safely
+## Practice safely
 
-Tai Chi is physical exercise. Practise within your own limits, and ask a
+Tai Chi is physical exercise. Practice within your own limits, and ask a
 doctor first if you have health problems or are unsure. The lessons do not
-replace medical advice. You practise at your own risk, as far as the law
+replace medical advice. You practice at your own risk, as far as the law
 allows.
 
 ## Changes and breaks

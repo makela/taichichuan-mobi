@@ -68,7 +68,7 @@
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
-//! A reiteration practises movements taught in earlier lessons of the form,
+//! A reiteration practices movements taught in earlier lessons of the form,
 //! in the form's order. It takes its place among the lessons and is passed
 //! like them, but its movements stay those of the lessons that teach them:
 //!
@@ -106,7 +106,7 @@ use crate::Language;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Passing {
-    /// The member marks the lesson practised.
+    /// The member marks the lesson practiced.
     Practice,
     /// The member answers a quiz.
     Quiz,

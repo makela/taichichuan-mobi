@@ -103,7 +103,7 @@ a:hover {
   color: #bfdbfe;
 }
 
-/* Links in the text need more than colour to stand out from it: a thin,
+/* Links in the text need more than color to stand out from it: a thin,
    faint underline that becomes solid on hover. */
 main a {
   text-decoration: underline 1px rgb(147 197 253 / 0.25);

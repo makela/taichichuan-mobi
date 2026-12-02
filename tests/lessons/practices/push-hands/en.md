@@ -1,1 +1,1 @@
-Practise push-hands.
+Practice push-hands.

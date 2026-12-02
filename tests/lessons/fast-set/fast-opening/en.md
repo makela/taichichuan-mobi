@@ -1,1 +1,1 @@
-Practise fast-opening.
+Practice fast-opening.

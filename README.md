@@ -122,7 +122,7 @@ Request logs leave out query strings, which can hold login link tokens.
 Outside development mode the server needs `SMTP_HOST`. In development mode,
 without it the emails aren't sent and the link is logged instead, and the
 account page has a button to start or end a membership for trying out.
-Lessons passed by a quiz can be marked practised there too until quizzes are
+Lessons passed by a quiz can be marked practiced there too until quizzes are
 made.
 
 Files listed in `VERSIONED_FILES` (`src/assets.rs`) get a content hash in their
