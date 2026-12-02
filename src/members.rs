@@ -1281,8 +1281,8 @@ fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
 
 /// A lesson's rows in a list of lessons, each with its movement numbers
 /// for a form's lesson. A form's lessons are numbered by the movements they
-/// have; a lesson named after its movements has a row for each, its number
-/// by its name.
+/// have, one teaching a movement by its first; a lesson named after its
+/// movements has a row for each, its number by its name.
 fn listing_rows<'a>(
     set: &Set,
     lesson: &'a Lesson,
@@ -1297,7 +1297,15 @@ fn listing_rows<'a>(
             .map(|(movement, name)| (Some(movement.to_string()), name))
             .collect()
     } else {
-        let numbers = (set.kind == Kind::Form).then(|| movement_numbers(&lesson.movements));
+        // A lesson teaching a movement by its first place: the later ones
+        // are in the reiterations' rows, in the form's order.
+        let numbers = (set.kind == Kind::Form).then(|| {
+            if lesson.reiteration {
+                movement_numbers(&lesson.movements)
+            } else {
+                movement_numbers(&lesson.movements[..lesson.movements.len().min(1)])
+            }
+        });
         vec![(numbers, lesson.title(language))]
     }
 }
@@ -2510,7 +2518,7 @@ mod tests {
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<ol class="lessons by-movement"><li><span class="movement-numbers">1</span><span class="lesson-entry">Preparation<span class="lesson-meta"> · Free</span></span></li><li><span class="movement-numbers">2–3</span>"#
+            r#"<ol class="lessons by-movement"><li><span class="movement-numbers">1</span><span class="lesson-entry">Preparation<span class="lesson-meta"> · Free</span></span></li><li><span class="movement-numbers">2</span>"#
         ));
         assert!(
             !reply
@@ -2550,7 +2558,7 @@ mod tests {
                 .contains(r#"<a href="/lessons/slow-set/opening?lang=en">Opening</a>"#)
         );
         assert!(reply.body.contains(
-            &format!(r#"<li class="locked"><span class="movement-numbers">5, 30</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip</span></li>"#)
+            &format!(r#"<li class="locked"><span class="movement-numbers">5</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip</span></li>"#)
         ));
 
         let reply = site
