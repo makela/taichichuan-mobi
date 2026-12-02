@@ -1325,20 +1325,6 @@ fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: L
     }
 }
 
-/// A lesson's title in the link to the next lesson; a
-/// reiteration's with its movements, as they share their title.
-fn nav_title(t: &Translations, lesson: &Lesson, language: Language) -> String {
-    if lesson.reiteration {
-        format!(
-            "{}, {}",
-            lesson.title(language),
-            movements_text(t, &lesson.movements).to_lowercase()
-        )
-    } else {
-        lesson.title(language).to_string()
-    }
-}
-
 fn movements_text(t: &Translations, movements: &[u8]) -> String {
     let label = if movements.len() == 1 {
         t.movement
@@ -1870,7 +1856,7 @@ async fn lesson_page(
         @if let Some(next) = next {
             p.lesson-nav.lesson-next {
                 (t.next_lesson) ": "
-                a href=(set_href(set, Some(next), language)) rel="next" { (nav_title(t, next, language)) }
+                a href=(set_href(set, Some(next), language)) rel="next" { (next.title(language)) }
                 " →"
             }
         }
@@ -2941,8 +2927,9 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn lessons_show_the_video_of_the_last_place_reached() -> TestResult {
+    /// A site with the course of `tests/places`, and the session of a
+    /// member there.
+    async fn places_site() -> Result<(Site, String), Box<dyn std::error::Error>> {
         let outbox = AsyncStubTransport::new_ok();
         let mut members =
             Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
@@ -2970,6 +2957,12 @@ mod tests {
             .accounts
             .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
             .await?;
+        Ok((site, session))
+    }
+
+    #[tokio::test]
+    async fn lessons_show_the_video_of_the_last_place_reached() -> TestResult {
+        let (site, session) = places_site().await?;
         let first = r#"src="/lessons/form/a/videos/video.mp4?lang=en""#;
         let third = r#"src="/lessons/form/a/videos/movement-3.mp4?lang=en""#;
 
@@ -3030,6 +3023,13 @@ mod tests {
         assert!(fifth_at < first_at, "{body}");
         assert_eq!(body.matches("Earlier in the form (1)").count(), 2, "{body}");
         assert_eq!(body.matches("<details").count(), 2, "{body}");
+        // The way on from a passed lesson to a reiteration, by its title
+        let reply = site.get("/lessons/form/c?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains(r#"rel="next">A, C, A</a>"#),
+            "{}",
+            reply.body
+        );
 
         // A reiteration without a title is listed by its movements' names
         let reply = site.get("/lessons/form?lang=fi", Some(&session)).await?;
