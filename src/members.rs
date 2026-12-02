@@ -2999,7 +2999,11 @@ mod tests {
                 .body
                 .contains("<summary>Aiemmin sarjassa (1)</summary>")
         );
-        assert!(reply.body.contains("<figcaption>Toisto</figcaption>"));
+        assert!(
+            reply.body.contains(
+                r#"<figcaption><a href="/lessons/form/r?lang=fi">Toisto</a></figcaption>"#
+            )
+        );
 
         // Movement 5 reached: an earlier place's video goes at the end of
         // the section on how its movement starts, the first's stays at top.

@@ -86,7 +86,8 @@ comes, once that reiteration opens. The page shows the video of the last place
 reached where the lesson's own is written, and none of the places not reached
 yet. The earlier places' videos are behind a toggle at the end of the section
 on what their movement comes after, if it is shown, or else after the last
-one.
+one. A reiteration's video is captioned with its title, a link back to it,
+so that a member who followed a link from it to a movement can go on with it.
 
 ### Members
 

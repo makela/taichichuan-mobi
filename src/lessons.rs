@@ -949,6 +949,13 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
                 .iter()
                 .map(|&(movement, position)| {
                     let reiteration = &lessons[position];
+                    // The caption links back to the reiteration, to go on
+                    // with it from the lesson its link to the movement led to
+                    let href = format!(
+                        "/lessons/{set}/{}?lang={}",
+                        reiteration.slug,
+                        language.code()
+                    );
                     let src = format!(
                         "/lessons/{set}/{}/videos/video.mp4?lang={}",
                         reiteration.slug,
@@ -957,7 +964,13 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
                     PlaceVideo {
                         movement,
                         reached_with: Some(position),
-                        player: video_player(&src, reiteration.title(language), false, language),
+                        player: linked_video_player(
+                            &src,
+                            reiteration.title(language),
+                            Some(&href),
+                            false,
+                            language,
+                        ),
                     }
                 })
                 .collect();
@@ -1449,6 +1462,17 @@ fn check_video_name(name: &str) -> Result<(), String> {
 /// A lesson's video player, with its caption and, under the first one, the
 /// notice on sharing.
 fn video_player(src: &str, caption: &str, first: bool, language: Language) -> String {
+    linked_video_player(src, caption, None, first, language)
+}
+
+/// As `video_player`, with the caption a link to `caption_href` if any.
+fn linked_video_player(
+    src: &str,
+    caption: &str,
+    caption_href: Option<&str>,
+    first: bool,
+    language: Language,
+) -> String {
     let t = crate::Translations::for_language(language);
     html! {
         figure.lesson-video {
@@ -1456,7 +1480,13 @@ fn video_player(src: &str, caption: &str, first: bool, language: Language) -> St
                 (t.video_unsupported)
             }
             @if !caption.is_empty() {
-                figcaption { (caption) }
+                figcaption {
+                    @if let Some(href) = caption_href {
+                        a href=(href) { (caption) }
+                    } @else {
+                        (caption)
+                    }
+                }
             }
         }
         @if first {
@@ -2208,9 +2238,9 @@ mod tests {
                 .contains(r#"src="/lessons/form/r/videos/video.mp4?lang=en""#)
         );
         assert!(
-            groups[0].videos[2]
-                .player
-                .contains("<figcaption>A, C, A</figcaption>")
+            groups[0].videos[2].player.contains(
+                r#"<figcaption><a href="/lessons/form/s?lang=en">A, C, A</a></figcaption>"#
+            )
         );
         assert!(!groups[0].videos[0].player.contains("video-notice"));
         // In the text the group's marker, and other videos as they were
