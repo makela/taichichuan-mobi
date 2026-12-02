@@ -1279,16 +1279,26 @@ fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
     }
 }
 
-/// A lesson's title in a list of lessons: the names it is made of one per
-/// line.
-fn names_markup(lesson: &Lesson, language: Language) -> Markup {
-    html! {
-        @for (index, name) in lesson.names(language).iter().enumerate() {
-            @if index > 0 {
-                br;
-            }
-            (name)
-        }
+/// A lesson's rows in a list of lessons, each with its movement numbers
+/// for a form's lesson. A form's lessons are numbered by the movements they
+/// have; a lesson named after its movements has a row for each, its number
+/// by its name.
+fn listing_rows<'a>(
+    set: &Set,
+    lesson: &'a Lesson,
+    language: Language,
+) -> Vec<(Option<String>, &'a str)> {
+    let names = lesson.names(language);
+    if set.kind == Kind::Form && names.len() > 1 && names.len() == lesson.movements.len() {
+        lesson
+            .movements
+            .iter()
+            .zip(names)
+            .map(|(movement, name)| (Some(movement.to_string()), name))
+            .collect()
+    } else {
+        let numbers = (set.kind == Kind::Form).then(|| movement_numbers(&lesson.movements));
+        vec![(numbers, lesson.title(language))]
     }
 }
 
@@ -1720,25 +1730,32 @@ async fn set_page(
         };
         let access = members.access(id, progress.as_ref());
         let status = lesson_status(t, access);
+        let href = access
+            .is_open()
+            .then(|| set_href(set, Some(lesson), language));
+        let rows = listing_rows(set, lesson, language);
         html! {
             li class=[status.map(|(class, _, _)| class)] {
-                // A form's lessons are numbered by the movements they have.
-                @if set.kind == Kind::Form {
-                    span.movement-numbers { (movement_numbers(&lesson.movements)) }
-                }
-                span.lesson-entry {
-                    @if let Some((class, label, icon)) = status {
-                        span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
-                            (PreEscaped(icon))
+                @for (index, (numbers, name)) in rows.iter().enumerate() {
+                    @if let Some(numbers) = numbers {
+                        span.movement-numbers { (numbers) }
+                    }
+                    span.lesson-entry.continued[index > 0] {
+                        @if index == 0 {
+                            @if let Some((class, label, icon)) = status {
+                                span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
+                                    (PreEscaped(icon))
+                                }
+                            }
                         }
-                    }
-                    @if access.is_open() {
-                        a href=(set_href(set, Some(lesson), language)) { (names_markup(lesson, language)) }
-                    } @else {
-                        (names_markup(lesson, language))
-                    }
-                    @if lesson.free {
-                        span.lesson-meta { " · " (t.free) }
+                        @if let Some(href) = &href {
+                            a href=(href) { (name) }
+                        } @else {
+                            (name)
+                        }
+                        @if index == 0 && lesson.free {
+                            span.lesson-meta { " · " (t.free) }
+                        }
                     }
                 }
             }
@@ -3008,7 +3025,19 @@ mod tests {
 
         // A reiteration without a title is listed by its movements' names
         let reply = site.get("/lessons/form?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains("Aa<br>Cee<br>Aa</a>"), "{}", reply.body);
+        let rows = concat!(
+            r#"<span class="movement-numbers">3</span><span class="lesson-entry">"#,
+            r#"<span class="lesson-status open" role="img" aria-label="Avoinna" title="Avoinna">"#,
+        );
+        assert!(reply.body.contains(rows), "{}", reply.body);
+        let rows = concat!(
+            r#"<a href="/lessons/form/s?lang=fi">Aa</a></span>"#,
+            r#"<span class="movement-numbers">4</span><span class="lesson-entry continued">"#,
+            r#"<a href="/lessons/form/s?lang=fi">Cee</a></span>"#,
+            r#"<span class="movement-numbers">5</span><span class="lesson-entry continued">"#,
+            r#"<a href="/lessons/form/s?lang=fi">Aa</a></span></li>"#,
+        );
+        assert!(reply.body.contains(rows), "{}", reply.body);
         let reply = site.get("/lessons/form/s?lang=fi", Some(&session)).await?;
         assert!(
             reply.body.contains("<h2>Aa, cee, aa</h2>"),
