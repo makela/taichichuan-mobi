@@ -40,6 +40,21 @@
 //! "← ". When the lesson teaching the linked movement comes later in the form,
 //! the section is shown once that lesson is passed.
 //!
+//! A lesson teaching a movement at several places shows its videos of them
+//! as far as the learner has come: `video.mp4` is of the first place, and
+//! `movement-<n>.mp4` of movement n, written one after another:
+//!
+//! ```markdown
+//! ![Single Whip](video.mp4)
+//!
+//! ![Single Whip, movement 29](movement-29.mp4)
+//! ```
+//!
+//! Movement n is reached once the lesson where it next comes in the form, a
+//! reiteration, can be opened. The page shows the video of the last place
+//! reached, and those before it behind a toggle; the places not reached yet
+//! aren't shown.
+//!
 //! Other headings that name movements, like "### Movement 12" or "### Liikkeet
 //! 17 ja 50", are where links to those land.
 //!
@@ -266,6 +281,39 @@ pub struct Lesson {
     dir: PathBuf,
     /// The videos the texts show, by file name.
     videos: HashSet<String>,
+    /// The videos of the places the lesson's movement comes in the form, in
+    /// English and in Finnish: see `Lesson::video_groups`.
+    video_groups: [Vec<VideoGroup>; 2],
+}
+
+/// Videos of a movement at its places in the form, written one after
+/// another in a lesson text, where `VideoGroup::marker` is in its HTML.
+#[derive(Debug, Default, PartialEq)]
+pub struct VideoGroup {
+    pub videos: Vec<PlaceVideo>,
+    /// Whether the notice on sharing the videos goes under it, as the
+    /// text's first videos.
+    pub notice: bool,
+}
+
+impl VideoGroup {
+    /// What stands for the group number `index` in a section's HTML. Text
+    /// written in the Markdown can't make it, as HTML there is escaped.
+    #[must_use]
+    pub fn marker(index: usize) -> String {
+        format!("<!--videos:{index}-->")
+    }
+}
+
+/// The video of a movement at one place in the form.
+#[derive(Debug, PartialEq)]
+pub struct PlaceVideo {
+    pub movement: u8,
+    /// The position in the set of the lesson that must be open for the
+    /// place to count as reached; none for the lesson's first place.
+    pub reached_with: Option<usize>,
+    /// The player, as HTML.
+    pub player: String,
 }
 
 impl Lesson {
@@ -284,6 +332,15 @@ impl Lesson {
     /// The file of the video `name`, if a text of the lesson shows it.
     pub fn video(&self, name: &str) -> Option<PathBuf> {
         self.videos.contains(name).then(|| self.dir.join(name))
+    }
+
+    /// The groups of videos of the lesson's movement at its places in the
+    /// form, each in its text where its `VideoGroup::marker` is.
+    pub fn video_groups(&self, language: Language) -> &[VideoGroup] {
+        match language {
+            Language::En => &self.video_groups[0],
+            Language::Fi => &self.video_groups[1],
+        }
     }
 }
 
@@ -453,6 +510,12 @@ impl Course {
                 return Err(format!("set {set:?} has no lessons"));
             }
             let teaching = teaching_lessons(&lessons_file.lessons);
+            // Each lesson's movements, for where the places of a movement are reached
+            let lesson_movements: Vec<(String, Vec<u8>)> = lessons_file
+                .lessons
+                .iter()
+                .map(|lesson| (lesson.slug.clone(), lesson.movements.clone()))
+                .collect();
             let intro = set_intro(&dir.join(set), set, &teaching)?;
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
@@ -478,13 +541,13 @@ impl Course {
                     &mut movements,
                     &mut paid_seen,
                 )?;
-                if let Some(after) = lesson.opens_after {
+                if let Some(after) = &lesson.opens_after {
                     opens_after.push((
                         LessonId {
                             set: sets.len(),
                             lesson: lessons.len(),
                         },
-                        after,
+                        after.clone(),
                     ));
                 }
 
@@ -494,7 +557,8 @@ impl Course {
                     teaching: &teaching,
                     own: &lesson.movements,
                 };
-                let (mut text, videos) = lesson_texts(&lesson_dir, &key, &links)?;
+                let (mut text, videos, video_groups) =
+                    lesson_texts(&lesson_dir, &key, &links, &lesson, &lesson_movements)?;
                 // Sections after lessons passed before this one are open anyway
                 let position = lessons.len();
                 for section in text.iter_mut().flatten() {
@@ -515,6 +579,7 @@ impl Course {
                     text,
                     dir: lesson_dir,
                     videos,
+                    video_groups,
                 });
             }
             sets.push(Set {
@@ -770,11 +835,21 @@ fn after_lessons(
 
 /// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in
 /// Finnish, and the videos they show, warning about the missing ones.
+type LessonTexts = ([Vec<Section>; 2], HashSet<String>, [Vec<VideoGroup>; 2]);
+
+/// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in
+/// Finnish, the videos they show, warning about the missing ones, and the
+/// groups of videos of the movement's `places`, if it is taught at several.
 fn lesson_texts(
     lesson_dir: &Path,
     key: &str,
     links: &MovementLinks,
-) -> Result<([Vec<Section>; 2], HashSet<String>), String> {
+    entry: &LessonEntry,
+    lesson_movements: &[(String, Vec<u8>)],
+) -> Result<LessonTexts, String> {
+    // Videos of the movement's places, for a lesson teaching it at several
+    let places =
+        (!entry.reiteration && entry.movements.len() > 1).then_some(entry.movements.as_slice());
     let (set, lesson) = key.split_once('/').unwrap_or((key, ""));
     let videos_url = format!("/lessons/{set}/{lesson}/videos/");
     let mut videos = HashSet::new();
@@ -782,14 +857,50 @@ fn lesson_texts(
         let path = lesson_dir.join(format!("{}.md", language.code()));
         let source = std::fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let (sections, names) = render_lesson_text(&source, &videos_url, links, language)
+        let rendered = render_text(&source, Some(&videos_url), links, language, places)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        videos.extend(names);
-        Ok::<_, String>(sections)
+        videos.extend(rendered.names);
+        Ok::<_, String>((rendered.sections, rendered.groups))
     };
-    let sections = [text(Language::En)?, text(Language::Fi)?];
+    let (en, en_groups) = text(Language::En)?;
+    let (fi, fi_groups) = text(Language::Fi)?;
     warn_missing_videos(lesson_dir, &videos, key);
-    Ok((sections, videos))
+    let mut groups = [en_groups, fi_groups];
+    if let Some(&first) = entry.movements.first() {
+        mark_reached(&mut groups, lesson_movements, &entry.slug, first);
+    }
+    Ok(([en, fi], videos, groups))
+}
+
+/// Sets where the videos in `groups` of the lesson `slug`, whose first
+/// place is `first`, are reached: at the position of the lesson other than it
+/// where their movement first comes in the form, in `lesson_movements`, the
+/// set's lessons with their movements.
+fn mark_reached(
+    groups: &mut [Vec<VideoGroup>; 2],
+    lesson_movements: &[(String, Vec<u8>)],
+    slug: &str,
+    first: u8,
+) {
+    for video in groups
+        .iter_mut()
+        .flatten()
+        .flat_map(|group| &mut group.videos)
+    {
+        if video.movement != first {
+            video.reached_with = lesson_movements.iter().position(|(other, movements)| {
+                other != slug && movements.contains(&video.movement)
+            });
+        }
+    }
+}
+
+/// A text rendered by `render_text`.
+struct Rendered {
+    sections: Vec<Section>,
+    /// The videos it shows, by file name.
+    names: Vec<String>,
+    groups: Vec<VideoGroup>,
 }
 
 /// The set `set`'s intro in `set_dir`, written in both languages or neither;
@@ -824,12 +935,12 @@ fn set_intro(
         let source = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let in_file = |error: String| format!("{}: {error}", path.display());
-        let (sections, names) =
-            render_text(&source, Some(&videos_url), &links, language).map_err(in_file)?;
-        let (text_only, _) = render_text(&source, None, &links, language).map_err(in_file)?;
-        intro.html[index] = joined(&sections);
-        intro.text_only[index] = joined(&text_only);
-        intro.videos.extend(names);
+        let rendered =
+            render_text(&source, Some(&videos_url), &links, language, None).map_err(in_file)?;
+        let text_only = render_text(&source, None, &links, language, None).map_err(in_file)?;
+        intro.html[index] = joined(&rendered.sections);
+        intro.text_only[index] = joined(&text_only.sections);
+        intro.videos.extend(rendered.names);
     }
     warn_missing_videos(set_dir, &intro.videos, set);
     Ok(intro)
@@ -1073,6 +1184,7 @@ fn split_sections(events: Vec<Event>, after: &[Option<usize>]) -> Vec<Section> {
         .collect()
 }
 
+#[cfg(test)]
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
 /// places and its links to movements made: an image of an .mp4 file on a
 /// line of its own becomes a player of the file at `videos_url` + its name,
@@ -1087,16 +1199,22 @@ fn render_lesson_text(
     links: &MovementLinks,
     language: Language,
 ) -> Result<(Vec<Section>, Vec<String>), String> {
-    render_text(source, Some(videos_url), links, language)
+    let rendered = render_text(source, Some(videos_url), links, language, None)?;
+    Ok((rendered.sections, rendered.names))
 }
 
 /// As `render_lesson_text`, leaving the videos out without `videos_url`.
+/// With `places`, the movements of a lesson teaching one at several places,
+/// videos of the places written one after another make a `VideoGroup`, see
+/// `place_of`.
 fn render_text(
     source: &str,
     videos_url: Option<&str>,
     links: &MovementLinks,
     language: Language,
-) -> Result<(Vec<Section>, Vec<String>), String> {
+    places: Option<&[u8]>,
+) -> Result<Rendered, String> {
+    let mut groups: Vec<VideoGroup> = Vec::new();
     let events = markdown_events(source);
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
     let mut names = Vec::new();
@@ -1160,8 +1278,17 @@ fn render_text(
         out.pop();
         if let Some(videos_url) = videos_url {
             let src = format!("{videos_url}{name}?lang={}", language.code());
-            let player = video_player(&src, &caption, names.is_empty(), language);
-            out.push(Event::Html(player.into()));
+            if let Some(movement) = places.and_then(|places| place_of(&name, places)) {
+                let video = PlaceVideo {
+                    movement,
+                    reached_with: None,
+                    player: video_player(&src, &caption, false, language),
+                };
+                add_place_video(&mut out, &mut groups, video, names.is_empty());
+            } else {
+                let player = video_player(&src, &caption, names.is_empty(), language);
+                out.push(Event::Html(player.into()));
+            }
         }
         names.push(name);
     }
@@ -1180,7 +1307,51 @@ fn render_text(
         .zip(&starts)
         .map(|(link, starts)| link.filter(|_| !starts.is_empty()))
         .collect();
-    Ok((split_sections(out, &after), names))
+    Ok(Rendered {
+        sections: split_sections(out, &after),
+        names,
+        groups,
+    })
+}
+
+/// Adds `video` to the group of the videos just before it in `out`, or to a
+/// new group whose marker it puts there, with the notice under it if it is
+/// the text's `first` video.
+fn add_place_video(
+    out: &mut Vec<Event>,
+    groups: &mut Vec<VideoGroup>,
+    video: PlaceVideo,
+    first: bool,
+) {
+    let last_marker = groups.len().checked_sub(1).map(VideoGroup::marker);
+    let continues = matches!(
+        (out.last(), &last_marker),
+        (Some(Event::Html(last)), Some(marker)) if last.as_ref() == marker
+    );
+    if !continues {
+        groups.push(VideoGroup {
+            videos: Vec::new(),
+            notice: first,
+        });
+        out.push(Event::Html(VideoGroup::marker(groups.len() - 1).into()));
+    }
+    if let Some(group) = groups.last_mut() {
+        group.videos.push(video);
+    }
+}
+
+/// The movement whose place in the form the video `name` is of, among a
+/// lesson's `places`: `video.mp4` the first, `movement-<n>.mp4` movement n.
+fn place_of(name: &str, places: &[u8]) -> Option<u8> {
+    if name == "video.mp4" {
+        return places.first().copied();
+    }
+    let movement = name
+        .strip_prefix("movement-")?
+        .strip_suffix(".mp4")?
+        .parse::<u8>()
+        .ok()?;
+    places[1..].contains(&movement).then_some(movement)
 }
 
 /// A video's file name must be a plain one in the lesson's directory.
@@ -1897,6 +2068,51 @@ mod tests {
         std::fs::write(set_dir.join("fi.md"), "[y](movement:7)")?;
         let error = Course::load(&content.0).err().ok_or("loaded")?;
         assert!(error.contains("fi.md: movement:7"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn videos_of_a_movements_places_are_grouped_and_reached_in_order() -> TestResult {
+        let course = Course::load(Path::new("tests/places"))?;
+        let (_, a) = course.find("form", "a").ok_or("no lesson a")?;
+        let groups = a.video_groups(Language::En);
+        assert_eq!(groups.len(), 1);
+        let places: Vec<(u8, Option<usize>)> = groups[0]
+            .videos
+            .iter()
+            .map(|video| (video.movement, video.reached_with))
+            .collect();
+        // Movement 3 is reached with the reiteration, the third lesson
+        assert_eq!(places, [(1, None), (3, Some(2))]);
+        assert!(groups[0].notice);
+        assert!(
+            groups[0].videos[1]
+                .player
+                .contains(r#"src="/lessons/form/a/videos/movement-3.mp4?lang=en""#)
+        );
+        assert!(!groups[0].videos[0].player.contains("video-notice"));
+        // In the text the group's marker, and other videos as they were
+        let body: String = a
+            .text(Language::En)
+            .iter()
+            .map(|section| section.body.as_str())
+            .collect();
+        assert_eq!(body.matches(&VideoGroup::marker(0)).count(), 1, "{body}");
+        assert!(!body.contains("movement-3.mp4"), "{body}");
+        assert!(body.contains("other.mp4"), "{body}");
+        assert_eq!(
+            a.video("movement-3.mp4"),
+            Some(PathBuf::from("tests/places/form/a/movement-3.mp4"))
+        );
+        // Not in lessons teaching a movement at one place, nor in reiterations
+        for lesson in ["b", "r"] {
+            let (_, found) = course.find("form", lesson).ok_or("no lesson")?;
+            assert_eq!(found.video_groups(Language::Fi), []);
+        }
+        assert_eq!(place_of("video.mp4", &[1, 3]), Some(1));
+        assert_eq!(place_of("movement-3.mp4", &[1, 3]), Some(3));
+        assert_eq!(place_of("movement-1.mp4", &[1, 3]), None);
+        assert_eq!(place_of("movement-7.mp4", &[1, 3]), None);
         Ok(())
     }
 

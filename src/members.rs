@@ -23,7 +23,8 @@ use tower_http::services::ServeFile;
 
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
-    Access, Course, Kind, Learner, Lesson, LessonId, Passing, Section, Set, render_markdown,
+    Access, Course, Kind, Learner, Lesson, LessonId, Passing, Section, Set, VideoGroup,
+    render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::stripe::{self, Stripe, Webhook};
@@ -1410,13 +1411,71 @@ impl Members {
             }
             @for section in sections.iter().filter(|section| section.starts_after).filter(shown) {
                 (PreEscaped(&section.heading))
-                (PreEscaped(&section.body))
+                (PreEscaped(self.with_videos(t, id, lesson, &section.body, progress, language)))
             }
             @for section in sections.iter().filter(|section| !section.starts_after) {
                 (PreEscaped(&section.heading))
-                (PreEscaped(&section.body))
+                (PreEscaped(self.with_videos(t, id, lesson, &section.body, progress, language)))
             }
         }
+    }
+
+    /// A section's HTML with the lesson's groups of videos of its movement's
+    /// places in place of their markers: the video of the last place the
+    /// visitor has reached, and those before it behind a toggle.
+    fn with_videos(
+        &self,
+        t: &Translations,
+        id: LessonId,
+        lesson: &Lesson,
+        body: &str,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> String {
+        let mut body = body.to_string();
+        for (index, group) in lesson.video_groups(language).iter().enumerate() {
+            let marker = VideoGroup::marker(index);
+            if !body.contains(&marker) {
+                continue;
+            }
+            let reached: Vec<&str> = group
+                .videos
+                .iter()
+                .filter(|video| {
+                    video.reached_with.is_none_or(|position| {
+                        self.access(
+                            LessonId {
+                                set: id.set,
+                                lesson: position,
+                            },
+                            progress,
+                        )
+                        .is_open()
+                    })
+                })
+                .map(|video| video.player.as_str())
+                .collect();
+            let html = match reached.split_last() {
+                None => String::new(),
+                Some((last, earlier)) => html! {
+                    (PreEscaped(*last))
+                    @if group.notice {
+                        p.video-notice { (t.video_notice) }
+                    }
+                    @if !earlier.is_empty() {
+                        details.earlier-videos {
+                            summary { (t.earlier_videos) " (" (earlier.len()) ")" }
+                            @for player in earlier {
+                                (PreEscaped(*player))
+                            }
+                        }
+                    }
+                }
+                .into_string(),
+            };
+            body = body.replace(&marker, &html);
+        }
+        body
     }
 
     /// The set's lesson at `position`, if any and not passed yet: a section
@@ -2784,6 +2843,75 @@ mod tests {
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("set-intro"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn lessons_show_the_video_of_the_last_place_reached() -> TestResult {
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
+        members.course = Course::load(Path::new("tests/places"))?;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        let site = Site {
+            app,
+            members,
+            outbox,
+        };
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .await?;
+        let first = r#"src="/lessons/form/a/videos/video.mp4?lang=en""#;
+        let third = r#"src="/lessons/form/a/videos/movement-3.mp4?lang=en""#;
+
+        // At first, only the first place
+        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(first), "{}", reply.body);
+        assert!(!reply.body.contains(third));
+        assert!(!reply.body.contains("<details"));
+        assert_eq!(reply.body.matches("video-notice").count(), 1);
+        assert!(reply.body.contains(
+            "<figcaption>A, the first time</figcaption></figure>\n<p class=\"video-notice\">"
+        ));
+        assert!(reply.body.contains("other.mp4"));
+
+        for lesson in ["a", "b"] {
+            let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+            let reply = site.post(&uri, Some(&session), "").await?;
+            assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
+        }
+        // The reiteration going over movement 3 is open: its video first,
+        // the first place's behind the toggle.
+        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let shown = reply.body.find(third).ok_or("movement 3 not shown")?;
+        let toggle = reply
+            .body
+            .find(r#"<details class="earlier-videos"><summary>Earlier in the form (1)</summary>"#)
+            .ok_or("no toggle")?;
+        let earlier = reply.body.find(first).ok_or("first place not shown")?;
+        assert!(shown < toggle && toggle < earlier, "{}", reply.body);
+        assert_eq!(reply.body.matches("video-notice").count(), 1);
+        let reply = site.get("/lessons/form/a?lang=fi", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains("<summary>Aiemmin sarjassa (1)</summary>")
+        );
+        assert!(reply.body.contains("<figcaption>Aa, liike 3</figcaption>"));
         Ok(())
     }
 

@@ -1,0 +1,7 @@
+# A made-up course for the videos of a movement's places in the form: lesson
+# a teaches movements 1 and 3, and the reiteration r goes over 3 again.
+
+[[set]]
+slug = "form"
+title = { en = "Form", fi = "Sarja" }
+movements = 3
