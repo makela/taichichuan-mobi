@@ -593,7 +593,7 @@ impl Translations {
                 needs_lesson: "Opens when you have passed {lesson}.",
             },
             Language::Fi => Self {
-                site_title: "Taijiopetusta",
+                site_title: "Taijiopetusta verkossa",
                 description: "Yksityistä taijiopetusta verkossa aloittelijoille ja Tung-tyylin harjoittelijoille. Varaa maksuton tutustumistunti Timon kanssa.",
                 quote_first_line: "Harjoittele taijia.",
                 quote_second_line: "Se on hyväksi sinulle.",
@@ -1215,7 +1215,10 @@ mod tests {
             let (status, _, body) = get(uri, accept).await?;
             assert_eq!(status, StatusCode::OK);
             assert!(body.contains(r#"<html lang="fi">"#), "{uri} {accept:?}");
-            assert!(body.contains("Taijiopetusta"), "{uri} {accept:?}");
+            assert!(
+                body.contains("<title>Taijiopetusta verkossa ☯ Taiji-Timo</title>"),
+                "{uri} {accept:?}"
+            );
             assert!(
                 body.contains("<footer><p>Taiji-Timo · Y-tunnus 2212553-3</p></footer>"),
                 "{uri} {accept:?}"
