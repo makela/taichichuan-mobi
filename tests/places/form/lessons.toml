@@ -25,7 +25,6 @@ passing = "practice"
 
 [[lesson]]
 slug = "s"
-title = { en = "Reiteration", fi = "Toisto" }
-movements = [5]
+movements = [3, 4, 5]
 passing = "practice"
 reiteration = true

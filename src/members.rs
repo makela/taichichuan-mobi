@@ -1279,6 +1279,19 @@ fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
     }
 }
 
+/// A lesson's title in a list of lessons: the names it is made of one per
+/// line.
+fn names_markup(lesson: &Lesson, language: Language) -> Markup {
+    html! {
+        @for (index, name) in lesson.names(language).iter().enumerate() {
+            @if index > 0 {
+                br;
+            }
+            (name)
+        }
+    }
+}
+
 /// E.g. "Movement 1" or "Movements 5, 30".
 /// "← After: X, Y": links to the lessons a lesson starts after, at the
 /// movements it starts after, for a text without sections on them.
@@ -1720,9 +1733,9 @@ async fn set_page(
                         }
                     }
                     @if access.is_open() {
-                        a href=(set_href(set, Some(lesson), language)) { (lesson.title(language)) }
+                        a href=(set_href(set, Some(lesson), language)) { (names_markup(lesson, language)) }
                     } @else {
-                        (lesson.title(language))
+                        (names_markup(lesson, language))
                     }
                     @if lesson.free {
                         span.lesson-meta { " · " (t.free) }
@@ -2992,6 +3005,16 @@ mod tests {
         assert!(fifth_at < first_at, "{body}");
         assert_eq!(body.matches("Earlier in the form (1)").count(), 2, "{body}");
         assert_eq!(body.matches("<details").count(), 2, "{body}");
+
+        // A reiteration without a title is listed by its movements' names
+        let reply = site.get("/lessons/form?lang=fi", Some(&session)).await?;
+        assert!(reply.body.contains("Aa<br>Cee<br>Aa</a>"), "{}", reply.body);
+        let reply = site.get("/lessons/form/s?lang=fi", Some(&session)).await?;
+        assert!(
+            reply.body.contains("<h2>Aa, cee, aa</h2>"),
+            "{}",
+            reply.body
+        );
         Ok(())
     }
 

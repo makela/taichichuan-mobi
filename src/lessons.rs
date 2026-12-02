@@ -91,12 +91,14 @@
 //!
 //! A reiteration practices movements taught in earlier lessons of the form,
 //! in the form's order. It takes its place among the lessons and is passed
-//! like them, but its movements stay those of the lessons that teach them:
+//! like them, but its movements stay those of the lessons that teach them.
+//! Without a title, it is named after them: on its page their names one
+//! after another, separated by commas, and in the list of lessons one name
+//! per line.
 //!
 //! ```toml
 //! [[lesson]]
 //! slug = "movements-11-13"
-//! title = { en = "Reiteration", fi = "Toisto" }
 //! movements = [11, 12, 13]     # each taught in a lesson above
 //! passing = "practice"
 //! reiteration = true
@@ -163,7 +165,8 @@ struct LessonsFile {
 #[serde(deny_unknown_fields)]
 struct LessonEntry {
     slug: String,
-    title: Titles,
+    /// None only for a reiteration, named after its movements.
+    title: Option<Titles>,
     #[serde(default)]
     movements: Vec<u8>,
     passing: Option<Passing>,
@@ -176,6 +179,7 @@ struct LessonEntry {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Clone)]
 struct Titles {
     en: String,
     fi: String,
@@ -275,6 +279,9 @@ pub struct Lesson {
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
     titles: Titles,
+    /// The names its title is made of: for a reiteration without a title of
+    /// its own, those of its movements.
+    names: Vec<Titles>,
     /// Rendered from Markdown, in English and in Finnish.
     text: [Vec<Section>; 2],
     /// The lesson's directory, which has its videos.
@@ -321,6 +328,12 @@ impl Lesson {
         self.titles.get(language)
     }
 
+    /// The names the title is made of, each as written for a title of its
+    /// own: for a list of lessons with one name per line.
+    pub fn names(&self, language: Language) -> Vec<&str> {
+        self.names.iter().map(|names| names.get(language)).collect()
+    }
+
     /// The lesson text in its sections.
     pub fn text(&self, language: Language) -> &[Section] {
         match language {
@@ -359,6 +372,60 @@ pub struct Section {
     /// For a section on how movements start after another, the lesson's
     /// movements it is on.
     pub movements: Vec<u8>,
+}
+
+/// The names a lesson's title is made of: its own title, or for a
+/// reiteration without one, the titles of its movements' lessons above
+/// (`lessons`).
+fn lesson_names(
+    key: &str,
+    lesson: &LessonEntry,
+    lessons: &[Lesson],
+) -> Result<Vec<Titles>, String> {
+    match &lesson.title {
+        Some(title) if title.any_empty() => Err(format!("lesson {key:?}: a title is empty")),
+        Some(title) => Ok(vec![title.clone()]),
+        None if lesson.reiteration => Ok(movement_names(lessons, &lesson.movements)),
+        None => Err(format!("lesson {key:?} has no title")),
+    }
+}
+
+/// The titles of the lessons above teaching `movements`: those of a
+/// reiteration, which `check_lesson` has checked are taught there.
+fn movement_names(lessons: &[Lesson], movements: &[u8]) -> Vec<Titles> {
+    movements
+        .iter()
+        .filter_map(|movement| {
+            lessons
+                .iter()
+                .find(|lesson| !lesson.reiteration && lesson.movements.contains(movement))
+        })
+        .map(|lesson| lesson.titles.clone())
+        .collect()
+}
+
+/// Names one after another as one title, separated by commas. Finnish
+/// writes a title's first word only with a capital.
+fn joined_names(names: &[Titles]) -> Titles {
+    let fi: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(index, names)| {
+            let mut chars = names.fi.chars();
+            match chars.next() {
+                Some(first) if index > 0 => first.to_lowercase().chain(chars).collect(),
+                _ => names.fi.clone(),
+            }
+        })
+        .collect();
+    Titles {
+        en: names
+            .iter()
+            .map(|names| names.en.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        fi: fi.join(", "),
+    }
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
@@ -529,9 +596,7 @@ impl Course {
                 if lessons.iter().any(|other| other.slug == lesson.slug) {
                     return Err(format!("lesson {key:?} is listed twice"));
                 }
-                if lesson.title.any_empty() {
-                    return Err(format!("lesson {key:?}: a title is empty"));
-                }
+                let names = lesson_names(&key, &lesson, &lessons)?;
                 if lesson.free && !requires.is_empty() {
                     return Err(format!(
                         "lesson {key:?} is free, but its set requires another set"
@@ -578,7 +643,8 @@ impl Course {
                     reiteration: lesson.reiteration,
                     after,
                     opens_after: None,
-                    titles: lesson.title,
+                    titles: lesson.title.unwrap_or_else(|| joined_names(&names)),
+                    names,
                     text,
                     dir: lesson_dir,
                     videos,
@@ -1772,6 +1838,48 @@ mod tests {
 
     /// A set's slug, its lessons.toml, and the lessons to write texts for.
     type SetFiles<'a> = (&'a str, String, &'a [&'a str]);
+
+    #[test]
+    fn reiterations_without_a_title_are_named_after_their_movements() -> TestResult {
+        let named = |slug: &str, movements: &str, en: &str, fi: &str| {
+            format!(
+                "[[lesson]]\nslug = \"{slug}\"\ntitle = {{ en = \"{en}\", fi = \"{fi}\" }}\n\
+                 movements = {movements}\npassing = \"practice\"\n"
+            )
+        };
+        let untitled = "[[lesson]]\nslug = \"r\"\nmovements = [1, 2, 3]\n\
+                        passing = \"practice\"\nreiteration = true\n";
+        let lessons = named("x", "[1]", "Single Whip", "Piiska")
+            + &named("y", "[2]", "Cloud Hands", "Pilvikädet")
+            + &named("z", "[3]", "Ärjy", "Örjy")
+            + untitled
+            + &form_lesson("s", "[2]", "reiteration = true");
+        let content = TempContent::new(
+            "reiteration-names",
+            &set("a", "movements = 89"),
+            &[("a", &lessons, &["x", "y", "z", "r", "s"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        let (_, r) = course.find("a", "r").ok_or("r")?;
+        assert_eq!(r.title(Language::En), "Single Whip, Cloud Hands, Ärjy");
+        assert_eq!(r.title(Language::Fi), "Piiska, pilvikädet, örjy");
+        assert_eq!(r.names(Language::Fi), ["Piiska", "Pilvikädet", "Örjy"]);
+        // A title written out is kept
+        let (_, s) = course.find("a", "s").ok_or("s")?;
+        assert_eq!(s.title(Language::En), "E");
+        assert_eq!(s.names(Language::En), ["E"]);
+
+        // Other lessons need one
+        let lessons = untitled.replace("reiteration = true\n", "");
+        let content = TempContent::new(
+            "untitled",
+            &set("a", "movements = 89"),
+            &[("a", &lessons, &["r"])],
+        )?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(error.contains("has no title"), "{error}");
+        Ok(())
+    }
 
     #[test]
     fn reiterations_go_over_taught_movements_in_order() -> TestResult {

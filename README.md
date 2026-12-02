@@ -61,7 +61,7 @@ can have an intro above its lessons, in `<set>/en.md` and `fi.md`. The format
 is described at the top of `src/lessons.rs`, and `tests/lessons` has a made-up
 example. A form's lessons can also include reiterations (`reiteration = true`)
 of movements taught in lessons above them, passed in their place like the
-others. The server refuses to start if the course has mistakes, such as a
+others; without a title, one is named after its movements. The server refuses to start if the course has mistakes, such as a
 movement taught in two lessons, and says what is wrong.
 
 A lesson's text shows videos where it puts them, written like Markdown images
