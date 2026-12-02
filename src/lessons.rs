@@ -40,20 +40,13 @@
 //! "← ". When the lesson teaching the linked movement comes later in the form,
 //! the section is shown once that lesson is passed.
 //!
-//! A lesson teaching a movement at several places shows its videos of them
-//! as far as the learner has come: `video.mp4` is of the first place, and
-//! `movement-<n>.mp4` of movement n, written one after another:
-//!
-//! ```markdown
-//! ![Single Whip](video.mp4)
-//!
-//! ![Single Whip, movement 29](movement-29.mp4)
-//! ```
-//!
-//! Movement n is reached once the lesson where it next comes in the form, a
-//! reiteration, can be opened. The page shows the video of the last place
-//! reached, and those before it behind a toggle; the places not reached yet
-//! aren't shown.
+//! A lesson teaching a movement at several places shows the videos of them
+//! as far as the learner has come: its own `video.mp4` of the first place,
+//! and for each later one the `video.mp4` of the lesson where the movement
+//! next comes in the form, a reiteration, once that lesson can be opened.
+//! The page shows the video of the last place reached where the lesson's
+//! own is written, and those before it behind a toggle; the places not
+//! reached yet aren't shown.
 //!
 //! Other headings that name movements, like "### Movement 12" or "### Liikkeet
 //! 17 ja 50", are where links to those land.
@@ -580,12 +573,6 @@ impl Course {
                 return Err(format!("set {set:?} has no lessons"));
             }
             let teaching = teaching_lessons(&lessons_file.lessons);
-            // Each lesson's movements, for where the places of a movement are reached
-            let lesson_movements: Vec<(String, Vec<u8>)> = lessons_file
-                .lessons
-                .iter()
-                .map(|lesson| (lesson.slug.clone(), lesson.movements.clone()))
-                .collect();
             let intro = set_intro(&dir.join(set), set, &teaching)?;
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
@@ -626,7 +613,7 @@ impl Course {
                     own: &lesson.movements,
                 };
                 let (mut text, videos, video_groups) =
-                    lesson_texts(&lesson_dir, &key, &links, &lesson, &lesson_movements)?;
+                    lesson_texts(&lesson_dir, &key, &links, &lesson)?;
                 // Sections after lessons passed before this one are open anyway
                 let position = lessons.len();
                 for section in text.iter_mut().flatten() {
@@ -651,6 +638,7 @@ impl Course {
                     video_groups,
                 });
             }
+            add_reiteration_places(set, &mut lessons);
             sets.push(Set {
                 slug: entry.slug,
                 kind,
@@ -914,7 +902,6 @@ fn lesson_texts(
     key: &str,
     links: &MovementLinks,
     entry: &LessonEntry,
-    lesson_movements: &[(String, Vec<u8>)],
 ) -> Result<LessonTexts, String> {
     // Videos of the movement's places, for a lesson teaching it at several
     let places =
@@ -934,32 +921,49 @@ fn lesson_texts(
     let (en, en_groups) = text(Language::En)?;
     let (fi, fi_groups) = text(Language::Fi)?;
     warn_missing_videos(lesson_dir, &videos, key);
-    let mut groups = [en_groups, fi_groups];
-    if let Some(&first) = entry.movements.first() {
-        mark_reached(&mut groups, lesson_movements, &entry.slug, first);
-    }
-    Ok(([en, fi], videos, groups))
+    Ok(([en, fi], videos, [en_groups, fi_groups]))
 }
 
-/// Sets where the videos in `groups` of the lesson `slug`, whose first
-/// place is `first`, are reached: at the position of the lesson other than it
-/// where their movement first comes in the form, in `lesson_movements`, the
-/// set's lessons with their movements.
-fn mark_reached(
-    groups: &mut [Vec<VideoGroup>; 2],
-    lesson_movements: &[(String, Vec<u8>)],
-    slug: &str,
-    first: u8,
-) {
-    for video in groups
-        .iter_mut()
-        .flatten()
-        .flat_map(|group| &mut group.videos)
-    {
-        if video.movement != first {
-            video.reached_with = lesson_movements.iter().position(|(other, movements)| {
-                other != slug && movements.contains(&video.movement)
-            });
+/// Adds the later places of the movement of each of a set's `lessons`
+/// teaching one at several places to the group of its first place: the
+/// video of the lesson where each next comes in the form, a reiteration,
+/// reached with it, and each such video once.
+fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
+    for index in 0..lessons.len() {
+        let mut later: Vec<(u8, usize)> = Vec::new();
+        for &movement in lessons[index].movements.iter().skip(1) {
+            let next = lessons
+                .iter()
+                .enumerate()
+                .position(|(other, lesson)| other != index && lesson.movements.contains(&movement));
+            if let Some(position) = next
+                && lessons[position].reiteration
+                && lessons[position].videos.contains("video.mp4")
+                && !later.iter().any(|&(_, seen)| seen == position)
+            {
+                later.push((movement, position));
+            }
+        }
+        for (slot, language) in [Language::En, Language::Fi].into_iter().enumerate() {
+            let videos: Vec<PlaceVideo> = later
+                .iter()
+                .map(|&(movement, position)| {
+                    let reiteration = &lessons[position];
+                    let src = format!(
+                        "/lessons/{set}/{}/videos/video.mp4?lang={}",
+                        reiteration.slug,
+                        language.code()
+                    );
+                    PlaceVideo {
+                        movement,
+                        reached_with: Some(position),
+                        player: video_player(&src, reiteration.title(language), false, language),
+                    }
+                })
+                .collect();
+            if let Some(group) = lessons[index].video_groups[slot].first_mut() {
+                group.videos.extend(videos);
+            }
         }
     }
 }
@@ -1414,17 +1418,14 @@ fn add_place_video(
 }
 
 /// The movement whose place in the form the video `name` is of, among a
-/// lesson's `places`: `video.mp4` the first, `movement-<n>.mp4` movement n.
+/// lesson's `places`: `video.mp4` of the first; the later ones' videos are
+/// the reiterations', see `add_reiteration_places`.
 fn place_of(name: &str, places: &[u8]) -> Option<u8> {
     if name == "video.mp4" {
-        return places.first().copied();
+        places.first().copied()
+    } else {
+        None
     }
-    let movement = name
-        .strip_prefix("movement-")?
-        .strip_suffix(".mp4")?
-        .parse::<u8>()
-        .ok()?;
-    places[1..].contains(&movement).then_some(movement)
 }
 
 /// A video's file name must be a plain one in the lesson's directory.
@@ -2197,13 +2198,19 @@ mod tests {
             .iter()
             .map(|video| (video.movement, video.reached_with))
             .collect();
-        // Movements 3 and 5 are reached with the reiterations
+        // Movements 3 and 5 are reached with the reiterations, whose videos
+        // are theirs, each once though s goes over 3 too
         assert_eq!(places, [(1, None), (3, Some(2)), (5, Some(4))]);
         assert!(groups[0].notice);
         assert!(
             groups[0].videos[1]
                 .player
-                .contains(r#"src="/lessons/form/a/videos/movement-3.mp4?lang=en""#)
+                .contains(r#"src="/lessons/form/r/videos/video.mp4?lang=en""#)
+        );
+        assert!(
+            groups[0].videos[2]
+                .player
+                .contains("<figcaption>A, C, A</figcaption>")
         );
         assert!(!groups[0].videos[0].player.contains("video-notice"));
         // In the text the group's marker, and other videos as they were
@@ -2213,12 +2220,7 @@ mod tests {
             .map(|section| section.body.as_str())
             .collect();
         assert_eq!(body.matches(&VideoGroup::marker(0)).count(), 1, "{body}");
-        assert!(!body.contains("movement-3.mp4"), "{body}");
         assert!(body.contains("other.mp4"), "{body}");
-        assert_eq!(
-            a.video("movement-3.mp4"),
-            Some(PathBuf::from("tests/places/form/a/movement-3.mp4"))
-        );
         // Not in lessons teaching a movement at one place, nor in reiterations
         let starts: Vec<&[u8]> = a
             .text(Language::En)
@@ -2232,9 +2234,7 @@ mod tests {
             assert_eq!(found.video_groups(Language::Fi), []);
         }
         assert_eq!(place_of("video.mp4", &[1, 3]), Some(1));
-        assert_eq!(place_of("movement-3.mp4", &[1, 3]), Some(3));
-        assert_eq!(place_of("movement-1.mp4", &[1, 3]), None);
-        assert_eq!(place_of("movement-7.mp4", &[1, 3]), None);
+        assert_eq!(place_of("movement-3.mp4", &[1, 3]), None);
         Ok(())
     }
 

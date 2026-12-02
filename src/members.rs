@@ -2964,7 +2964,7 @@ mod tests {
     async fn lessons_show_the_video_of_the_last_place_reached() -> TestResult {
         let (site, session) = places_site().await?;
         let first = r#"src="/lessons/form/a/videos/video.mp4?lang=en""#;
-        let third = r#"src="/lessons/form/a/videos/movement-3.mp4?lang=en""#;
+        let third = r#"src="/lessons/form/r/videos/video.mp4?lang=en""#;
 
         // At first, only the first place
         let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
@@ -2999,7 +2999,7 @@ mod tests {
                 .body
                 .contains("<summary>Aiemmin sarjassa (1)</summary>")
         );
-        assert!(reply.body.contains("<figcaption>Aa, liike 3</figcaption>"));
+        assert!(reply.body.contains("<figcaption>Toisto</figcaption>"));
 
         // Movement 5 reached: an earlier place's video goes at the end of
         // the section on how its movement starts, the first's stays at top.
@@ -3010,7 +3010,7 @@ mod tests {
         }
         let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        let fifth = r#"src="/lessons/form/a/videos/movement-5.mp4?lang=en""#;
+        let fifth = r#"src="/lessons/form/s/videos/video.mp4?lang=en""#;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let from_c = body.find("From C.").ok_or("no section on C")?;
         let third_at = body.find(third).ok_or("movement 3 not shown")?;

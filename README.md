@@ -79,13 +79,14 @@ that it starts playing before it has all loaded:
 ffmpeg -i original.mp4 -map_metadata -1 -c copy -movflags +faststart video.mp4
 ```
 
-A lesson teaching a movement at several places in the form shows its videos of
-them as far as the member has come: `video.mp4` is the first place, and
-`movement-<n>.mp4` movement n, written one after another. Movement n is reached
-once the lesson where it next comes, a reiteration, opens; the page shows the
-video of the last place reached, and none of the places not reached yet. The
-earlier places' videos are behind a toggle at the end of the section on what
-their movement comes after, if it is shown, or else after the last one.
+A lesson teaching a movement at several places in the form shows their videos
+as far as the member has come: its own `video.mp4` of the first place, and for
+each later one the `video.mp4` of the reiteration where the movement next
+comes, once that reiteration opens. The page shows the video of the last place
+reached where the lesson's own is written, and none of the places not reached
+yet. The earlier places' videos are behind a toggle at the end of the section
+on what their movement comes after, if it is shown, or else after the last
+one.
 
 ### Members
 
