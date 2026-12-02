@@ -1,7 +1,7 @@
 [[lesson]]
 slug = "a"
 title = { en = "A", fi = "Aa" }
-movements = [1, 3]
+movements = [1, 3, 5]
 passing = "practice"
 
 [[lesson]]
@@ -14,5 +14,18 @@ passing = "practice"
 slug = "r"
 title = { en = "Reiteration", fi = "Toisto" }
 movements = [3]
+passing = "practice"
+reiteration = true
+
+[[lesson]]
+slug = "c"
+title = { en = "C", fi = "Cee" }
+movements = [4]
+passing = "practice"
+
+[[lesson]]
+slug = "s"
+title = { en = "Reiteration", fi = "Toisto" }
+movements = [5]
 passing = "practice"
 reiteration = true

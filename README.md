@@ -83,8 +83,9 @@ A lesson teaching a movement at several places in the form shows its videos of
 them as far as the member has come: `video.mp4` is the first place, and
 `movement-<n>.mp4` movement n, written one after another. Movement n is reached
 once the lesson where it next comes, a reiteration, opens; the page shows the
-video of the last place reached and those before it behind a toggle, and none
-of the places not reached yet.
+video of the last place reached, and none of the places not reached yet. The
+earlier places' videos are behind a toggle at the end of the section on what
+their movement comes after, if it is shown, or else after the last one.
 
 ### Members
 

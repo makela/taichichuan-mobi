@@ -356,6 +356,9 @@ pub struct Section {
     /// The position in the set of a later lesson to pass before the section
     /// is shown: the one teaching the movement this section starts after.
     pub opens_after: Option<usize>,
+    /// For a section on how movements start after another, the lesson's
+    /// movements it is on.
+    pub movements: Vec<u8>,
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
@@ -1115,30 +1118,33 @@ fn anchor_movement_headings(events: &mut Vec<Event>, starts: &[Vec<u8>]) {
 /// goes on to the next heading of its level or higher, outside other blocks.
 /// Its `opens_after` is that lesson, until `Course::load` keeps later ones
 /// only.
-fn split_sections(events: Vec<Event>, after: &[Option<usize>]) -> Vec<Section> {
+fn split_sections(events: Vec<Event>, after: &[Option<usize>], starts: &[Vec<u8>]) -> Vec<Section> {
     struct Part<'a> {
         heading: Vec<Event<'a>>,
         body: Vec<Event<'a>>,
         opens_after: Option<usize>,
+        movements: Vec<u8>,
         level: Option<HeadingLevel>,
     }
-    let new_part = |opens_after, level| Part {
+    let new_part = |opens_after, movements, level| Part {
         heading: Vec::new(),
         body: Vec::new(),
         opens_after,
+        movements,
         level,
     };
-    let mut parts = vec![new_part(None, None)];
+    let mut parts = vec![new_part(None, Vec::new(), None)];
     let mut depth = 0usize;
     let mut ordinal = 0;
     let mut in_heading = false;
     for event in events {
         if let &Event::Start(Tag::Heading { level, .. }) = &event {
             let after = after.get(ordinal).copied().flatten();
+            let movements = starts.get(ordinal).cloned().unwrap_or_default();
             ordinal += 1;
             let current = parts.last().and_then(|part| part.level);
             if depth == 0 && after.is_some() {
-                let mut part = new_part(after, Some(level));
+                let mut part = new_part(after, movements, Some(level));
                 part.heading.push(event);
                 part.heading.push(Event::Text("← ".into()));
                 parts.push(part);
@@ -1146,7 +1152,7 @@ fn split_sections(events: Vec<Event>, after: &[Option<usize>]) -> Vec<Section> {
                 depth += 1;
                 continue;
             } else if depth == 0 && current.is_some_and(|current| level <= current) {
-                parts.push(new_part(None, None));
+                parts.push(new_part(None, Vec::new(), None));
             }
         }
         match &event {
@@ -1180,6 +1186,7 @@ fn split_sections(events: Vec<Event>, after: &[Option<usize>]) -> Vec<Section> {
             body: to_html(part.body),
             starts_after: part.opens_after.is_some(),
             opens_after: part.opens_after,
+            movements: part.movements,
         })
         .collect()
 }
@@ -1308,7 +1315,7 @@ fn render_text(
         .map(|(link, starts)| link.filter(|_| !starts.is_empty()))
         .collect();
     Ok(Rendered {
-        sections: split_sections(out, &after),
+        sections: split_sections(out, &after, &starts),
         names,
         groups,
     })
@@ -2082,8 +2089,8 @@ mod tests {
             .iter()
             .map(|video| (video.movement, video.reached_with))
             .collect();
-        // Movement 3 is reached with the reiteration, the third lesson
-        assert_eq!(places, [(1, None), (3, Some(2))]);
+        // Movements 3 and 5 are reached with the reiterations
+        assert_eq!(places, [(1, None), (3, Some(2)), (5, Some(4))]);
         assert!(groups[0].notice);
         assert!(
             groups[0].videos[1]
@@ -2105,6 +2112,13 @@ mod tests {
             Some(PathBuf::from("tests/places/form/a/movement-3.mp4"))
         );
         // Not in lessons teaching a movement at one place, nor in reiterations
+        let starts: Vec<&[u8]> = a
+            .text(Language::En)
+            .iter()
+            .filter(|section| section.starts_after)
+            .map(|section| section.movements.as_slice())
+            .collect();
+        assert_eq!(starts, [[3], [5]]);
         for lesson in ["b", "r"] {
             let (_, found) = course.find("form", lesson).ok_or("no lesson")?;
             assert_eq!(found.video_groups(Language::Fi), []);

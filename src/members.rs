@@ -23,7 +23,7 @@ use tower_http::services::ServeFile;
 
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
-    Access, Course, Kind, Learner, Lesson, LessonId, Passing, Section, Set, VideoGroup,
+    Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Section, Set, VideoGroup,
     render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
@@ -1223,6 +1223,62 @@ fn lesson_status(
     }
 }
 
+/// The videos of the places of a lesson's movements a visitor has reached,
+/// as [`Members::place_videos`] puts them on the page.
+struct PlacedVideos<'a> {
+    /// For each of the lesson's groups of videos, the one shown first and
+    /// the earlier ones shown behind a toggle after it.
+    groups: Vec<(Option<&'a PlaceVideo>, Vec<&'a PlaceVideo>)>,
+    /// For each shown section on how a movement starts after another, the
+    /// earlier places' videos shown at its end.
+    in_starts: Vec<Vec<&'a PlaceVideo>>,
+}
+
+/// A section's HTML with the lesson's groups of videos of its movement's
+/// places in place of their markers.
+fn with_videos(
+    t: &Translations,
+    lesson: &Lesson,
+    body: &str,
+    placed: &[(Option<&PlaceVideo>, Vec<&PlaceVideo>)],
+    language: Language,
+) -> String {
+    let mut body = body.to_string();
+    for (index, (group, (last, earlier))) in
+        lesson.video_groups(language).iter().zip(placed).enumerate()
+    {
+        let marker = VideoGroup::marker(index);
+        if !body.contains(&marker) {
+            continue;
+        }
+        let html = html! {
+            @if let Some(last) = last {
+                (PreEscaped(&last.player))
+                @if group.notice {
+                    p.video-notice { (t.video_notice) }
+                }
+            }
+            (earlier_videos(t, earlier))
+        };
+        body = body.replace(&marker, &html.into_string());
+    }
+    body
+}
+
+/// Videos of earlier places of a movement, behind a toggle.
+fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
+    html! {
+        @if !videos.is_empty() {
+            details.earlier-videos {
+                summary { (t.earlier_videos) " (" (videos.len()) ")" }
+                @for video in videos {
+                    (PreEscaped(&video.player))
+                }
+            }
+        }
+    }
+}
+
 /// E.g. "Movement 1" or "Movements 5, 30".
 /// "← After: X, Y": links to the lessons a lesson starts after, at the
 /// movements it starts after, for a text without sections on them.
@@ -1405,40 +1461,46 @@ impl Members {
         } else {
             self.after_lessons(id, lesson, progress)
         };
+        let starts: Vec<&Section> = sections
+            .iter()
+            .filter(|section| section.starts_after)
+            .filter(shown)
+            .collect();
+        let placed = self.place_videos(id, lesson, &starts, progress, language);
         html! {
             @if !after.is_empty() {
                 p.lesson-after { (after_links(t, set, &after, language)) }
             }
-            @for section in sections.iter().filter(|section| section.starts_after).filter(shown) {
+            @for (section, earlier) in starts.iter().zip(&placed.in_starts) {
                 (PreEscaped(&section.heading))
-                (PreEscaped(self.with_videos(t, id, lesson, &section.body, progress, language)))
+                (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
+                (earlier_videos(t, earlier))
             }
             @for section in sections.iter().filter(|section| !section.starts_after) {
                 (PreEscaped(&section.heading))
-                (PreEscaped(self.with_videos(t, id, lesson, &section.body, progress, language)))
+                (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
             }
         }
     }
 
-    /// A section's HTML with the lesson's groups of videos of its movement's
-    /// places in place of their markers: the video of the last place the
-    /// visitor has reached, and those before it behind a toggle.
-    fn with_videos(
+    /// Where the videos of the places of the lesson's movements that the
+    /// visitor has reached go on the page: the last place's at its group,
+    /// an earlier one in the shown section on how its movement starts after
+    /// another (`starts`), or else at its group too.
+    fn place_videos<'a>(
         &self,
-        t: &Translations,
         id: LessonId,
-        lesson: &Lesson,
-        body: &str,
+        lesson: &'a Lesson,
+        starts: &[&Section],
         progress: Option<&Progress>,
         language: Language,
-    ) -> String {
-        let mut body = body.to_string();
-        for (index, group) in lesson.video_groups(language).iter().enumerate() {
-            let marker = VideoGroup::marker(index);
-            if !body.contains(&marker) {
-                continue;
-            }
-            let reached: Vec<&str> = group
+    ) -> PlacedVideos<'a> {
+        let mut placed = PlacedVideos {
+            groups: Vec::new(),
+            in_starts: vec![Vec::new(); starts.len()],
+        };
+        for group in lesson.video_groups(language) {
+            let reached: Vec<&PlaceVideo> = group
                 .videos
                 .iter()
                 .filter(|video| {
@@ -1453,29 +1515,24 @@ impl Members {
                         .is_open()
                     })
                 })
-                .map(|video| video.player.as_str())
                 .collect();
-            let html = match reached.split_last() {
-                None => String::new(),
-                Some((last, earlier)) => html! {
-                    (PreEscaped(*last))
-                    @if group.notice {
-                        p.video-notice { (t.video_notice) }
-                    }
-                    @if !earlier.is_empty() {
-                        details.earlier-videos {
-                            summary { (t.earlier_videos) " (" (earlier.len()) ")" }
-                            @for player in earlier {
-                                (PreEscaped(*player))
-                            }
-                        }
-                    }
-                }
-                .into_string(),
+            let Some((&last, earlier)) = reached.split_last() else {
+                placed.groups.push((None, Vec::new()));
+                continue;
             };
-            body = body.replace(&marker, &html);
+            let mut kept = Vec::new();
+            for &video in earlier {
+                let home = starts
+                    .iter()
+                    .position(|section| section.movements.contains(&video.movement));
+                match home {
+                    Some(index) => placed.in_starts[index].push(video),
+                    None => kept.push(video),
+                }
+            }
+            placed.groups.push((Some(last), kept));
         }
-        body
+        placed
     }
 
     /// The set's lesson at `position`, if any and not passed yet: a section
@@ -2912,6 +2969,29 @@ mod tests {
                 .contains("<summary>Aiemmin sarjassa (1)</summary>")
         );
         assert!(reply.body.contains("<figcaption>Aa, liike 3</figcaption>"));
+
+        // Movement 5 reached: an earlier place's video goes at the end of
+        // the section on how its movement starts, the first's stays at top.
+        for lesson in ["r", "c"] {
+            let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+            let reply = site.post(&uri, Some(&session), "").await?;
+            assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
+        }
+        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let body = &reply.body;
+        let fifth = r#"src="/lessons/form/a/videos/movement-5.mp4?lang=en""#;
+        let from_b = body.find("From B.").ok_or("no section on B")?;
+        let from_c = body.find("From C.").ok_or("no section on C")?;
+        let third_at = body.find(third).ok_or("movement 3 not shown")?;
+        let fifth_at = body.find(fifth).ok_or("movement 5 not shown")?;
+        let first_at = body.find(first).ok_or("first place not shown")?;
+        assert!(
+            from_b < third_at && third_at < from_c && from_c < fifth_at,
+            "{body}"
+        );
+        assert!(fifth_at < first_at, "{body}");
+        assert_eq!(body.matches("Earlier in the form (1)").count(), 2, "{body}");
+        assert_eq!(body.matches("<details").count(), 2, "{body}");
         Ok(())
     }
 
