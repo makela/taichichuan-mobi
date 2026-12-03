@@ -177,6 +177,11 @@ fn flag_enabled(value: Option<&str>) -> bool {
 /// Public address of the site, used for absolute links in the page head.
 const DEFAULT_SITE_URL: &str = "https://www.taichichuan.mobi";
 
+/// The site's name, in the header and page titles. The business behind it,
+/// Taiji-Timo, is named in the footer, the emails' signature and the legal
+/// texts.
+const SITE_NAME: &str = "taichichuan.mobi";
+
 /// Tells browsers to use only HTTPS for this host for a year. Without
 /// `includeSubDomains`, which from www would only cover *.www anyway: the bare
 /// domain's redirect needs its own header from the reverse proxy. Browsers
@@ -784,7 +789,7 @@ fn layout(
         html lang=(language.code()) {
             head {
                 meta charset="utf-8";
-                title { (page_title) " ☯ Taiji-Timo" }
+                title { (page_title) " ☯ " (SITE_NAME) }
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 link href=(assets::url("styles.css")) rel="stylesheet";
                 // The .ico for browsers without SVG icons; sizes keeps others from preferring it.
@@ -808,6 +813,7 @@ fn layout(
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
                     h1 { (t.site_title) }
+                    p.site-subtitle { (SITE_NAME) }
                     figure.quote {
                         blockquote {
                             span.keep-together { (t.quote_first_line) }
@@ -874,7 +880,7 @@ async fn index(
                 }
                 link rel="alternate" hreflang="x-default" href={ (site_url) "/" };
                 meta property="og:type" content="website";
-                meta property="og:site_name" content="Taiji-Timo";
+                meta property="og:site_name" content=(SITE_NAME);
                 meta property="og:title" content=(t.site_title);
                 meta property="og:description" content=(t.description);
                 meta property="og:url" content=(page_url(language));
@@ -1196,7 +1202,7 @@ mod tests {
             body.contains("</blockquote><figcaption>- Master Tung Chen Wei</figcaption></figure>")
         );
         assert!(body.contains(r#"<html lang="en">"#));
-        assert!(body.contains("<title>Online Tai Chi Teaching ☯ Taiji-Timo</title>"));
+        assert!(body.contains("<title>Online Tai Chi Teaching ☯ taichichuan.mobi</title>"));
         assert!(body.contains("<footer><p>Taiji-Timo · Business ID 2212553-3</p></footer>"));
         assert!(
             !body.contains("role='banner'"),
@@ -1220,7 +1226,7 @@ mod tests {
             assert_eq!(status, StatusCode::OK);
             assert!(body.contains(r#"<html lang="fi">"#), "{uri} {accept:?}");
             assert!(
-                body.contains("<title>Taijiopetusta verkossa ☯ Taiji-Timo</title>"),
+                body.contains("<title>Taijiopetusta verkossa ☯ taichichuan.mobi</title>"),
                 "{uri} {accept:?}"
             );
             assert!(
@@ -1330,7 +1336,7 @@ mod tests {
         let (status, headers, body) = get("/does-not-exist?lang=fi", None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(headers[header::VARY], "Accept-Language");
-        assert!(body.contains("<title>Sivua ei löydy ☯ Taiji-Timo</title>"));
+        assert!(body.contains("<title>Sivua ei löydy ☯ taichichuan.mobi</title>"));
         assert!(body.contains(r#"<a href="/?lang=fi">etusivua</a>"#));
         Ok(())
     }
@@ -1479,7 +1485,7 @@ mod tests {
                 "{uri}"
             );
             assert!(
-                body.contains("<title>Sivua ei löydy ☯ Taiji-Timo</title>"),
+                body.contains("<title>Sivua ei löydy ☯ taichichuan.mobi</title>"),
                 "{uri}"
             );
         }

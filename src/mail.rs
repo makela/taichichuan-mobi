@@ -10,7 +10,7 @@ use crate::Language;
 use crate::accounts::{LINK_LIFETIME, LinkKind};
 
 /// Who the emails are from, by default.
-pub const DEFAULT_FROM: &str = "Taiji-Timo <timo@taichichuan.mobi>";
+pub const DEFAULT_FROM: &str = "taichichuan.mobi <timo@taichichuan.mobi>";
 
 /// How long sending one email may take before giving up.
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -105,40 +105,34 @@ pub fn login_link(
     let site = site_of(link);
     let (subject, greeting, intro, button, expiry, ignore) = match (language, kind) {
         (Language::En, LinkKind::Login) => (
-            "Your link to log in to Taiji-Timo",
+            "Your link to log in to taichichuan.mobi",
             "Hi!",
-            format!(
-                "You asked for a link to log in to the Taiji-Timo lessons at {site}. Here it is:"
-            ),
+            format!("You asked for a link to log in to the lessons at {site}. Here it is:"),
             "Log in",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't ask for it, just ignore this email.",
         ),
         (Language::En, LinkKind::Register) => (
-            "Finish registering to Taiji-Timo",
+            "Finish registering to taichichuan.mobi",
             "Hi!",
-            format!(
-                "Thank you for registering to the Taiji-Timo lessons at {site}! Finish with this link:"
-            ),
+            format!("Thank you for registering to the lessons at {site}! Finish with this link:"),
             "Finish registering",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't register, just ignore this email, and no account is made.",
         ),
         (Language::Fi, LinkKind::Login) => (
-            "Kirjautumislinkkisi Taiji-Timoon",
+            "Kirjautumislinkkisi taichichuan.mobi-sivustolle",
             "Hei!",
-            format!(
-                "Pyysit linkkiä Taiji-Timon oppitunneille kirjautumiseen osoitteessa {site}. Tässä se on:"
-            ),
+            format!("Pyysit linkkiä oppitunneille kirjautumiseen osoitteessa {site}. Tässä se on:"),
             "Kirjaudu sisään",
             format!("Linkki toimii kerran {minutes} minuutin ajan."),
             "Jos et pyytänyt linkkiä, voit jättää tämän viestin huomiotta.",
         ),
         (Language::Fi, LinkKind::Register) => (
-            "Viimeistele rekisteröitymisesi Taiji-Timoon",
+            "Viimeistele rekisteröitymisesi taichichuan.mobi-sivustolle",
             "Hei!",
             format!(
-                "Kiitos, että rekisteröidyit Taiji-Timon oppitunneille osoitteessa {site}! Viimeistele rekisteröityminen tällä linkillä:"
+                "Kiitos, että rekisteröidyit oppitunneille osoitteessa {site}! Viimeistele rekisteröityminen tällä linkillä:"
             ),
             "Viimeistele rekisteröityminen",
             format!("Linkki toimii kerran {minutes} minuutin ajan."),
@@ -168,10 +162,10 @@ pub fn inactivity_warning(
 ) -> Result<Message, String> {
     let (subject, greeting, intro, button, outro) = match language {
         Language::En => (
-            "Your Taiji-Timo account will be deleted",
+            "Your taichichuan.mobi account will be deleted",
             "Hi!",
             format!(
-                "You haven't used your account at the Taiji-Timo lessons for almost two years. \
+                "You haven't used your taichichuan.mobi account for almost two years. \
                  So that your personal data isn't kept longer than needed, the account and your \
                  progress will be deleted on {deletion_date}."
             ),
@@ -180,10 +174,10 @@ pub fn inactivity_warning(
              don't have to do anything.",
         ),
         Language::Fi => (
-            "Taiji-Timo-tilisi poistetaan",
+            "taichichuan.mobi-tilisi poistetaan",
             "Hei!",
             format!(
-                "Et ole käyttänyt tiliäsi Taiji-Timon oppitunneilla lähes kahteen vuoteen. \
+                "Et ole käyttänyt taichichuan.mobi-tiliäsi lähes kahteen vuoteen. \
                  Jotta henkilötietojasi ei säilytettäisi tarpeettoman pitkään, tili ja \
                  edistymisesi poistetaan {deletion_date}."
             ),

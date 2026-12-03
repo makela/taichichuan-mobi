@@ -1,4 +1,4 @@
-# Taiji-Timo
+# taichichuan.mobi
 
 *Online Tai Chi classes, in English and Finnish — https://www.taichichuan.mobi*
 

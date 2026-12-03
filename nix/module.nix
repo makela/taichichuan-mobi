@@ -124,7 +124,7 @@ let
 
         mailFrom = lib.mkOption {
           type = lib.types.str;
-          default = "Taiji-Timo <timo@taichichuan.mobi>";
+          default = "taichichuan.mobi <timo@taichichuan.mobi>";
           description = "Who the login emails are from (MAIL_FROM). The mail server must be allowed to send for its domain (SPF, DKIM).";
         };
 
@@ -202,7 +202,7 @@ let
       stripe = members && instance.stripe.secretKeyFile != null;
     in
     lib.nameValuePair "taichichuan-mobi-${name}" {
-      description = "Taiji-Timo site (${name})";
+      description = "taichichuan.mobi site (${name})";
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];

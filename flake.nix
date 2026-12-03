@@ -1,5 +1,5 @@
 {
-  description = "Taiji-Timo online Tai Chi classes site";
+  description = "taichichuan.mobi online Tai Chi classes site";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
