@@ -1206,20 +1206,18 @@ const ICON_OPEN: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle c
 const ICON_LOCKED: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>"#;
 
 /// A lesson's status in the listing: its class, its name for screen
-/// readers and as a tooltip, and its icon. Visitors who aren't logged in
-/// see no status.
-fn lesson_status(
-    t: &Translations,
-    access: Access,
-) -> Option<(&'static str, &'static str, &'static str)> {
+/// readers and as a tooltip, and its icon.
+fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static str, &'static str) {
     match access {
-        Access::NeedsLogin => None,
-        Access::Done => Some(("done", t.done, ICON_DONE)),
-        Access::Open => Some(("open", t.open, ICON_OPEN)),
-        Access::NeedsMembership
+        Access::Done => ("done", t.done, ICON_DONE),
+        Access::Open => ("open", t.open, ICON_OPEN),
+        // Locked until the visitor logs in, and the reiterations' further
+        // rows line up after the icon.
+        Access::NeedsLogin
+        | Access::NeedsMembership
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
-        | Access::NeedsLesson(_) => Some(("locked", t.locked, ICON_LOCKED)),
+        | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
     }
 }
 
@@ -1723,23 +1721,21 @@ async fn set_page(
             lesson: lesson_position,
         };
         let access = members.access(id, progress.as_ref());
-        let status = lesson_status(t, access);
+        let (class, label, icon) = lesson_status(t, access);
         let href = access
             .is_open()
             .then(|| set_href(set, Some(lesson), language));
         let rows = listing_rows(set, lesson, language);
         html! {
-            li class=[status.map(|(class, _, _)| class)] {
+            li class=(class) {
                 @for (index, (numbers, name)) in rows.iter().enumerate() {
                     @if let Some(numbers) = numbers {
                         span.movement-numbers { (numbers) }
                     }
                     span.lesson-entry.continued[index > 0] {
                         @if index == 0 {
-                            @if let Some((class, label, icon)) = status {
-                                span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
-                                    (PreEscaped(icon))
-                                }
+                            span.lesson-status.(class) role="img" aria-label=(label) title=(label) {
+                                (PreEscaped(icon))
                             }
                         }
                         @if let Some(href) = &href {
@@ -2503,9 +2499,10 @@ mod tests {
         assert!(reply.body.contains(r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the lessons."#));
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains(
-            r#"<ol class="lessons by-movement"><li><span class="movement-numbers">1</span><span class="lesson-entry">Preparation<span class="lesson-meta"> · Free</span></span></li><li><span class="movement-numbers">2</span>"#
-        ));
+        // Locked, until they log in
+        assert!(reply.body.contains(&format!(
+            r#"<ol class="lessons by-movement"><li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Preparation<span class="lesson-meta"> · Free</span></span></li><li class="locked"><span class="movement-numbers">2</span>"#
+        )));
         assert!(
             !reply
                 .body
