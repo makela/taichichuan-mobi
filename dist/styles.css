@@ -320,7 +320,8 @@ p {
 }
 
 /* A form's lessons, numbered by their movements in a column of its own,
-   as wide as the longest numbers, which never break. */
+   as wide as the longest numbers, which never break. The same on every
+   screen, so the list stays in line with the text beside it. */
 .lessons.by-movement {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -338,45 +339,6 @@ p {
   text-align: right;
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
-}
-
-/* On narrow screens the column is narrow, and longer numbers push their
-   lesson's title to the next line, under the other titles. */
-@media (max-width: 40rem) {
-  .lessons.by-movement {
-    display: block;
-    margin-inline: 1rem;
-  }
-
-  .lessons.by-movement li {
-    display: flex;
-    flex-wrap: wrap;
-    padding-left: 7rem;
-  }
-
-  .movement-numbers {
-    min-width: 6.25rem;
-    margin-left: -7rem;
-    margin-right: 0.75rem;
-  }
-
-  /* The full width after the column, so it fits beside the numbers only
-     when they fit in the column. */
-  .lessons.by-movement .lesson-entry {
-    flex: 0 0 100%;
-  }
-  /* A lesson named after its movements: a row for each, its number in the
-     column, as such numbers always fit. */
-  .lessons.by-movement li:has(.continued) {
-    display: grid;
-    grid-template-columns: 6.25rem 1fr;
-    column-gap: 0.75rem;
-    padding-left: 0;
-  }
-
-  .lessons.by-movement li:has(.continued) .movement-numbers {
-    margin: 0;
-  }
 }
 
 p.lesson-meta {
