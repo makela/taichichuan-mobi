@@ -82,9 +82,11 @@
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
-//! A quiz lesson asks one or more questions, each answered with the name of
-//! a lesson of the same set. The member picks it among a few others of the
-//! set's lessons, chosen at random; answering all of them right passes it.
+//! A quiz lesson asks one or more questions; answering all of them right
+//! passes it. A question is answered either with the name of a lesson of the
+//! same set, which the member picks among a few others of the set's lessons
+//! chosen at random, or with one of its own `choices`, the first of them
+//! right, offered in a random order.
 //!
 //! ```toml
 //! [[lesson]]
@@ -96,6 +98,13 @@
 //! [[lesson.question]]
 //! text = { en = "What's the name of the next movement?", fi = "Mikä on seuraavan liikkeen nimi?" }
 //! answer = "opening"           # a lesson of the set with a title of its own
+//!
+//! [[lesson.question]]
+//! text = { en = "How high do you raise your hands?", fi = "Kuinka korkealle nostat kädet?" }
+//! choices = [                  # instead of answer; the first one is right
+//!   { en = "To shoulder height", fi = "Olkapäiden korkeudelle" },
+//!   { en = "Above the head", fi = "Pään yläpuolelle" },
+//! ]
 //! ```
 //!
 //! A reiteration practices movements taught in earlier lessons of the form,
@@ -193,7 +202,9 @@ struct LessonEntry {
 struct QuestionEntry {
     text: Titles,
     /// The slug of the lesson whose name answers it.
-    answer: String,
+    answer: Option<String>,
+    /// Or answers of its own, the first of them right.
+    choices: Option<Vec<Titles>>,
 }
 
 #[derive(Deserialize)]
@@ -247,16 +258,59 @@ impl Set {
         self.titles.get(language)
     }
 
-    /// The lessons to choose from for `question`: its answer among up to
-    /// `others` more of the set's lessons named otherwise, reiterations left
-    /// out. `random(n)` gives a number below n, to pick and order them.
-    pub fn choices(
-        &self,
-        question: &Question,
+    /// The answers to choose from for `question`: its own choices, or the
+    /// lesson answering it among up to `others` more of the set's lessons
+    /// named otherwise, reiterations left out. `random(n)` gives a number
+    /// below n, to pick and order them.
+    pub fn choices<'a>(
+        &'a self,
+        question: &'a Question,
         others: usize,
         mut random: impl FnMut(usize) -> usize,
+    ) -> Vec<Choice<'a>> {
+        let mut choices = match &question.answer {
+            Answer::Lesson(answer) => self
+                .lesson_choices(*answer, others, &mut random)
+                .into_iter()
+                .map(|lesson| Choice {
+                    value: &lesson.slug,
+                    titles: &lesson.titles,
+                })
+                .collect(),
+            Answer::Choices(written) => written
+                .iter()
+                .map(|titles| Choice {
+                    value: &titles.en,
+                    titles,
+                })
+                .collect::<Vec<_>>(),
+        };
+        // Shuffled, so the answer isn't always in the same place.
+        for end in (1..choices.len()).rev() {
+            choices.swap(end, random(end + 1) % (end + 1));
+        }
+        choices
+    }
+
+    /// Whether `value`, from a `Choice`, answers `question` right.
+    pub fn is_right(&self, question: &Question, value: &str) -> bool {
+        match &question.answer {
+            Answer::Lesson(answer) => self
+                .lessons
+                .get(*answer)
+                .is_some_and(|lesson| lesson.slug == value),
+            Answer::Choices(written) => written.first().is_some_and(|right| right.en == value),
+        }
+    }
+
+    /// The lesson `answer` and up to `others` more named otherwise.
+    fn lesson_choices(
+        &self,
+        answer: usize,
+        others: usize,
+        random: &mut impl FnMut(usize) -> usize,
     ) -> Vec<&Lesson> {
-        let Some(answer) = self.lessons.get(question.answer) else {
+        let Some(answer) = self.lessons.get(answer) else {
             return Vec::new();
         };
         let mut pool: Vec<&Lesson> = Vec::new();
@@ -274,10 +328,6 @@ impl Set {
         let mut choices = vec![answer];
         while choices.len() <= others && !pool.is_empty() {
             choices.push(pool.swap_remove(random(pool.len()) % pool.len()));
-        }
-        // Shuffled, so the answer isn't always in the same place.
-        for end in (1..choices.len()).rev() {
-            choices.swap(end, random(end + 1) % (end + 1));
         }
         choices
     }
@@ -349,11 +399,31 @@ pub struct Lesson {
     video_groups: [Vec<VideoGroup>; 2],
 }
 
-/// A question of a quiz, answered with the name of a lesson of its set.
+/// A question of a quiz.
 pub struct Question {
     text: Titles,
-    /// The answer: the position of the lesson in the set.
-    pub answer: usize,
+    answer: Answer,
+}
+
+/// How a question is answered.
+enum Answer {
+    /// With the name of the lesson at this position in the set.
+    Lesson(usize),
+    /// With one of these, the first of them right.
+    Choices(Vec<Titles>),
+}
+
+/// One of the answers a question offers.
+pub struct Choice<'a> {
+    /// What the form sends for it.
+    pub value: &'a str,
+    titles: &'a Titles,
+}
+
+impl<'a> Choice<'a> {
+    pub fn title(&self, language: Language) -> &'a str {
+        self.titles.get(language)
+    }
 }
 
 impl Question {
@@ -604,7 +674,8 @@ fn check_lesson(
 }
 
 /// Gives each of a set's `lessons` its `questions`, checking that every
-/// answer names a lesson of the set with a title of its own.
+/// answer names a lesson of the set with a title of its own, or that the
+/// question's own choices are at least two, all written and all different.
 fn resolve_answers(
     lessons: &mut [Lesson],
     questions: Vec<Vec<QuestionEntry>>,
@@ -616,21 +687,49 @@ fn resolve_answers(
             if entry.text.any_empty() {
                 return Err(format!("lesson {key:?}: a question has no text"));
             }
-            let answer = lessons
-                .iter()
-                .position(|lesson| lesson.slug == entry.answer)
-                .ok_or_else(|| {
-                    format!(
-                        "lesson {key:?}: the answer {:?} isn't a lesson of the set",
-                        entry.answer
-                    )
-                })?;
-            if lessons[answer].reiteration {
-                return Err(format!(
-                    "lesson {key:?}: the answer {:?} is a reiteration, which has no name of its own",
-                    entry.answer
-                ));
-            }
+            let answer = match (entry.answer, entry.choices) {
+                (Some(slug), None) => {
+                    let answer = lessons
+                        .iter()
+                        .position(|lesson| lesson.slug == slug)
+                        .ok_or_else(|| {
+                            format!("lesson {key:?}: the answer {slug:?} isn't a lesson of the set")
+                        })?;
+                    if lessons[answer].reiteration {
+                        return Err(format!(
+                            "lesson {key:?}: the answer {slug:?} is a reiteration, which has no name of its own"
+                        ));
+                    }
+                    Answer::Lesson(answer)
+                }
+                (None, Some(choices)) => {
+                    if choices.len() < 2 {
+                        return Err(format!(
+                            "lesson {key:?}: a question needs two choices or more"
+                        ));
+                    }
+                    if choices.iter().any(Titles::any_empty) {
+                        return Err(format!("lesson {key:?}: a choice has no text"));
+                    }
+                    for (index, choice) in choices.iter().enumerate() {
+                        if choices[..index]
+                            .iter()
+                            .any(|other| other.en == choice.en || other.fi == choice.fi)
+                        {
+                            return Err(format!(
+                                "lesson {key:?}: the choice {:?} is there twice",
+                                choice.en
+                            ));
+                        }
+                    }
+                    Answer::Choices(choices)
+                }
+                _ => {
+                    return Err(format!(
+                        "lesson {key:?}: a question needs either answer or choices"
+                    ));
+                }
+            };
             resolved.push(Question {
                 text: entry.text,
                 answer,
@@ -1800,6 +1899,16 @@ mod tests {
         format!("[[lesson.question]]\ntext = {{ en = \"Q\", fi = \"K\" }}\nanswer = \"{answer}\"\n")
     }
 
+    /// A quiz lesson with a question offering `choices`, a TOML array.
+    fn choices_lesson(slug: &str, choices: &str) -> String {
+        lesson(
+            slug,
+            &format!(
+                "movements = [1]\npassing = \"quiz\"\n[[lesson.question]]\ntext = {{ en = \"Q\", fi = \"K\" }}\nchoices = {choices}\n"
+            ),
+        )
+    }
+
     fn form_lesson(slug: &str, movements: &str, extra: &str) -> String {
         lesson(
             slug,
@@ -2349,6 +2458,59 @@ mod tests {
                 )],
                 "a question has no text",
             ),
+            (
+                "answer-and-choices",
+                form.clone(),
+                vec![(
+                    "a",
+                    quiz_lesson("x", "[1]", "x")
+                        + "choices = [{ en = \"A\", fi = \"A\" }, { en = \"B\", fi = \"B\" }]\n",
+                    x,
+                )],
+                "either answer or choices",
+            ),
+            (
+                "neither-answer-nor-choices",
+                form.clone(),
+                vec![(
+                    "a",
+                    quiz_lesson("x", "[1]", "x").replace("answer = \"x\"\n", ""),
+                    x,
+                )],
+                "either answer or choices",
+            ),
+            (
+                "one-choice",
+                form.clone(),
+                vec![("a", choices_lesson("x", "[{ en = \"A\", fi = \"A\" }]"), x)],
+                "two choices or more",
+            ),
+            (
+                "choice-empty",
+                form.clone(),
+                vec![(
+                    "a",
+                    choices_lesson(
+                        "x",
+                        "[{ en = \"A\", fi = \"A\" }, { en = \"B\", fi = \" \" }]",
+                    ),
+                    x,
+                )],
+                "a choice has no text",
+            ),
+            (
+                "choice-twice",
+                form.clone(),
+                vec![(
+                    "a",
+                    choices_lesson(
+                        "x",
+                        "[{ en = \"A\", fi = \"A\" }, { en = \"B\", fi = \"A\" }]",
+                    ),
+                    x,
+                )],
+                "the choice \"B\" is there twice",
+            ),
         ];
         for (name, course, sets, expected) in &cases {
             let sets: Vec<(&str, &str, &[&str])> = sets
@@ -2381,11 +2543,12 @@ mod tests {
         let course = Course::load(&content.0)?;
         let set = &course.sets()[0];
         let question = &set.lessons[0].questions[0];
-        assert_eq!(set.lessons[question.answer].slug, "c");
+        assert!(set.is_right(question, "c"));
+        assert!(!set.is_right(question, "d"));
         let slugs = |others, random: fn(usize) -> usize| -> Vec<&str> {
             set.choices(question, others, random)
                 .iter()
-                .map(|lesson| lesson.slug.as_str())
+                .map(|choice| choice.value)
                 .collect()
         };
         // a and b share a name, so only one of them is offered; the
@@ -2397,6 +2560,36 @@ mod tests {
         assert_eq!(slugs(0, |_| 0), ["c"]);
         // An out-of-range number from `random` is no harm.
         assert_eq!(slugs(3, |n| n + 5).len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn quiz_choices_of_its_own_are_all_offered_the_first_right() -> TestResult {
+        let lessons = choices_lesson(
+            "a",
+            "[{ en = \"High\", fi = \"Korkea\" }, { en = \"Low\", fi = \"Matala\" }, { en = \"Mid\", fi = \"Keski\" }]",
+        );
+        let content = TempContent::new(
+            "own-choices",
+            &set("s", "movements = 89"),
+            &[("s", &lessons, &["a"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        let set = &course.sets()[0];
+        let question = &set.lessons[0].questions[0];
+        let mut offered: Vec<(&str, &str)> = set
+            .choices(question, 1, |_| 0)
+            .iter()
+            .map(|choice| (choice.value, choice.title(Language::Fi)))
+            .collect();
+        offered.sort_unstable();
+        assert_eq!(
+            offered,
+            [("High", "Korkea"), ("Low", "Matala"), ("Mid", "Keski")]
+        );
+        assert!(set.is_right(question, "High"));
+        assert!(!set.is_right(question, "Low"));
+        assert!(!set.is_right(question, "a"));
         Ok(())
     }
 

@@ -16,6 +16,13 @@ free = true
 text = { en = "What's the name of the next movement?", fi = "Mikä on seuraavan liikkeen nimi?" }
 answer = "single-whip"
 
+[[lesson.question]]
+text = { en = "How high do you raise your hands?", fi = "Kuinka korkealle nostat kädet?" }
+choices = [
+  { en = "To shoulder height", fi = "Olkapäiden korkeudelle" },
+  { en = "Above the head", fi = "Pään yläpuolelle" },
+]
+
 [[lesson]]
 slug = "single-whip"
 title = { en = "Single Whip", fi = "Yksittäinen ruoska" }

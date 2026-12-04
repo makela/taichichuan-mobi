@@ -1908,7 +1908,7 @@ fn quiz_form(
                     legend { (question.text(language)) }
                     @for choice in set.choices(question, QUIZ_OTHER_CHOICES, random_below) {
                         label {
-                            input type="radio" name=(format!("q{number}")) value=(choice.slug) required;
+                            input type="radio" name=(format!("q{number}")) value=(choice.value) required;
                             " " (choice.title(language))
                         }
                     }
@@ -2032,7 +2032,7 @@ async fn pass_lesson(
     })
 }
 
-/// The answers to a quiz: the slug of the lesson chosen for each question,
+/// The answers to a quiz: the value of the choice made for each question,
 /// as q0, q1 and so on.
 async fn answer_quiz(
     State(members): State<Arc<Members>>,
@@ -2062,11 +2062,9 @@ async fn answer_quiz(
         .iter()
         .enumerate()
         .all(|(number, question)| {
-            let answer = set
-                .lessons
-                .get(question.answer)
-                .map(|answer| answer.slug.as_str());
-            answers.get(&format!("q{number}")).map(String::as_str) == answer
+            answers
+                .get(&format!("q{number}"))
+                .is_some_and(|answer| set.is_right(question, answer))
         });
     if !right {
         let link = set_href(set, Some(lesson), language);
@@ -2796,7 +2794,7 @@ mod tests {
             .post(
                 "/lessons/slow-set/opening/answer?lang=en",
                 Some(&session),
-                "q0=preparation",
+                "q0=preparation&q1=To+shoulder+height",
             )
             .await?;
         assert_eq!(
@@ -2838,7 +2836,7 @@ mod tests {
             .post(
                 "/lessons/slow-set/opening/answer?lang=en",
                 Some(&session),
-                "q0=single-whip",
+                "q0=single-whip&q1=To+shoulder+height",
             )
             .await?;
         assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
@@ -2858,6 +2856,61 @@ mod tests {
             .await?;
         assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn quiz_questions_offer_their_own_choices() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .complete(user.id, "slow-set/preparation", Utc::now())
+            .await?;
+
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains("<legend>How high do you raise your hands?</legend>")
+        );
+        assert!(reply.body.contains(
+            r#"<input type="radio" name="q1" value="To shoulder height" required> To shoulder height</label>"#
+        ));
+        assert!(
+            reply
+                .body
+                .contains(r#"value="Above the head" required> Above the head</label>"#)
+        );
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=fi", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"value="To shoulder height" required> Olkapäiden korkeudelle</label>"#)
+        );
+        // Every question must be answered right.
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=single-whip&q1=Above+the+head",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+        );
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         Ok(())
     }
 
