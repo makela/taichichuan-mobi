@@ -368,6 +368,18 @@ p.lesson-meta {
   margin-top: 1rem;
 }
 
+/* "You have passed this lesson." under a passed lesson, in the color of
+   the passed lessons' check marks. */
+.lesson-passed {
+  display: inline-block;
+  margin: 0.5rem 2.25rem 1rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid rgb(134 239 172 / 0.45);
+  border-radius: 0.375rem;
+  background: rgb(134 239 172 / 0.08);
+  color: #86efac;
+}
+
 /* Members' pages */
 .member-nav {
   margin-top: 0.5rem;

@@ -1837,7 +1837,10 @@ async fn lesson_page(
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done {
-                    p { (t.lesson_done) }
+                    p.lesson-passed {
+                        span.lesson-status.done { (PreEscaped(ICON_DONE)) }
+                        (t.lesson_done)
+                    }
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, language, wrong_answer))
                 }
@@ -2843,7 +2846,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("You have passed this lesson."));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this lesson.</p>"#)));
         assert!(!reply.body.contains(r#"class="quiz""#));
         // Answering again changes nothing.
         let reply = site
