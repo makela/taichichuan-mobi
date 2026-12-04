@@ -80,7 +80,12 @@
 //! movements = [1]              # the form's movements, repetitions included
 //! passing = "practice"         # "practice" or "quiz"
 //! free = true                  # optional; free lessons come first
+//! pause = true                 # optional; the next lesson opens on a later day
 //! ```
+//!
+//! A pause gives members time to practice: once they pass a lesson with
+//! `pause = true`, the next one opens the next day, which starts at 4:00
+//! Finnish time (see `day_start`). Free lessons open regardless.
 //!
 //! A quiz lesson asks one or more questions; answering all of them right
 //! passes it. A question is answered either with the name of a lesson of the
@@ -147,6 +152,7 @@
 //! Without either, a practice is open to members from the start. Free lessons
 //! and practices are only in sets that require no other set.
 
+use chrono::{DateTime, Datelike, Days, NaiveDate, TimeDelta, Utc};
 use maud::html;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
@@ -202,6 +208,8 @@ struct LessonEntry {
     passing: Option<Passing>,
     #[serde(default)]
     free: bool,
+    #[serde(default)]
+    pause: bool,
     opens_after: Option<String>,
     #[serde(default)]
     reiteration: bool,
@@ -419,6 +427,8 @@ pub struct Lesson {
     /// How a lesson of a form is passed; practices aren't.
     pub passing: Option<Passing>,
     pub free: bool,
+    /// The next lesson opens on a later day than this one is passed.
+    pub pause: bool,
     /// Goes over movements taught in earlier lessons of the form.
     pub reiteration: bool,
     /// The lessons teaching the movements this one's start after, by their
@@ -662,9 +672,10 @@ fn check_lesson(
             || lesson.passing.is_some()
             || lesson.reiteration
             || !lesson.questions.is_empty()
+            || lesson.pause
         {
             return Err(format!(
-                "lesson {key:?}: practices have no movements, passing, reiteration or questions"
+                "lesson {key:?}: practices have no movements, passing, reiteration, questions or pause"
             ));
         }
         if lesson.free && lesson.opens_after.is_some() {
@@ -965,6 +976,7 @@ impl Course {
                     movements: lesson.movements,
                     passing: lesson.passing,
                     free: lesson.free,
+                    pause: lesson.pause,
                     reiteration: lesson.reiteration,
                     after,
                     opens_after: None,
@@ -1086,8 +1098,9 @@ impl Course {
     /// Whether `learner` may open the lesson `id`. Free lessons and practices
     /// are open to everyone logged in. Members take the lessons of a form in
     /// order once the sets it requires are finished: a lesson opens when the
-    /// one before it is passed, and passed lessons stay open. Practices open
-    /// to members at once, or when the lesson they wait for is passed.
+    /// one before it is passed, the next day if that one pauses, and passed
+    /// lessons stay open. Practices open to members at once, or when the
+    /// lesson they wait for is passed.
     #[must_use]
     pub fn access(&self, id: LessonId, learner: Option<&Learner>) -> Access {
         let (Some(set), Some(lesson)) = (self.sets.get(id.set), self.lesson(id)) else {
@@ -1118,15 +1131,20 @@ impl Course {
                 _ => Access::Open,
             },
             Kind::Form => {
-                let previous_done = id
+                let previous = id
                     .lesson
                     .checked_sub(1)
-                    .and_then(|previous| set.lessons.get(previous))
-                    .is_none_or(|previous| learner.completed.contains(&previous.key));
-                match (done, previous_done) {
-                    (true, _) => Access::Done,
-                    (false, true) => Access::Open,
-                    (false, false) => Access::NeedsPrevious,
+                    .and_then(|previous| set.lessons.get(previous));
+                let previous_done =
+                    previous.is_none_or(|previous| learner.completed.contains(&previous.key));
+                let paused = previous.is_some_and(|previous| {
+                    previous.pause && learner.passed_today.contains(&previous.key)
+                });
+                match (done, previous_done, paused) {
+                    (true, _, _) => Access::Done,
+                    (false, true, false) => Access::Open,
+                    (false, true, true) => Access::NeedsTomorrow,
+                    (false, false, _) => Access::NeedsPrevious,
                 }
             }
         }
@@ -1138,6 +1156,36 @@ pub struct Learner<'a> {
     pub member: bool,
     /// Keys ("set/lesson") of the lessons passed.
     pub completed: &'a HashSet<String>,
+    /// Those of them passed today, since `day_start`.
+    pub passed_today: &'a HashSet<String>,
+}
+
+/// When the day of `now` began for pauses between lessons: at 4:00 Finnish
+/// time, so that practicing past midnight doesn't make it the next day.
+#[must_use]
+pub fn day_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    let offset = finnish_offset(now);
+    let local = now.naive_utc() + offset;
+    let day = (local - TimeDelta::hours(4)).date();
+    (day.and_hms_opt(4, 0, 0).unwrap_or(local) - offset).and_utc()
+}
+
+/// How far Finnish time is ahead of UTC at `now`: three hours in summer
+/// time, which runs from 1:00 UTC on the last Sunday of March to 1:00 UTC
+/// on the last Sunday of October, as everywhere in the EU, else two.
+fn finnish_offset(now: DateTime<Utc>) -> TimeDelta {
+    let last_sunday = |month| {
+        NaiveDate::from_ymd_opt(now.year(), month, 31).map(|last| {
+            let back = last.weekday().num_days_from_sunday();
+            (last - Days::new(u64::from(back)))
+                .and_hms_opt(1, 0, 0)
+                .map(|time| time.and_utc())
+        })
+    };
+    match (last_sunday(3).flatten(), last_sunday(10).flatten()) {
+        (Some(start), Some(end)) if start <= now && now < end => TimeDelta::hours(3),
+        _ => TimeDelta::hours(2),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1149,6 +1197,8 @@ pub enum Access {
     NeedsMembership,
     /// The lesson before it in the form isn't passed yet.
     NeedsPrevious,
+    /// The lesson before it pauses, and was passed today.
+    NeedsTomorrow,
     /// The set at this position is to be finished first.
     NeedsSet(usize),
     /// A practice waiting for this lesson to be passed.
@@ -2098,6 +2148,7 @@ mod tests {
             let learner = Learner {
                 member,
                 completed: &completed,
+                passed_today: &HashSet::new(),
             };
             course
                 .sets()
@@ -2317,6 +2368,7 @@ mod tests {
         let learner = Learner {
             member: true,
             completed: &completed,
+            passed_today: &HashSet::new(),
         };
         assert_eq!(course.access(id, Some(&learner)), Access::Open);
         let z = LessonId { set: 0, lesson: 3 };
@@ -2432,7 +2484,7 @@ mod tests {
                 "reiteration-practice",
                 practices.clone(),
                 vec![("p", lesson("x", "reiteration = true"), x)],
-                "practices have no movements, passing, reiteration or questions",
+                "practices have no movements, passing, reiteration, questions or pause",
             ),
             (
                 "no-passing",
@@ -2479,7 +2531,7 @@ mod tests {
                 "practice-passing",
                 practices.clone(),
                 vec![("p", lesson("x", "passing = \"quiz\""), x)],
-                "practices have no movements, passing, reiteration or questions",
+                "practices have no movements, passing, reiteration, questions or pause",
             ),
             (
                 "free-waiting",
@@ -2547,10 +2599,16 @@ mod tests {
                 "questions are for passing = \"quiz\"",
             ),
             (
+                "practice-pause",
+                practices.clone(),
+                vec![("p", lesson("x", "pause = true"), x)],
+                "practices have no movements, passing, reiteration, questions or pause",
+            ),
+            (
                 "practice-questions",
                 practices.clone(),
                 vec![("p", lesson("x", &question("x")), x)],
-                "practices have no movements, passing, reiteration or questions",
+                "practices have no movements, passing, reiteration, questions or pause",
             ),
             (
                 "answer-missing",
@@ -2821,6 +2879,56 @@ mod tests {
         assert!(set.is_right(question, &["B", "C", "B"]));
         assert!(!set.is_right(question, &["C", "B", "B"]));
         assert_eq!(set.lessons[3].title(Language::En), "B, C, B");
+        Ok(())
+    }
+
+    #[test]
+    fn days_start_at_four_in_finnish_time() -> TestResult {
+        let start = |now: &str| -> Result<String, chrono::ParseError> {
+            Ok(day_start(now.parse()?)
+                .format("%Y-%m-%dT%H:%MZ")
+                .to_string())
+        };
+        // Winter, UTC+2: 5:00 is today, 3:00 still yesterday.
+        assert_eq!(start("2026-01-15T03:00:00Z")?, "2026-01-15T02:00Z");
+        assert_eq!(start("2026-01-15T01:59:00Z")?, "2026-01-14T02:00Z");
+        // Summer, UTC+3.
+        assert_eq!(start("2026-07-01T12:00:00Z")?, "2026-07-01T01:00Z");
+        assert_eq!(start("2026-07-01T00:30:00Z")?, "2026-06-30T01:00Z");
+        // Summer time begins at 1:00 UTC on 29 March 2026 and ends at 1:00
+        // UTC on 25 October.
+        assert_eq!(start("2026-03-29T00:30:00Z")?, "2026-03-28T02:00Z");
+        assert_eq!(start("2026-03-29T01:30:00Z")?, "2026-03-29T01:00Z");
+        assert_eq!(start("2026-10-25T00:30:00Z")?, "2026-10-24T01:00Z");
+        assert_eq!(start("2026-10-25T02:30:00Z")?, "2026-10-25T02:00Z");
+        Ok(())
+    }
+
+    #[test]
+    fn a_pause_keeps_the_next_lesson_until_another_day() -> TestResult {
+        let lessons = form_lesson("a", "[1]", "pause = true") + &form_lesson("b", "[2]", "");
+        let content = TempContent::new(
+            "pause",
+            &set("s", "movements = 89"),
+            &[("s", &lessons, &["a", "b"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        assert!(course.sets()[0].lessons[0].pause);
+        let completed = HashSet::from(["s/a".to_string()]);
+        let b = LessonId { set: 0, lesson: 1 };
+        let access = |passed_today: &HashSet<String>| {
+            course.access(
+                b,
+                Some(&Learner {
+                    member: true,
+                    completed: &completed,
+                    passed_today,
+                }),
+            )
+        };
+        assert_eq!(access(&completed), Access::NeedsTomorrow);
+        assert_eq!(access(&HashSet::new()), Access::Open);
+        assert!(!Access::NeedsTomorrow.is_open());
         Ok(())
     }
 

@@ -380,6 +380,11 @@ p.lesson-meta {
   color: #86efac;
 }
 
+/* Under a passed lesson before a pause: practice now, more tomorrow. */
+.lesson-pause {
+  margin: 0 2.25rem 1rem;
+}
+
 /* Members' pages */
 .member-nav {
   margin-top: 0.5rem;

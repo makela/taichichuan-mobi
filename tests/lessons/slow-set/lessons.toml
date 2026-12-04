@@ -11,6 +11,7 @@ title = { en = "Opening", fi = "Avaus" }
 movements = [2, 3]
 passing = "quiz"
 free = true
+pause = true
 
 [[lesson.question]]
 text = { en = "What's the name of the next movement?", fi = "Mikä on seuraavan liikkeen nimi?" }

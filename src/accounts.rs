@@ -464,6 +464,22 @@ impl Accounts {
         Ok(slugs.into_iter().collect())
     }
 
+    /// The lessons `user_id` has passed since `since`.
+    pub async fn completed_since(
+        &self,
+        user_id: i64,
+        since: DateTime<Utc>,
+    ) -> Result<HashSet<String>> {
+        let slugs: Vec<String> = sqlx::query_scalar(
+            "SELECT slug FROM completed_lessons WHERE user_id = ? AND completed_at >= ?",
+        )
+        .bind(user_id)
+        .bind(timestamp(since))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(slugs.into_iter().collect())
+    }
+
     pub async fn complete(&self, user_id: i64, slug: &str, now: DateTime<Utc>) -> Result<()> {
         sqlx::query(
             "INSERT INTO completed_lessons (user_id, slug, completed_at) VALUES (?, ?, ?)

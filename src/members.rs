@@ -24,7 +24,7 @@ use tower_http::services::ServeFile;
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
     Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Section, Set, VideoGroup,
-    render_markdown,
+    day_start, render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::stripe::{self, Stripe, Webhook};
@@ -1221,6 +1221,7 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
         | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
+        Access::NeedsTomorrow => ("locked", t.opens_tomorrow, ICON_LOCKED),
     }
 }
 
@@ -1360,6 +1361,8 @@ fn movement_numbers(movements: &[u8]) -> String {
 struct Progress {
     member: bool,
     completed: HashSet<String>,
+    /// Those passed today, for the pauses between lessons.
+    passed_today: HashSet<String>,
 }
 
 impl Progress {
@@ -1367,6 +1370,7 @@ impl Progress {
         Learner {
             member: self.member,
             completed: &self.completed,
+            passed_today: &self.passed_today,
         }
     }
 }
@@ -1380,6 +1384,10 @@ impl Members {
         Ok(Some(Progress {
             member: self.is_member(user),
             completed: self.accounts.completed(user.id).await?,
+            passed_today: self
+                .accounts
+                .completed_since(user.id, day_start(Utc::now()))
+                .await?,
         }))
     }
 
@@ -1613,6 +1621,7 @@ impl Members {
                 )
             }
             Access::NeedsPrevious => html! { (t.needs_previous) },
+            Access::NeedsTomorrow => html! { (t.needs_tomorrow) },
             Access::Open | Access::Done | Access::NeedsLogin => html! {},
         }
     }
@@ -1823,6 +1832,13 @@ async fn lesson_page(
     // linked even if it isn't open yet; practices are each on their own.
     let in_order = set.kind == Kind::Form && access == Access::Done;
     let next = set.lessons.get(id.lesson + 1).filter(|_| in_order);
+    // Passed today, before a pause: the next lesson waits for tomorrow.
+    let next_id = LessonId {
+        set: id.set,
+        lesson: id.lesson + 1,
+    };
+    let paused =
+        next.is_some() && members.access(next_id, progress.as_ref()) == Access::NeedsTomorrow;
     let resume = (access == Access::NeedsPrevious)
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
@@ -1843,6 +1859,9 @@ async fn lesson_page(
                         span.lesson-status.done { (PreEscaped(ICON_DONE)) }
                         @if right_answer { (t.quiz_right) " " }
                         (t.lesson_done)
+                    }
+                    @if paused {
+                        p.lesson-pause { (t.pause_today) }
                     }
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, language, wrong_answer))
@@ -2349,7 +2368,7 @@ mod tests {
         assert!(!user.is_member(Utc::now()));
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now())
+            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
             .await?;
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
@@ -2448,7 +2467,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now())
+            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
             .await?;
         let page = site.get("/account?lang=en", Some(&session)).await?;
         assert!(page.body.contains("Download your data"), "{}", page.body);
@@ -2778,7 +2797,7 @@ mod tests {
 
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now())
+            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
             .await?;
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
@@ -2892,7 +2911,7 @@ mod tests {
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
-                .complete(user.id, lesson, Utc::now())
+                .complete(user.id, lesson, Utc::now() - Duration::days(1))
                 .await?;
         }
         let reply = site
@@ -2924,6 +2943,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pause_keeps_the_next_lesson_for_tomorrow() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .await?;
+        site.members
+            .accounts
+            .complete(user.id, "slow-set/preparation", Utc::now())
+            .await?;
+
+        // Opening pauses: passed today, it says so and links on all the same.
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=single-whip&q1=To+shoulder+height",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+        );
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"<p class="lesson-pause">That's all for today. Practice these movements; the next lesson opens tomorrow.</p>"#));
+        assert!(reply.body.contains(r#"rel="next">Single Whip</a>"#));
+
+        // The next lesson waits, its quiz too.
+        let reply = site
+            .get("/lessons/slow-set/single-whip?lang=fi", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        assert!(reply.body.contains("Tämä oppitunti avautuu huomenna."));
+        assert!(!reply.body.contains("Hook the hand"));
+        let reply = site
+            .post(
+                "/lessons/slow-set/single-whip/answer?lang=en",
+                Some(&session),
+                "q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"aria-label="Opens tomorrow" title="Opens tomorrow""#)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn order_questions_ask_for_each_place() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
@@ -2940,7 +3023,7 @@ mod tests {
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
-                .complete(user.id, lesson, Utc::now())
+                .complete(user.id, lesson, Utc::now() - Duration::days(1))
                 .await?;
         }
 
