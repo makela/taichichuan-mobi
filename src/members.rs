@@ -1881,7 +1881,7 @@ async fn lesson_page(
             }
         } @else {
             @if access == Access::NeedsTomorrow {
-                (pause_note(&members.lock_text(t, language, access)))
+                (waiting_lesson(t, set, id, &members.lock_text(t, language, access), language))
             } @else {
                 p { (members.lock_text(t, language, access)) }
             }
@@ -1891,11 +1891,7 @@ async fn lesson_page(
             }
         }
         @if let Some(next) = next {
-            p.lesson-nav.lesson-next {
-                (t.next_lesson) ": "
-                a href=(set_href(set, Some(next), language)) rel="next" { (next.title(language)) }
-                " →"
-            }
+            (next_link(t, set, next, paused, language))
         }
     };
     let status = if access.is_open() {
@@ -1914,6 +1910,54 @@ async fn lesson_page(
         ),
     )
         .into_response())
+}
+
+/// What a lesson waiting for tomorrow shows: a link back to the lesson
+/// passed today, before the pause, and `note` on why it waits.
+fn waiting_lesson(
+    t: &Translations,
+    set: &Set,
+    id: LessonId,
+    note: &Markup,
+    language: Language,
+) -> Markup {
+    let previous = id
+        .lesson
+        .checked_sub(1)
+        .and_then(|previous| set.lessons.get(previous));
+    html! {
+        @if let Some(previous) = previous {
+            p.lesson-after {
+                "← " (t.after_lessons) ": "
+                a href=(set_href(set, Some(previous), language)) rel="prev" { (previous.title(language)) }
+            }
+        }
+        (pause_note(note))
+    }
+}
+
+/// "Next: X →" under a passed lesson; X isn't linked while it waits for
+/// tomorrow, as in the list of lessons.
+fn next_link(
+    t: &Translations,
+    set: &Set,
+    next: &Lesson,
+    paused: bool,
+    language: Language,
+) -> Markup {
+    html! {
+        @if paused {
+            p.lesson-nav.lesson-next.waiting {
+                (t.next_lesson) ": " (next.title(language))
+            }
+        } @else {
+            p.lesson-nav.lesson-next {
+                (t.next_lesson) ": "
+                a href=(set_href(set, Some(next), language)) rel="next" { (next.title(language)) }
+                " →"
+            }
+        }
+    }
 }
 
 /// A note on a pause between lessons, with a moon.
@@ -2995,7 +3039,12 @@ mod tests {
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next lesson opens tomorrow.</span></p>"#)));
-        assert!(reply.body.contains(r#"rel="next">Single Whip</a>"#));
+        assert!(
+            reply
+                .body
+                .contains(r#"<p class="lesson-nav lesson-next waiting">Next: Single Whip</p>"#)
+        );
+        assert!(!reply.body.contains(r#"rel="next""#));
 
         // The next lesson waits, its quiz too.
         let reply = site
@@ -3007,6 +3056,7 @@ mod tests {
                 .body
                 .contains("</span><span>Tämä oppitunti avautuu huomenna.")
         );
+        assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/lessons/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
         assert!(!reply.body.contains("Hook the hand"));
         let reply = site
             .post(

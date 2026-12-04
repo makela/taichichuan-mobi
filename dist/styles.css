@@ -379,6 +379,11 @@ p.lesson-meta {
   margin-top: 1rem;
 }
 
+/* The next lesson, not linked while it waits for tomorrow */
+.lesson-nav.waiting {
+  opacity: 0.55;
+}
+
 /* "You have passed this lesson." under a passed lesson, in the color of
    the passed lessons' check marks. */
 .lesson-passed {
