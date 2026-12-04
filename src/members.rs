@@ -1787,13 +1787,15 @@ async fn set_page(
         .into_response())
 }
 
-/// `?quiz=wrong` on a lesson page after a wrong answer to its quiz.
+/// `?quiz=wrong` or `?quiz=right` on a lesson page after an answer to its
+/// quiz.
 #[derive(Deserialize)]
 struct QuizQuery {
     quiz: Option<String>,
 }
 
 const QUIZ_WRONG: &str = "wrong";
+const QUIZ_RIGHT: &str = "right";
 
 async fn lesson_page(
     State(members): State<Arc<Members>>,
@@ -1802,7 +1804,9 @@ async fn lesson_page(
     quiz: Result<Query<QuizQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Page {
-    let wrong_answer = quiz.is_ok_and(|Query(quiz)| quiz.quiz.as_deref() == Some(QUIZ_WRONG));
+    let quiz = quiz.ok().and_then(|Query(quiz)| quiz.quiz);
+    let wrong_answer = quiz.as_deref() == Some(QUIZ_WRONG);
+    let right_answer = quiz.as_deref() == Some(QUIZ_RIGHT);
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
     let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
@@ -1815,12 +1819,10 @@ async fn lesson_page(
         return Ok(redirect("/login", language));
     }
     let t = &visit.t;
-    // A form's lessons go in order, on to the next once this one is passed;
-    // practices are each on their own.
+    // A form's lessons go in order, on to the next once this one is passed,
+    // linked even if it isn't open yet; practices are each on their own.
     let in_order = set.kind == Kind::Form && access == Access::Done;
-    let next = members
-        .open_lesson(id.set, id.lesson + 1, progress.as_ref())
-        .filter(|_| in_order);
+    let next = set.lessons.get(id.lesson + 1).filter(|_| in_order);
     let resume = (access == Access::NeedsPrevious)
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
@@ -1837,8 +1839,9 @@ async fn lesson_page(
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done {
-                    p.lesson-passed {
+                    p.lesson-passed #passed {
                         span.lesson-status.done { (PreEscaped(ICON_DONE)) }
+                        @if right_answer { (t.quiz_right) " " }
                         (t.lesson_done)
                     }
                 } @else if passing == Passing::Quiz {
@@ -2070,7 +2073,13 @@ async fn answer_quiz(
         let link = set_href(set, Some(lesson), language);
         return Ok(Redirect::to(&format!("{link}&quiz={QUIZ_WRONG}#quiz")).into_response());
     }
-    pass_lesson(&members, user, set, id, lesson, language).await
+    members
+        .accounts
+        .complete(user.id, &lesson.key, Utc::now())
+        .await?;
+    // Back to the lesson, which says so and links to the next.
+    let link = set_href(set, Some(lesson), language);
+    Ok(Redirect::to(&format!("{link}&quiz={QUIZ_RIGHT}#passed")).into_response())
 }
 
 #[cfg(test)]
@@ -2831,7 +2840,7 @@ mod tests {
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
 
-        // The right answer passes it.
+        // The right answer passes it, and the lesson says so, linking on.
         let reply = site
             .post(
                 "/lessons/slow-set/opening/answer?lang=en",
@@ -2839,12 +2848,45 @@ mod tests {
                 "q0=single-whip&q1=To+shoulder+height",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+        );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_passed_quiz_says_so_and_links_on() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        for lesson in ["slow-set/preparation", "slow-set/opening"] {
+            site.members
+                .accounts
+                .complete(user.id, lesson, Utc::now())
+                .await?;
+        }
+        let reply = site
+            .get(
+                "/lessons/slow-set/opening?lang=en&quiz=right",
+                Some(&session),
+            )
+            .await?;
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this lesson.</p>"#)));
+        assert!(reply.body.contains(
+            r#"Next: <a href="/lessons/slow-set/single-whip?lang=en" rel="next">Single Whip</a> →"#
+        ));
+        // Later visits leave "Right!" out.
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this lesson.</p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this lesson.</p>"#)));
         assert!(!reply.body.contains(r#"class="quiz""#));
         // Answering again changes nothing.
         let reply = site
@@ -2855,7 +2897,6 @@ mod tests {
             )
             .await?;
         assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
-
         Ok(())
     }
 
