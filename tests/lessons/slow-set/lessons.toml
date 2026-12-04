@@ -32,3 +32,11 @@ passing = "quiz"
 [[lesson.question]]
 text = { en = "Which lesson comes first?", fi = "Mikä oppitunti on ensimmäinen?" }
 answer = "preparation"
+
+[[lesson.question]]
+text = { en = "Put the parts in order.", fi = "Laita osat järjestykseen." }
+order = [
+  { en = "Péng", fi = "Péng" },
+  { en = "Lǚ", fi = "Lǚ" },
+  { en = "Péng", fi = "Péng" },
+]

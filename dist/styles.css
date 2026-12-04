@@ -491,6 +491,25 @@ p.lesson-meta {
   background: rgb(147 197 253 / 0.12);
 }
 
+.quiz label.place {
+  gap: 0.75rem;
+}
+
+.quiz select {
+  font: inherit;
+  min-width: 12rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(147 197 253 / 0.5);
+  background: rgb(24 41 57);
+  color: var(--font-color);
+}
+
+.quiz select:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
 .quiz input[type="radio"] {
   accent-color: #93c5fd;
 }

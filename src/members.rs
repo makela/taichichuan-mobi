@@ -15,7 +15,7 @@ use chrono::{Duration, Utc};
 use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -1907,12 +1907,30 @@ fn quiz_form(
                 p.error role="alert" { (t.quiz_wrong) }
             }
             @for (number, question) in lesson.questions.iter().enumerate() {
+                @let name = format!("q{number}");
+                @let choices = set.choices(question, QUIZ_OTHER_CHOICES, random_below);
                 fieldset {
                     legend { (question.text(language)) }
-                    @for choice in set.choices(question, QUIZ_OTHER_CHOICES, random_below) {
-                        label {
-                            input type="radio" name=(format!("q{number}")) value=(choice.value) required;
-                            " " (choice.title(language))
+                    @if let Some(places) = question.places() {
+                        // One list per place, all of the same name: the
+                        // form sends them in order.
+                        @for place in 1..=places {
+                            label.place {
+                                (place) ". "
+                                select name=(name) required {
+                                    option value="" { (t.quiz_choose) }
+                                    @for choice in &choices {
+                                        option value=(choice.value) { (choice.title(language)) }
+                                    }
+                                }
+                            }
+                        }
+                    } @else {
+                        @for choice in &choices {
+                            label {
+                                input type="radio" name=(name) value=(choice.value) required;
+                                " " (choice.title(language))
+                            }
                         }
                     }
                 }
@@ -2036,13 +2054,14 @@ async fn pass_lesson(
 }
 
 /// The answers to a quiz: the value of the choice made for each question,
-/// as q0, q1 and so on.
+/// as q0, q1 and so on, a question putting things in order sending its
+/// name once for each place.
 async fn answer_quiz(
     State(members): State<Arc<Members>>,
     UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
-    Form(answers): Form<HashMap<String, String>>,
+    Form(answers): Form<Vec<(String, String)>>,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
@@ -2065,9 +2084,13 @@ async fn answer_quiz(
         .iter()
         .enumerate()
         .all(|(number, question)| {
-            answers
-                .get(&format!("q{number}"))
-                .is_some_and(|answer| set.is_right(question, answer))
+            let name = format!("q{number}");
+            let values: Vec<&str> = answers
+                .iter()
+                .filter(|(key, _)| *key == name)
+                .map(|(_, value)| value.as_str())
+                .collect();
+            set.is_right(question, &values)
         });
     if !right {
         let link = set_href(set, Some(lesson), language);
@@ -2897,6 +2920,88 @@ mod tests {
             )
             .await?;
         assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn order_questions_ask_for_each_place() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .await?;
+        for lesson in ["slow-set/preparation", "slow-set/opening"] {
+            site.members
+                .accounts
+                .complete(user.id, lesson, Utc::now())
+                .await?;
+        }
+
+        // A list for each place, each thing in it once.
+        let reply = site
+            .get("/lessons/slow-set/single-whip?lang=fi", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains("<legend>Laita osat järjestykseen.</legend>")
+        );
+        assert_eq!(
+            reply.body.matches(r#"<select name="q1" required>"#).count(),
+            3
+        );
+        assert!(reply.body.contains(r#"<label class="place">3. <select name="q1" required><option value="">Valitse…</option>"#));
+        assert_eq!(
+            reply
+                .body
+                .matches(r#"<option value="Péng">Péng</option>"#)
+                .count(),
+            3
+        );
+        assert_eq!(
+            reply
+                .body
+                .matches(r#"<option value="Lǚ">Lǚ</option>"#)
+                .count(),
+            3
+        );
+
+        // Every place must be right.
+        let answer = |order: &'static str| {
+            site.post(
+                "/lessons/slow-set/single-whip/answer?lang=en",
+                Some(&session),
+                order,
+            )
+        };
+        let wrong = "/lessons/slow-set/single-whip?lang=en&quiz=wrong#quiz";
+        assert_eq!(
+            answer("q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A")
+                .await?
+                .location(),
+            wrong
+        );
+        assert_eq!(
+            answer("q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A")
+                .await?
+                .location(),
+            wrong
+        );
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        assert_eq!(
+            answer("q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng")
+                .await?
+                .location(),
+            "/lessons/slow-set/single-whip?lang=en&quiz=right#passed"
+        );
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
         Ok(())
     }
 
