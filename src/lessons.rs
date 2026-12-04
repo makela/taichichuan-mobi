@@ -82,6 +82,22 @@
 //! free = true                  # optional; free lessons come first
 //! ```
 //!
+//! A quiz lesson asks one or more questions, each answered with the name of
+//! a lesson of the same set. The member picks it among a few others of the
+//! set's lessons, chosen at random; answering all of them right passes it.
+//!
+//! ```toml
+//! [[lesson]]
+//! slug = "preparation"
+//! title = { en = "Preparation", fi = "Valmiusasento" }
+//! movements = [1]
+//! passing = "quiz"
+//!
+//! [[lesson.question]]
+//! text = { en = "What's the name of the next movement?", fi = "Mikä on seuraavan liikkeen nimi?" }
+//! answer = "opening"           # a lesson of the set with a title of its own
+//! ```
+//!
 //! A reiteration practices movements taught in earlier lessons of the form,
 //! in the form's order. It takes its place among the lessons and is passed
 //! like them, but its movements stay those of the lessons that teach them.
@@ -168,6 +184,16 @@ struct LessonEntry {
     opens_after: Option<String>,
     #[serde(default)]
     reiteration: bool,
+    #[serde(rename = "question", default)]
+    questions: Vec<QuestionEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuestionEntry {
+    text: Titles,
+    /// The slug of the lesson whose name answers it.
+    answer: String,
 }
 
 #[derive(Deserialize)]
@@ -221,6 +247,41 @@ impl Set {
         self.titles.get(language)
     }
 
+    /// The lessons to choose from for `question`: its answer among up to
+    /// `others` more of the set's lessons named otherwise, reiterations left
+    /// out. `random(n)` gives a number below n, to pick and order them.
+    pub fn choices(
+        &self,
+        question: &Question,
+        others: usize,
+        mut random: impl FnMut(usize) -> usize,
+    ) -> Vec<&Lesson> {
+        let Some(answer) = self.lessons.get(question.answer) else {
+            return Vec::new();
+        };
+        let mut pool: Vec<&Lesson> = Vec::new();
+        for lesson in &self.lessons {
+            // Lessons sharing a name would look like the same choice.
+            if !lesson.reiteration
+                && pool
+                    .iter()
+                    .chain([&answer])
+                    .all(|seen| seen.titles.en != lesson.titles.en)
+            {
+                pool.push(lesson);
+            }
+        }
+        let mut choices = vec![answer];
+        while choices.len() <= others && !pool.is_empty() {
+            choices.push(pool.swap_remove(random(pool.len()) % pool.len()));
+        }
+        // Shuffled, so the answer isn't always in the same place.
+        for end in (1..choices.len()).rev() {
+            choices.swap(end, random(end + 1) % (end + 1));
+        }
+        choices
+    }
+
     /// The set's intro as HTML, empty if it has none: with its videos, or
     /// without them for visitors not logged in.
     pub fn intro(&self, language: Language, videos: bool) -> &str {
@@ -271,6 +332,8 @@ pub struct Lesson {
     pub after: Vec<(usize, u8)>,
     /// For a practice: the lesson to pass before it opens.
     opens_after: Option<LessonId>,
+    /// A quiz lesson's questions.
+    pub questions: Vec<Question>,
     titles: Titles,
     /// The names its title is made of: for a reiteration without a title of
     /// its own, those of its movements.
@@ -284,6 +347,19 @@ pub struct Lesson {
     /// The videos of the places the lesson's movement comes in the form, in
     /// English and in Finnish: see `Lesson::video_groups`.
     video_groups: [Vec<VideoGroup>; 2],
+}
+
+/// A question of a quiz, answered with the name of a lesson of its set.
+pub struct Question {
+    text: Titles,
+    /// The answer: the position of the lesson in the set.
+    pub answer: usize,
+}
+
+impl Question {
+    pub fn text(&self, language: Language) -> &str {
+        self.text.get(language)
+    }
 }
 
 /// Videos of a movement at its places in the form, written one after
@@ -458,9 +534,13 @@ fn check_lesson(
         ));
     }
     let Some(count) = form_movements else {
-        if !lesson.movements.is_empty() || lesson.passing.is_some() || lesson.reiteration {
+        if !lesson.movements.is_empty()
+            || lesson.passing.is_some()
+            || lesson.reiteration
+            || !lesson.questions.is_empty()
+        {
             return Err(format!(
-                "lesson {key:?}: practices have no movements, passing or reiteration"
+                "lesson {key:?}: practices have no movements, passing, reiteration or questions"
             ));
         }
         if lesson.free && lesson.opens_after.is_some() {
@@ -491,10 +571,23 @@ fn check_lesson(
             ));
         }
     }
-    if lesson.passing.is_none() {
-        return Err(format!(
-            "lesson {key:?}: say how it is passed, e.g. passing = \"practice\""
-        ));
+    match (lesson.passing, lesson.questions.is_empty()) {
+        (None, _) => {
+            return Err(format!(
+                "lesson {key:?}: say how it is passed, e.g. passing = \"practice\""
+            ));
+        }
+        (Some(Passing::Quiz), true) => {
+            return Err(format!(
+                "lesson {key:?}: a quiz needs questions, [[lesson.question]]"
+            ));
+        }
+        (Some(Passing::Practice), false) => {
+            return Err(format!(
+                "lesson {key:?}: questions are for passing = \"quiz\""
+            ));
+        }
+        _ => {}
     }
     if lesson.opens_after.is_some() {
         return Err(format!(
@@ -507,6 +600,44 @@ fn check_lesson(
         ));
     }
     *paid_seen |= !lesson.free;
+    Ok(())
+}
+
+/// Gives each of a set's `lessons` its `questions`, checking that every
+/// answer names a lesson of the set with a title of its own.
+fn resolve_answers(
+    lessons: &mut [Lesson],
+    questions: Vec<Vec<QuestionEntry>>,
+) -> Result<(), String> {
+    for (position, entries) in questions.into_iter().enumerate() {
+        let mut resolved = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let key = &lessons[position].key;
+            if entry.text.any_empty() {
+                return Err(format!("lesson {key:?}: a question has no text"));
+            }
+            let answer = lessons
+                .iter()
+                .position(|lesson| lesson.slug == entry.answer)
+                .ok_or_else(|| {
+                    format!(
+                        "lesson {key:?}: the answer {:?} isn't a lesson of the set",
+                        entry.answer
+                    )
+                })?;
+            if lessons[answer].reiteration {
+                return Err(format!(
+                    "lesson {key:?}: the answer {:?} is a reiteration, which has no name of its own",
+                    entry.answer
+                ));
+            }
+            resolved.push(Question {
+                text: entry.text,
+                answer,
+            });
+        }
+        lessons[position].questions = resolved;
+    }
     Ok(())
 }
 
@@ -577,7 +708,9 @@ impl Course {
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
             let mut paid_seen = false;
-            for lesson in lessons_file.lessons {
+            // Each lesson's questions, resolved once every lesson is read.
+            let mut questions = Vec::new();
+            for mut lesson in lessons_file.lessons {
                 let key = format!("{set}/{}", lesson.slug);
                 check_slug(&lesson.slug, "lesson")?;
                 if lessons.iter().any(|other| other.slug == lesson.slug) {
@@ -621,6 +754,7 @@ impl Course {
                 }
                 let after =
                     after_lessons(&teaching, &lesson.movements, lesson.reiteration, position);
+                questions.push(std::mem::take(&mut lesson.questions));
                 lessons.push(Lesson {
                     slug: lesson.slug,
                     key,
@@ -630,6 +764,7 @@ impl Course {
                     reiteration: lesson.reiteration,
                     after,
                     opens_after: None,
+                    questions: Vec::new(),
                     titles: lesson.title.unwrap_or_else(|| joined_names(&names)),
                     names,
                     text,
@@ -638,6 +773,7 @@ impl Course {
                     video_groups,
                 });
             }
+            resolve_answers(&mut lessons, questions)?;
             add_reiteration_places(set, &mut lessons);
             sets.push(Set {
                 slug: entry.slug,
@@ -1648,6 +1784,22 @@ mod tests {
         format!("[[lesson]]\nslug = \"{slug}\"\ntitle = {{ en = \"E\", fi = \"F\" }}\n{extra}\n")
     }
 
+    /// A quiz lesson teaching `movements`, with a question answered by the
+    /// lesson `answer`.
+    fn quiz_lesson(slug: &str, movements: &str, answer: &str) -> String {
+        lesson(
+            slug,
+            &format!(
+                "movements = {movements}\npassing = \"quiz\"\n{}",
+                question(answer)
+            ),
+        )
+    }
+
+    fn question(answer: &str) -> String {
+        format!("[[lesson.question]]\ntext = {{ en = \"Q\", fi = \"K\" }}\nanswer = \"{answer}\"\n")
+    }
+
     fn form_lesson(slug: &str, movements: &str, extra: &str) -> String {
         lesson(
             slug,
@@ -2050,7 +2202,7 @@ mod tests {
                 "reiteration-practice",
                 practices.clone(),
                 vec![("p", lesson("x", "reiteration = true"), x)],
-                "practices have no movements, passing or reiteration",
+                "practices have no movements, passing, reiteration or questions",
             ),
             (
                 "no-passing",
@@ -2097,7 +2249,7 @@ mod tests {
                 "practice-passing",
                 practices.clone(),
                 vec![("p", lesson("x", "passing = \"quiz\""), x)],
-                "practices have no movements, passing or reiteration",
+                "practices have no movements, passing, reiteration or questions",
             ),
             (
                 "free-waiting",
@@ -2152,6 +2304,51 @@ mod tests {
                 )],
                 "a title is empty",
             ),
+            (
+                "quiz-without-questions",
+                form.clone(),
+                vec![("a", lesson("x", "movements = [1]\npassing = \"quiz\""), x)],
+                "a quiz needs questions",
+            ),
+            (
+                "questions-without-quiz",
+                form.clone(),
+                vec![("a", form_lesson("x", "[1]", &question("x")), x)],
+                "questions are for passing = \"quiz\"",
+            ),
+            (
+                "practice-questions",
+                practices.clone(),
+                vec![("p", lesson("x", &question("x")), x)],
+                "practices have no movements, passing, reiteration or questions",
+            ),
+            (
+                "answer-missing",
+                form.clone(),
+                vec![("a", quiz_lesson("x", "[1]", "y"), x)],
+                "the answer \"y\" isn't a lesson of the set",
+            ),
+            (
+                "answer-reiteration",
+                form.clone(),
+                vec![(
+                    "a",
+                    quiz_lesson("x", "[1]", "r")
+                        + "[[lesson]]\nslug = \"r\"\nmovements = [1]\npassing = \"practice\"\nreiteration = true\n",
+                    &["x", "r"],
+                )],
+                "is a reiteration",
+            ),
+            (
+                "question-empty",
+                form.clone(),
+                vec![(
+                    "a",
+                    quiz_lesson("x", "[1]", "x").replace("en = \"Q\"", "en = \"\""),
+                    x,
+                )],
+                "a question has no text",
+            ),
         ];
         for (name, course, sets, expected) in &cases {
             let sets: Vec<(&str, &str, &[&str])> = sets
@@ -2164,6 +2361,42 @@ mod tests {
             };
             assert!(error.contains(expected), "{name}: {error}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn quiz_choices_are_the_answer_and_others_named_otherwise() -> TestResult {
+        let lessons = quiz_lesson("a", "[1]", "c")
+            + &form_lesson("b", "[2]", "")
+            + &lesson("c", "movements = [3]\npassing = \"practice\"\n")
+                .replace("en = \"E\"", "en = \"C\"")
+            + "[[lesson]]\nslug = \"r\"\nmovements = [1, 2]\npassing = \"practice\"\nreiteration = true\n"
+            + &lesson("d", "movements = [4]\npassing = \"practice\"\n")
+                .replace("en = \"E\"", "en = \"D\"");
+        let content = TempContent::new(
+            "quiz-choices",
+            &set("s", "movements = 89"),
+            &[("s", &lessons, &["a", "b", "c", "r", "d"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        let set = &course.sets()[0];
+        let question = &set.lessons[0].questions[0];
+        assert_eq!(set.lessons[question.answer].slug, "c");
+        let slugs = |others, random: fn(usize) -> usize| -> Vec<&str> {
+            set.choices(question, others, random)
+                .iter()
+                .map(|lesson| lesson.slug.as_str())
+                .collect()
+        };
+        // a and b share a name, so only one of them is offered; the
+        // reiteration is never.
+        let mut all = slugs(3, |_| 0);
+        all.sort_unstable();
+        assert_eq!(all, ["a", "c", "d"]);
+        assert_eq!(slugs(1, |_| 0).len(), 2);
+        assert_eq!(slugs(0, |_| 0), ["c"]);
+        // An out-of-range number from `random` is no harm.
+        assert_eq!(slugs(3, |n| n + 5).len(), 3);
         Ok(())
     }
 

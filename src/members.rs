@@ -15,7 +15,7 @@ use chrono::{Duration, Utc};
 use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -33,9 +33,11 @@ use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_fo
 const SESSION_COOKIE: &str = "session";
 
 /// Shown in development under quiz lessons, which can be marked practiced
-/// there until quizzes are made.
-const DEV_PASSING_NOTE: &str =
-    "Development only: quizzes aren't made yet, so this lesson can be marked practiced.";
+/// there to skip the quiz.
+const DEV_PASSING_NOTE: &str = "Development only: this lesson can also be marked practiced.";
+
+/// How many wrong choices a quiz question offers besides the answer.
+const QUIZ_OTHER_CHOICES: usize = 3;
 
 pub struct Members {
     course: Course,
@@ -202,6 +204,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/lessons/{set}/videos/{file}", get(set_video))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
         .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
+        .route("/lessons/{set}/{lesson}/answer", post(answer_quiz))
         .route("/lessons/{set}/{lesson}/videos/{file}", get(lesson_video))
         .route("/membership/checkout", post(checkout))
         .route("/membership/welcome", get(welcome))
@@ -1791,12 +1794,22 @@ async fn set_page(
         .into_response())
 }
 
+/// `?quiz=wrong` on a lesson page after a wrong answer to its quiz.
+#[derive(Deserialize)]
+struct QuizQuery {
+    quiz: Option<String>,
+}
+
+const QUIZ_WRONG: &str = "wrong";
+
 async fn lesson_page(
     State(members): State<Arc<Members>>,
     UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
+    quiz: Result<Query<QuizQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Page {
+    let wrong_answer = quiz.is_ok_and(|Query(quiz)| quiz.quiz.as_deref() == Some(QUIZ_WRONG));
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
     let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
@@ -1833,7 +1846,10 @@ async fn lesson_page(
                 p.passing { (t.passing_label) ": " (passing_text(t, passing)) }
                 @if access == Access::Done {
                     p { (t.lesson_done) }
-                } @else if members.can_mark_done(lesson) {
+                } @else if passing == Passing::Quiz {
+                    (quiz_form(t, set, lesson, language, wrong_answer))
+                }
+                @if access != Access::Done && members.can_mark_done(lesson) {
                     @if passing != Passing::Practice {
                         p.dev-note { (DEV_PASSING_NOTE) }
                     }
@@ -1873,6 +1889,48 @@ async fn lesson_page(
         ),
     )
         .into_response())
+}
+
+/// A quiz lesson's questions, each with its choices in a random order.
+fn quiz_form(
+    t: &Translations,
+    set: &Set,
+    lesson: &Lesson,
+    language: Language,
+    wrong: bool,
+) -> Markup {
+    let action = href(
+        &format!("/lessons/{}/{}/answer", set.slug, lesson.slug),
+        language,
+    );
+    html! {
+        form.quiz #quiz method="post" action=(action) {
+            @if wrong {
+                p.error role="alert" { (t.quiz_wrong) }
+            }
+            @for (number, question) in lesson.questions.iter().enumerate() {
+                fieldset {
+                    legend { (question.text(language)) }
+                    @for choice in set.choices(question, QUIZ_OTHER_CHOICES, random_below) {
+                        label {
+                            input type="radio" name=(format!("q{number}")) value=(choice.slug) required;
+                            " " (choice.title(language))
+                        }
+                    }
+                }
+            }
+            button type="submit" { (t.quiz_answer) }
+        }
+    }
+}
+
+/// A random number below `n`, or 0 if there's no randomness to be had.
+fn random_below(n: usize) -> usize {
+    let mut bytes = [0; 8];
+    match getrandom::fill(&mut bytes) {
+        Ok(()) => usize::try_from(u64::from_le_bytes(bytes) % n.max(1) as u64).unwrap_or(0),
+        Err(_) => 0,
+    }
 }
 
 /// A video a lesson's text shows, for those who may open the lesson. The
@@ -1956,16 +2014,70 @@ async fn complete_lesson(
         // Passed already, locked, or passed some other way: back to the lesson.
         return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
     }
+    pass_lesson(&members, user, set, id, lesson, language).await
+}
+
+/// Marks `lesson` passed, and goes on to the next lesson, or after the last
+/// one, to the sets, where the next set may have opened.
+async fn pass_lesson(
+    members: &Members,
+    user: &User,
+    set: &Set,
+    id: LessonId,
+    lesson: &Lesson,
+    language: Language,
+) -> Page {
     members
         .accounts
         .complete(user.id, &lesson.key, Utc::now())
         .await?;
-    // On to the next lesson, or after the last one, to the sets, where the
-    // next set may have opened.
     Ok(match set.lessons.get(id.lesson + 1) {
         Some(next) => Redirect::to(&set_href(set, Some(next), language)).into_response(),
         None => redirect("/lessons", language),
     })
+}
+
+/// The answers to a quiz: the slug of the lesson chosen for each question,
+/// as q0, q1 and so on.
+async fn answer_quiz(
+    State(members): State<Arc<Members>>,
+    UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+    Form(answers): Form<HashMap<String, String>>,
+) -> Page {
+    let visit = members.visit(query, &headers).await?;
+    let language = visit.language;
+    let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
+        return Ok(not_found(language));
+    };
+    let Some(user) = &visit.user else {
+        return Ok(redirect("/login", language));
+    };
+    let set = &members.course.sets()[id.set];
+    let progress = members.progress(&visit).await?;
+    if members.access(id, progress.as_ref()) != Access::Open
+        || lesson.passing != Some(Passing::Quiz)
+    {
+        // Passed already, locked, or no quiz: back to the lesson.
+        return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
+    }
+    let right = lesson
+        .questions
+        .iter()
+        .enumerate()
+        .all(|(number, question)| {
+            let answer = set
+                .lessons
+                .get(question.answer)
+                .map(|answer| answer.slug.as_str());
+            answers.get(&format!("q{number}")).map(String::as_str) == answer
+        });
+    if !right {
+        let link = set_href(set, Some(lesson), language);
+        return Ok(Redirect::to(&format!("{link}&quiz={QUIZ_WRONG}#quiz")).into_response());
+    }
+    pass_lesson(&members, user, set, id, lesson, language).await
 }
 
 #[cfg(test)]
@@ -2656,6 +2768,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quiz_lessons_pass_with_the_right_answer() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .complete(user.id, "slow-set/preparation", Utc::now())
+            .await?;
+
+        // A quiz lesson asks its questions, its answer among other lessons.
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"<form class="quiz" id="quiz" method="post" action="/lessons/slow-set/opening/answer?lang=en"><fieldset><legend>What's the name of the next movement?</legend>"#), "{}", reply.body);
+        assert!(reply.body.contains(
+            r#"<input type="radio" name="q0" value="single-whip" required> Single Whip</label>"#
+        ));
+        assert!(
+            reply
+                .body
+                .contains(r#"value="preparation" required> Preparation</label>"#)
+        );
+        assert!(!reply.body.contains("Not quite"));
+        // A wrong answer leads back to the quiz, the lesson not passed.
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=preparation",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+        );
+        let reply = site
+            .get(
+                "/lessons/slow-set/opening?lang=fi&quiz=wrong",
+                Some(&session),
+            )
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"<p class="error" role="alert">Ei aivan. Yritä uudelleen.</p>"#)
+        );
+        assert!(
+            reply
+                .body
+                .contains("<legend>Mikä on seuraavan liikkeen nimi?</legend>")
+        );
+        assert!(reply.body.contains("> Yksittäinen ruoska</label>"));
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+        );
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
+
+        // The right answer passes it.
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=single-whip",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("You have passed this lesson."));
+        assert!(!reply.body.contains(r#"class="quiz""#));
+        // Answering again changes nothing.
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=preparation",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
+
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn finishing_a_set_opens_the_next_and_practices_open_on_their_own() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
@@ -2774,7 +2985,11 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("Development only: quizzes"));
+        assert!(
+            reply
+                .body
+                .contains("Development only: this lesson can also")
+        );
         assert!(reply.body.contains("Mark as practiced"));
 
         let reply = site.get("/account?lang=en", Some(&session)).await?;

@@ -12,8 +12,16 @@ movements = [2, 3]
 passing = "quiz"
 free = true
 
+[[lesson.question]]
+text = { en = "What's the name of the next movement?", fi = "Mikä on seuraavan liikkeen nimi?" }
+answer = "single-whip"
+
 [[lesson]]
 slug = "single-whip"
 title = { en = "Single Whip", fi = "Yksittäinen ruoska" }
 movements = [5, 30]
 passing = "quiz"
+
+[[lesson.question]]
+text = { en = "Which lesson comes first?", fi = "Mikä oppitunti on ensimmäinen?" }
+answer = "preparation"
