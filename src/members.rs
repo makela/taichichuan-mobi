@@ -260,6 +260,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
         .route("/lessons", get(course_page))
+        .route("/lessons/videos/{file}", get(course_video))
         .route("/lessons/{set}", get(set_page))
         .route("/lessons/{set}/videos/{file}", get(set_video))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
@@ -1752,6 +1753,10 @@ async fn course_page(
             t.lessons_title,
             &html! {
                 h2 { (t.lessons_title) }
+                @let intro = members.course.intro(language, visit.user.is_some());
+                @if !intro.is_empty() {
+                    div.lesson-text.course-intro { (PreEscaped(intro)) }
+                }
                 @if visit.user.is_none() {
                     (needs_login(t, language))
                 }
@@ -2118,6 +2123,24 @@ async fn lesson_video(
         _ => return Ok(StatusCode::FORBIDDEN.into_response()),
     }
     let Some(path) = lesson.video(&file) else {
+        return Ok(not_found(language));
+    };
+    Ok(serve_video(path, request).await)
+}
+
+/// A video the course's intro shows, for those logged in.
+async fn course_video(
+    State(members): State<Arc<Members>>,
+    UrlPath(file): UrlPath<String>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    request: Request,
+) -> Page {
+    let visit = members.visit(query, request.headers()).await?;
+    let language = visit.language;
+    if visit.user.is_none() {
+        return Ok(redirect("/login", language));
+    }
+    let Some(path) = members.course.video(&file) else {
         return Ok(not_found(language));
     };
     Ok(serve_video(path, request).await)
@@ -3626,6 +3649,51 @@ mod tests {
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("set-intro"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_course_intro_comes_above_the_sets() -> TestResult {
+        let site = site(false).await?;
+        let reply = site.get("/lessons?lang=en", None).await?;
+        assert!(
+            reply.body.contains(
+                r#"<h2>Lessons</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
+            ),
+            "{}",
+            reply.body
+        );
+        assert!(!reply.body.contains("<video"));
+        let reply = site
+            .get("/lessons/videos/welcome.mp4?lang=en", None)
+            .await?;
+        assert_eq!(reply.location(), "/login?lang=en");
+
+        let session = site.register("ann@example.fi").await?;
+        let reply = site.get("/lessons?lang=fi", Some(&session)).await?;
+        assert!(
+            reply.body.contains("<p>Tervetuloa kurssille."),
+            "{}",
+            reply.body
+        );
+        assert!(
+            reply
+                .body
+                .contains(r#"src="/lessons/videos/welcome.mp4?lang=fi""#)
+        );
+        let reply = site
+            .get("/lessons/videos/welcome.mp4?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body, "not a real video: welcome\n");
+        for uri in [
+            "/lessons/videos/en.md?lang=en",
+            "/lessons/videos/course.toml?lang=en",
+            "/lessons/videos/intro.mp4?lang=en",
+        ] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        }
         Ok(())
     }
 

@@ -4,6 +4,8 @@
 //!
 //! ```text
 //! course.toml                   the sets, in the order they are shown
+//! en.md, fi.md                  optional: the course's intro, above the sets
+//! <name>.mp4                    videos the course's intro shows
 //! <set>/lessons.toml            the set's lessons, in order
 //! <set>/en.md, <set>/fi.md      optional: the set's intro, above its lessons
 //! <set>/<name>.mp4              videos the intro shows
@@ -53,7 +55,8 @@
 //!
 //! A set's intro is written like a lesson text, with videos and links to
 //! movements, in both languages or neither. Its videos are for those logged
-//! in; others see the text without them.
+//! in; others see the text without them. The course's intro is written the
+//! same way, without links to movements, which belong to a set.
 //!
 //! Each set in `course.toml`:
 //!
@@ -388,36 +391,40 @@ impl Set {
     /// The set's intro as HTML, empty if it has none: with its videos, or
     /// without them for visitors not logged in.
     pub fn intro(&self, language: Language, videos: bool) -> &str {
-        let texts = if videos {
-            &self.intro.html
-        } else {
-            &self.intro.text_only
-        };
+        self.intro.html(language, videos)
+    }
+
+    /// The file of the video `name`, if the set's intro shows it.
+    pub fn video(&self, name: &str) -> Option<PathBuf> {
+        self.intro.video(name)
+    }
+}
+
+/// The text above a list: the course's above its sets, from `en.md` and
+/// `fi.md`, or a set's above its lessons, from `<set>/en.md` and `fi.md`.
+#[derive(Default)]
+struct Intro {
+    /// In English and in Finnish, with the videos and without them.
+    html: [String; 2],
+    text_only: [String; 2],
+    /// The directory of the text, which has its videos.
+    dir: PathBuf,
+    /// The videos the intro shows, by file name.
+    videos: HashSet<String>,
+}
+
+impl Intro {
+    fn html(&self, language: Language, videos: bool) -> &str {
+        let texts = if videos { &self.html } else { &self.text_only };
         match language {
             Language::En => &texts[0],
             Language::Fi => &texts[1],
         }
     }
 
-    /// The file of the video `name`, if the set's intro shows it.
-    pub fn video(&self, name: &str) -> Option<PathBuf> {
-        self.intro
-            .videos
-            .contains(name)
-            .then(|| self.intro.dir.join(name))
+    fn video(&self, name: &str) -> Option<PathBuf> {
+        self.videos.contains(name).then(|| self.dir.join(name))
     }
-}
-
-/// A set's own text above its lessons, from `<set>/en.md` and `fi.md`.
-#[derive(Default)]
-struct Intro {
-    /// In English and in Finnish, with the videos and without them.
-    html: [String; 2],
-    text_only: [String; 2],
-    /// The set's directory, which has the intro's videos.
-    dir: PathBuf,
-    /// The videos the intro shows, by file name.
-    videos: HashSet<String>,
 }
 
 pub struct Lesson {
@@ -633,6 +640,13 @@ fn joined_names(names: &[Titles]) -> Titles {
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
+    // /lessons/videos/ has the course intro's videos, /lessons/<set>/videos/
+    // the set intro's
+    if slug == "videos" {
+        return Err(format!(
+            "{what} \"videos\": \"videos\" is taken, name the {what} otherwise"
+        ));
+    }
     if slug.is_empty()
         || !slug
             .bytes()
@@ -662,12 +676,6 @@ fn check_lesson(
     taught: &mut HashSet<u8>,
     paid_seen: &mut bool,
 ) -> Result<(), String> {
-    // /lessons/<set>/videos/ has the set intro's videos
-    if lesson.slug == "videos" {
-        return Err(format!(
-            "lesson {key:?}: \"videos\" is taken, name the lesson otherwise"
-        ));
-    }
     let Some(count) = form_movements else {
         if !lesson.movements.is_empty()
             || lesson.passing.is_some()
@@ -858,6 +866,20 @@ fn resolve_order(
 }
 
 /// The kind of the set in `entry`.
+/// Checks the set of `entry`, coming after `sets`, and gives its kind and
+/// the positions of the sets it requires.
+fn check_set(entry: &SetEntry, sets: &[Set]) -> Result<(Kind, Vec<usize>), String> {
+    let set = &entry.slug;
+    check_slug(set, "set")?;
+    if sets.iter().any(|other| other.slug == *set) {
+        return Err(format!("set {set:?} is listed twice"));
+    }
+    if entry.title.any_empty() {
+        return Err(format!("set {set:?}: a title is empty"));
+    }
+    Ok((set_kind(entry)?, required_sets(entry, sets)?))
+}
+
 fn set_kind(entry: &SetEntry) -> Result<Kind, String> {
     let set = &entry.slug;
     match (entry.practices, entry.movements) {
@@ -893,6 +915,7 @@ fn required_sets(entry: &SetEntry, sets: &[Set]) -> Result<Vec<usize>, String> {
 
 pub struct Course {
     sets: Vec<Set>,
+    intro: Intro,
 }
 
 impl Course {
@@ -905,15 +928,7 @@ impl Course {
         let mut opens_after = Vec::new();
         for entry in course.sets {
             let set = &entry.slug;
-            check_slug(set, "set")?;
-            if sets.iter().any(|other| other.slug == *set) {
-                return Err(format!("set {set:?} is listed twice"));
-            }
-            if entry.title.any_empty() {
-                return Err(format!("set {set:?}: a title is empty"));
-            }
-            let kind = set_kind(&entry)?;
-            let requires = required_sets(&entry, &sets)?;
+            let (kind, requires) = check_set(&entry, &sets)?;
 
             let lessons_file: LessonsFile = read_toml(&dir.join(set).join("lessons.toml"))?;
             if lessons_file.lessons.is_empty() {
@@ -1002,7 +1017,10 @@ impl Course {
             });
         }
 
-        let mut course = Self { sets };
+        let mut course = Self {
+            sets,
+            intro: course_intro(dir)?,
+        };
         course.resolve_opens_after(opens_after)?;
         Ok(course)
     }
@@ -1037,6 +1055,17 @@ impl Course {
 
     pub fn sets(&self) -> &[Set] {
         &self.sets
+    }
+
+    /// The course's intro as HTML, empty if it has none: with its videos,
+    /// or without them for visitors not logged in.
+    pub fn intro(&self, language: Language, videos: bool) -> &str {
+        self.intro.html(language, videos)
+    }
+
+    /// The file of the video `name`, if the course's intro shows it.
+    pub fn video(&self, name: &str) -> Option<PathBuf> {
+        self.intro.video(name)
     }
 
     pub fn find_set(&self, slug: &str) -> Option<(usize, &Set)> {
@@ -1384,8 +1413,18 @@ struct Rendered {
     groups: Vec<VideoGroup>,
 }
 
-/// The set `set`'s intro in `set_dir`, written in both languages or neither;
-/// its links to movements go to the lessons `teaching` them.
+/// The course's intro in `dir`, which has no links to movements.
+fn course_intro(dir: &Path) -> Result<Intro, String> {
+    let links = MovementLinks {
+        set: "",
+        teaching: &HashMap::new(),
+        own: &[],
+    };
+    read_intro(dir, "the course", "/lessons/videos/", &links)
+}
+
+/// The set `set`'s intro in `set_dir`; its links to movements go to the
+/// lessons `teaching` them.
 fn set_intro(
     set_dir: &Path,
     set: &str,
@@ -1396,34 +1435,50 @@ fn set_intro(
         teaching,
         own: &[],
     };
+    read_intro(
+        set_dir,
+        &format!("set {set:?}"),
+        &format!("/lessons/{set}/videos/"),
+        &links,
+    )
+}
+
+/// The intro of `what` in `dir`, written in both languages or neither; its
+/// videos are served under `videos_url`, its links to movements go where
+/// `links` says.
+fn read_intro(
+    dir: &Path,
+    what: &str,
+    videos_url: &str,
+    links: &MovementLinks,
+) -> Result<Intro, String> {
     let mut intro = Intro {
-        dir: set_dir.to_path_buf(),
+        dir: dir.to_path_buf(),
         ..Intro::default()
     };
     let languages = [Language::En, Language::Fi];
-    let paths = languages.map(|language| set_dir.join(format!("{}.md", language.code())));
+    let paths = languages.map(|language| dir.join(format!("{}.md", language.code())));
     match paths.each_ref().map(|path| path.is_file()) {
         [false, false] => return Ok(intro),
         [true, true] => {}
         _ => {
             return Err(format!(
-                "set {set:?}: write its intro in both en.md and fi.md, or in neither"
+                "{what}: write its intro in both en.md and fi.md, or in neither"
             ));
         }
     }
-    let videos_url = format!("/lessons/{set}/videos/");
     for (index, (path, language)) in paths.iter().zip(languages).enumerate() {
         let source = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let in_file = |error: String| format!("{}: {error}", path.display());
         let rendered =
-            render_text(&source, Some(&videos_url), &links, language, None).map_err(in_file)?;
-        let text_only = render_text(&source, None, &links, language, None).map_err(in_file)?;
+            render_text(&source, Some(videos_url), links, language, None).map_err(in_file)?;
+        let text_only = render_text(&source, None, links, language, None).map_err(in_file)?;
         intro.html[index] = joined(&rendered.sections);
         intro.text_only[index] = joined(&text_only.sections);
         intro.videos.extend(rendered.names);
     }
-    warn_missing_videos(set_dir, &intro.videos, set);
+    warn_missing_videos(dir, &intro.videos, what);
     Ok(intro)
 }
 
@@ -1462,6 +1517,11 @@ impl MovementLinks<'_> {
     /// The address of `movement:<number>`, at the movement's heading in the
     /// lesson that teaches it, and that lesson's position in the set.
     fn url(&self, number: &str, language: Language) -> Result<(String, usize), String> {
+        if self.set.is_empty() {
+            return Err(format!(
+                "movement:{number}: links to movements belong in the texts of a set"
+            ));
+        }
         let (position, lesson) = number
             .parse::<u8>()
             .ok()
@@ -2993,6 +3053,55 @@ mod tests {
         std::fs::write(set_dir.join("fi.md"), "[y](movement:7)")?;
         let error = Course::load(&content.0).err().ok_or("loaded")?;
         assert!(error.contains("fi.md: movement:7"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_course_intro_has_videos_but_no_links_to_movements() -> TestResult {
+        let course = set("a", "movements = 89");
+        let lessons = form_lesson("x", "[1]", "");
+        let x: &[&str] = &["x"];
+        let content = TempContent::new("course-intro", &course, &[("a", &lessons, x)])?;
+        let loaded = Course::load(&content.0)?;
+        assert_eq!(loaded.intro(Language::En, true), "");
+
+        std::fs::write(content.0.join("fi.md"), "Tervetuloa.\n")?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(
+            error.contains("the course: write its intro in both en.md and fi.md"),
+            "{error}"
+        );
+
+        std::fs::write(content.0.join("en.md"), "Welcome.\n\n![Hello](hello.mp4)\n")?;
+        let loaded = Course::load(&content.0)?;
+        let html = loaded.intro(Language::En, true);
+        assert!(html.starts_with("<p>Welcome.</p>"), "{html}");
+        assert!(
+            html.contains(r#"src="/lessons/videos/hello.mp4?lang=en""#),
+            "{html}"
+        );
+        assert_eq!(loaded.intro(Language::En, false), "<p>Welcome.</p>\n");
+        assert_eq!(loaded.intro(Language::Fi, true), "<p>Tervetuloa.</p>\n");
+        assert_eq!(loaded.video("hello.mp4"), Some(content.0.join("hello.mp4")));
+        assert_eq!(loaded.video("en.md"), None);
+
+        std::fs::write(content.0.join("fi.md"), "[x](movement:1)")?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(
+            error.contains("fi.md: movement:1: links to movements"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn no_set_is_named_videos() -> TestResult {
+        let course = set("videos", "movements = 89");
+        let lessons = form_lesson("x", "[1]", "");
+        let x: &[&str] = &["x"];
+        let content = TempContent::new("videos-set", &course, &[("videos", &lessons, x)])?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(error.contains("\"videos\" is taken"), "{error}");
         Ok(())
     }
 
