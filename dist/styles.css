@@ -544,9 +544,12 @@ p.lesson-meta {
   margin: 0.75rem 2.25rem 0.5rem;
 }
 
+/* 16:9 from the start, like the course's videos, so the page doesn't jump
+   when they load; another shape would show with black bars. */
 .lesson-video video {
   display: block;
   width: 100%;
+  aspect-ratio: 16 / 9;
   border-radius: 0.5rem;
   background: black;
 }
