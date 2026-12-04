@@ -1356,13 +1356,6 @@ fn movement_numbers(movements: &[u8]) -> String {
     parts.join(", ")
 }
 
-fn passing_text(t: &Translations, passing: Passing) -> &'static str {
-    match passing {
-        Passing::Practice => t.passing_practice,
-        Passing::Quiz => t.passing_quiz,
-    }
-}
-
 /// A logged in user's membership and passed lessons.
 struct Progress {
     member: bool,
@@ -1843,7 +1836,6 @@ async fn lesson_page(
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
-                p.passing { (t.passing_label) ": " (passing_text(t, passing)) }
                 @if access == Access::Done {
                     p { (t.lesson_done) }
                 } @else if passing == Passing::Quiz {
@@ -2668,7 +2660,7 @@ mod tests {
                 .body
                 .contains("Preparation</a></p><p>Raise the arms.</p>")
         );
-        assert!(reply.body.contains("To pass: answer a quiz"));
+        assert!(reply.body.contains(r#"<form class="quiz""#));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
         assert!(!reply.body.contains("Mark as practiced"));
         // Single Whip waits for this one to be passed, so it isn't linked.
@@ -2886,7 +2878,7 @@ mod tests {
             .get("/lessons/practices/standing?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
-        assert!(!reply.body.contains("To pass"));
+        assert!(!reply.body.contains(r#"<form class="quiz""#));
         assert!(!reply.body.contains("Mark as practiced"));
 
         site.members
