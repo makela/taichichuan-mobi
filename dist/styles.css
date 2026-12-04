@@ -440,27 +440,55 @@ p.lesson-meta {
   color: #fca5a5;
 }
 
+/* A quiz in a box like .lesson-passed, in the blue of the buttons, which
+   gives way to the green one once the quiz is passed. */
 .quiz {
   margin: 0.5rem 2.25rem 1rem;
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid rgb(147 197 253 / 0.45);
+  border-radius: 0.375rem;
+  background: rgb(147 197 253 / 0.06);
+}
+
+.quiz:has(> .error) {
+  border-color: rgb(252 165 165 / 0.5);
+}
+
+.quiz > .error {
+  margin: 0 0 0.75rem;
 }
 
 .quiz fieldset {
   border: none;
-  margin: 0 0 0.75rem;
+  margin: 0 0 1rem;
   padding: 0;
 }
 
 .quiz legend {
   padding: 0;
   margin-bottom: 0.5rem;
+  font-family: "Electrolize", sans-serif;
+  font-size: 1.0625rem;
+  color: #bfdbfe;
 }
 
 .quiz label {
   display: flex;
   gap: 0.5rem;
   align-items: center;
-  padding: 0.25rem 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
   cursor: pointer;
+}
+
+.quiz label:hover {
+  background: rgb(255 255 255 / 0.04);
+}
+
+.quiz label:has(input:checked) {
+  border-color: rgb(147 197 253 / 0.4);
+  background: rgb(147 197 253 / 0.12);
 }
 
 .quiz input[type="radio"] {
