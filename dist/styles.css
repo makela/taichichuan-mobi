@@ -326,6 +326,17 @@ p {
   opacity: 0.55;
 }
 
+/* Waiting for tomorrow after a pause: locked, but in the green of the
+   passed lessons, with a moon. */
+.lesson-status.tomorrow,
+.lesson-meta.tomorrow {
+  color: #86efac;
+}
+
+.lesson-meta.tomorrow {
+  opacity: 0.9;
+}
+
 /* A form's lessons, numbered by their movements in a column of its own,
    as wide as the longest numbers, which never break. The same on every
    screen, so the list stays in line with the text beside it. */
@@ -380,9 +391,21 @@ p.lesson-meta {
   color: #86efac;
 }
 
-/* Under a passed lesson before a pause: practice now, more tomorrow. */
+/* Under a passed lesson before a pause, practice now, more tomorrow, and
+   on the lesson waiting for tomorrow: a note edged in green, with a moon. */
 .lesson-pause {
+  display: flex;
+  align-items: baseline;
   margin: 0 2.25rem 1rem;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid #86efac;
+  border-radius: 0.375rem;
+  background: rgb(134 239 172 / 0.06);
+}
+
+.lesson-pause .lesson-status {
+  flex: none;
+  align-self: center;
 }
 
 /* Members' pages */

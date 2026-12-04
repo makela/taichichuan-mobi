@@ -1206,6 +1206,7 @@ fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
 // status's class sets.
 const ICON_DONE: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 const ICON_OPEN: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+const ICON_TOMORROW: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5z" fill="currentColor"/></svg>"#;
 const ICON_LOCKED: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>"#;
 
 /// A lesson's status in the listing: its class, its name for screen
@@ -1221,7 +1222,7 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
         | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
-        Access::NeedsTomorrow => ("locked", t.opens_tomorrow, ICON_LOCKED),
+        Access::NeedsTomorrow => ("tomorrow", t.opens_tomorrow, ICON_TOMORROW),
     }
 }
 
@@ -1751,6 +1752,9 @@ async fn set_page(
                         @if index == 0 && lesson.free {
                             span.lesson-meta { " · " (t.free) }
                         }
+                        @if index == 0 && access == Access::NeedsTomorrow {
+                            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+                        }
                     }
                 }
             }
@@ -1861,7 +1865,7 @@ async fn lesson_page(
                         (t.lesson_done)
                     }
                     @if paused {
-                        p.lesson-pause { (t.pause_today) }
+                        (pause_note(&html! { (t.pause_today) }))
                     }
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, language, wrong_answer))
@@ -1876,7 +1880,11 @@ async fn lesson_page(
                 }
             }
         } @else {
-            p { (members.lock_text(t, language, access)) }
+            @if access == Access::NeedsTomorrow {
+                (pause_note(&members.lock_text(t, language, access)))
+            } @else {
+                p { (members.lock_text(t, language, access)) }
+            }
             @if let Some(resume) = resume {
                 @let link = set_href(set, Some(resume), language);
                 p { (linked_markup(t.continue_from, &[("lesson", link.as_str(), resume.title(language))])) }
@@ -1906,6 +1914,16 @@ async fn lesson_page(
         ),
     )
         .into_response())
+}
+
+/// A note on a pause between lessons, with a moon.
+fn pause_note(text: &Markup) -> Markup {
+    html! {
+        p.lesson-pause {
+            span.lesson-status.tomorrow { (PreEscaped(ICON_TOMORROW)) }
+            span { (text) }
+        }
+    }
 }
 
 /// A quiz lesson's questions, each with its choices in a random order.
@@ -2976,7 +2994,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<p class="lesson-pause">That's all for today. Practice these movements; the next lesson opens tomorrow.</p>"#));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next lesson opens tomorrow.</span></p>"#)));
         assert!(reply.body.contains(r#"rel="next">Single Whip</a>"#));
 
         // The next lesson waits, its quiz too.
@@ -2984,7 +3002,11 @@ mod tests {
             .get("/lessons/slow-set/single-whip?lang=fi", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains("Tämä oppitunti avautuu huomenna."));
+        assert!(
+            reply
+                .body
+                .contains("</span><span>Tämä oppitunti avautuu huomenna.")
+        );
         assert!(!reply.body.contains("Hook the hand"));
         let reply = site
             .post(
@@ -2998,11 +3020,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(
-            reply
-                .body
-                .contains(r#"aria-label="Opens tomorrow" title="Opens tomorrow""#)
-        );
+        assert!(reply.body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#)));
         Ok(())
     }
 
