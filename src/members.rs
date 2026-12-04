@@ -15,7 +15,7 @@ use chrono::{Duration, Utc};
 use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -56,6 +56,8 @@ pub struct Members {
     /// Before the launch: only guests may register, and the lessons are
     /// shown only to those logged in.
     preview: bool,
+    /// The sets in which pauses don't hold back these addresses' accounts.
+    skip_pauses: HashMap<String, HashSet<String>>,
 }
 
 impl Members {
@@ -63,13 +65,7 @@ impl Members {
     /// and the emails sent as set by `MAIL_FROM` and the `SMTP_` variables;
     /// without `SMTP_HOST` the emails are only logged.
     pub async fn from_env(content_dir: &Path, site_url: &str, dev: bool) -> Result<Self, String> {
-        let course = Course::load(content_dir)?;
-        tracing::info!(
-            content_dir = %content_dir.display(),
-            sets = course.sets().len(),
-            lessons = course.sets().iter().map(|set| set.lessons.len()).sum::<usize>(),
-            "Loaded the course"
-        );
+        let course = load_course(content_dir)?;
         let setting = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -152,6 +148,7 @@ impl Members {
         let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
         tracing::info!(guests = guests.len(), preview, "Guests read");
         Ok(Self {
+            skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             stripe,
             guests,
             preview,
@@ -188,6 +185,69 @@ fn read_guests(text: &str) -> Result<HashSet<String>, String> {
                 .ok_or(format!("not an email address: {line}"))
         })
         .collect()
+}
+
+/// The course in `content_dir`, logging what it has.
+fn load_course(content_dir: &Path) -> Result<Course, String> {
+    let course = Course::load(content_dir)?;
+    tracing::info!(
+        content_dir = %content_dir.display(),
+        sets = course.sets().len(),
+        lessons = course.sets().iter().map(|set| set.lessons.len()).sum::<usize>(),
+        "Loaded the course"
+    );
+    Ok(course)
+}
+
+/// The students in the file `SKIP_PAUSES_FILE`, if set, with the sets in
+/// which pauses don't hold them back.
+fn skip_pauses_from(
+    file: Option<String>,
+    course: &Course,
+) -> Result<HashMap<String, HashSet<String>>, String> {
+    let Some(file) = file else {
+        return Ok(HashMap::new());
+    };
+    let students = std::fs::read_to_string(&file)
+        .map_err(|error| error.to_string())
+        .and_then(|text| read_skip_pauses(&text, course))
+        .map_err(|error| format!("SKIP_PAUSES_FILE {file}: {error}"))?;
+    tracing::info!(students = students.len(), "Students skipping pauses read");
+    Ok(students)
+}
+
+/// Lines of an address and the slugs of the sets in which its pauses are
+/// skipped, e.g. "ann@example.fi slow-set"; addresses in lower case as they
+/// are compared, empty lines and lines starting with # skipped.
+fn read_skip_pauses(
+    text: &str,
+    course: &Course,
+) -> Result<HashMap<String, HashSet<String>>, String> {
+    let mut students: HashMap<String, HashSet<String>> = HashMap::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let mut words = line.split_whitespace();
+        let email = words
+            .next()
+            .and_then(accounts::parse_email)
+            .ok_or(format!("not an email address: {line}"))?
+            .to_lowercase();
+        let sets: Vec<&str> = words.collect();
+        if sets.is_empty() {
+            return Err(format!("no sets after the address: {line}"));
+        }
+        if let Some(missing) = sets.iter().find(|set| course.find_set(set).is_none()) {
+            return Err(format!("no set {missing:?} in the course: {line}"));
+        }
+        students
+            .entry(email)
+            .or_default()
+            .extend(sets.into_iter().map(String::from));
+    }
+    Ok(students)
 }
 
 pub fn router(members: Arc<Members>) -> Router {
@@ -1364,6 +1424,8 @@ struct Progress {
     completed: HashSet<String>,
     /// Those passed today, for the pauses between lessons.
     passed_today: HashSet<String>,
+    /// The sets in which pauses don't hold the user back.
+    skip_pauses: HashSet<String>,
 }
 
 impl Progress {
@@ -1372,6 +1434,7 @@ impl Progress {
             member: self.member,
             completed: &self.completed,
             passed_today: &self.passed_today,
+            skip_pauses: &self.skip_pauses,
         }
     }
 }
@@ -1389,6 +1452,11 @@ impl Members {
                 .accounts
                 .completed_since(user.id, day_start(Utc::now()))
                 .await?,
+            skip_pauses: self
+                .skip_pauses
+                .get(&user.email.to_lowercase())
+                .cloned()
+                .unwrap_or_default(),
         }))
     }
 
@@ -2217,6 +2285,7 @@ mod tests {
             stripe,
             guests: HashSet::new(),
             preview: false,
+            skip_pauses: HashMap::new(),
         }))
     }
 
@@ -2366,6 +2435,82 @@ mod tests {
             members,
             outbox,
         })
+    }
+
+    #[test]
+    fn students_skipping_pauses_are_read_with_their_sets() -> TestResult {
+        let course = Course::load(Path::new("tests/lessons"))?;
+        let read = |text| read_skip_pauses(text, &course);
+        assert_eq!(
+            read(
+                "# Tung school\n\n Ann@Example.fi  slow-set fast-set\nbob@example.fi slow-set\nann@example.fi slow-set\n"
+            )?,
+            HashMap::from([
+                (
+                    "ann@example.fi".to_string(),
+                    HashSet::from(["slow-set".to_string(), "fast-set".to_string()])
+                ),
+                (
+                    "bob@example.fi".to_string(),
+                    HashSet::from(["slow-set".to_string()])
+                ),
+            ])
+        );
+        let error = |text| read(text).err().unwrap_or_default();
+        assert!(error("ann@example.fi\n").contains("no sets after the address"));
+        assert!(error("ann@example.fi slow-sets\n").contains("no set \"slow-sets\" in the course"));
+        assert!(error("ann slow-set\n").contains("not an email address"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn students_skipping_a_sets_pauses_go_on_at_once() -> TestResult {
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
+        members.skip_pauses = read_skip_pauses("ann@example.fi slow-set\n", &members.course)?;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        let site = Site {
+            app,
+            members,
+            outbox,
+        };
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .await?;
+        for lesson in ["slow-set/preparation", "slow-set/opening"] {
+            site.members
+                .accounts
+                .complete(user.id, lesson, Utc::now())
+                .await?;
+        }
+
+        // Opening pauses, but not for Ann: no note, and Single Whip is open.
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("lesson-pause"));
+        assert!(reply.body.contains(r#"rel="next">Single Whip</a>"#));
+        let reply = site
+            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(reply.body.contains("Hook the hand"));
+        Ok(())
     }
 
     #[test]

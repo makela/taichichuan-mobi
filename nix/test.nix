@@ -20,6 +20,7 @@
         port = 3103;
         contentDir = "/srv/course";
         guestsFile = "${pkgs.writeText "guests" "# Friends\nann@example.fi\n"}";
+        skipPausesFile = "${pkgs.writeText "skip-pauses" "ann@example.fi slow-set\n"}";
         # The local stand-in below, which logs the emails.
         smtp = {
           host = "127.0.0.1";
@@ -100,7 +101,10 @@
         assert cookie is not None, reply
         session = cookie.group(1)
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep -q 'Stand still'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/video?lang=en' | grep -q 'not a real video'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep -q 'not a real video'")
+        # Opening pauses, but Ann skips the slow set's pauses.
+        machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep -q 'Hook the hand'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep -q 'You are a guest'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.

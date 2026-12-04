@@ -113,6 +113,19 @@ let
           '';
         };
 
+        skipPausesFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "/var/lib/secrets/taichichuan-mobi/skip-pauses";
+          description = ''
+            File of students whom pauses between lessons don't hold back:
+            on each line an email address and the slugs of the sets, e.g.
+            "ann@example.fi slow-set" (# starts a comment). They still take
+            the lessons in order. Read when the service starts: restart it
+            after a change.
+          '';
+        };
+
         preview = lib.mkOption {
           type = lib.types.bool;
           default = false;
@@ -199,6 +212,7 @@ let
       members = instance.contentDir != null;
       smtpPassword = members && instance.smtp.passwordFile != null;
       guests = members && instance.guestsFile != null;
+      skipPauses = members && instance.skipPausesFile != null;
       stripe = members && instance.stripe.secretKeyFile != null;
     in
     lib.nameValuePair "taichichuan-mobi-${name}" {
@@ -232,6 +246,9 @@ let
       }
       // lib.optionalAttrs guests {
         GUESTS_FILE = "%d/guests";
+      }
+      // lib.optionalAttrs skipPauses {
+        SKIP_PAUSES_FILE = "%d/skip-pauses";
       }
       // lib.optionalAttrs smtpPassword {
         # %d is the service's credentials directory, see LoadCredential.
@@ -291,6 +308,7 @@ let
         LoadCredential =
           lib.optional smtpPassword "smtp-password:${instance.smtp.passwordFile}"
           ++ lib.optional guests "guests:${instance.guestsFile}"
+          ++ lib.optional skipPauses "skip-pauses:${instance.skipPausesFile}"
           ++ lib.optionals stripe [
             "stripe-secret-key:${instance.stripe.secretKeyFile}"
             "stripe-webhook-secret:${instance.stripe.webhookSecretFile}"
@@ -324,6 +342,10 @@ let
             stripe.webhookSecretFile != null && stripe.monthlyPrice != null && stripe.yearlyPrice != null
           );
         message = "${option}.stripe: a secretKeyFile needs webhookSecretFile, monthlyPrice and yearlyPrice.";
+      }
+      {
+        assertion = instance.skipPausesFile == null || instance.contentDir != null;
+        message = "${option}: skipPausesFile is for the members' pages, which need contentDir.";
       }
       {
         assertion = (instance.guestsFile == null && !instance.preview) || instance.contentDir != null;

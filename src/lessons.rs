@@ -85,7 +85,8 @@
 //!
 //! A pause gives members time to practice: once they pass a lesson with
 //! `pause = true`, the next one opens the next day, which starts at 4:00
-//! Finnish time (see `day_start`). Free lessons open regardless.
+//! Finnish time (see `day_start`). Free lessons open regardless, and so do
+//! the lessons of students who skip the set's pauses (`SKIP_PAUSES_FILE`).
 //!
 //! A quiz lesson asks one or more questions; answering all of them right
 //! passes it. A question is answered either with the name of a lesson of the
@@ -1138,7 +1139,9 @@ impl Course {
                 let previous_done =
                     previous.is_none_or(|previous| learner.completed.contains(&previous.key));
                 let paused = previous.is_some_and(|previous| {
-                    previous.pause && learner.passed_today.contains(&previous.key)
+                    previous.pause
+                        && learner.passed_today.contains(&previous.key)
+                        && !learner.skip_pauses.contains(&set.slug)
                 });
                 match (done, previous_done, paused) {
                     (true, _, _) => Access::Done,
@@ -1158,6 +1161,8 @@ pub struct Learner<'a> {
     pub completed: &'a HashSet<String>,
     /// Those of them passed today, since `day_start`.
     pub passed_today: &'a HashSet<String>,
+    /// Slugs of the sets in which pauses don't hold the learner back.
+    pub skip_pauses: &'a HashSet<String>,
 }
 
 /// When the day of `now` began for pauses between lessons: at 4:00 Finnish
@@ -2149,6 +2154,7 @@ mod tests {
                 member,
                 completed: &completed,
                 passed_today: &HashSet::new(),
+                skip_pauses: &HashSet::new(),
             };
             course
                 .sets()
@@ -2369,6 +2375,7 @@ mod tests {
             member: true,
             completed: &completed,
             passed_today: &HashSet::new(),
+            skip_pauses: &HashSet::new(),
         };
         assert_eq!(course.access(id, Some(&learner)), Access::Open);
         let z = LessonId { set: 0, lesson: 3 };
@@ -2916,18 +2923,25 @@ mod tests {
         assert!(course.sets()[0].lessons[0].pause);
         let completed = HashSet::from(["s/a".to_string()]);
         let b = LessonId { set: 0, lesson: 1 };
-        let access = |passed_today: &HashSet<String>| {
+        let access = |passed_today: &HashSet<String>, skip_pauses: &HashSet<String>| {
             course.access(
                 b,
                 Some(&Learner {
                     member: true,
                     completed: &completed,
                     passed_today,
+                    skip_pauses,
                 }),
             )
         };
-        assert_eq!(access(&completed), Access::NeedsTomorrow);
-        assert_eq!(access(&HashSet::new()), Access::Open);
+        let none = HashSet::new();
+        assert_eq!(access(&completed, &none), Access::NeedsTomorrow);
+        assert_eq!(access(&none, &none), Access::Open);
+        // Students who skip the set's pauses go on at once.
+        let skipped = HashSet::from(["s".to_string()]);
+        assert_eq!(access(&completed, &skipped), Access::Open);
+        let other = HashSet::from(["t".to_string()]);
+        assert_eq!(access(&completed, &other), Access::NeedsTomorrow);
         assert!(!Access::NeedsTomorrow.is_open());
         Ok(())
     }
