@@ -943,8 +943,9 @@ async fn delete_account(
             }
         }
         // Without Stripe set up, a paid membership's account waits, lest
-        // the payments go on with no account; the admin is told.
-        (Some(customer), None) if user.is_paid(Utc::now()) => {
+        // the payments go on with no account; the admin is told. So does
+        // one in its grace days, while Stripe may still be retrying.
+        (Some(customer), None) if user.is_member(Utc::now()) => {
             tracing::error!(
                 user = user.id,
                 customer,
@@ -1258,7 +1259,8 @@ impl Members {
                     &format!(
                         "The email warning the unused account {} of its deletion couldn't be \
                          sent: {error}. It's tried again every day; the account is deleted a \
-                         month after the first try all the same.",
+                         month after the first try all the same. Others may have failed too: \
+                         this note goes once a day for them all.",
                         user.id
                     ),
                 )
@@ -1284,7 +1286,7 @@ impl Members {
                 if let Err(error) = stripe.delete_customer(customer).await {
                     tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
                     self.notify_admin(
-                        "unused account not deleted",
+                        &format!("unused account not deleted {customer}"),
                         "an unused account couldn't be deleted",
                         &format!(
                             "The unused account {} is due to be deleted, but deleting its Stripe \
@@ -1505,6 +1507,15 @@ async fn checkout(
         "yearly" => &prices.yearly,
         _ => return Ok(redirect("/account", language)),
     };
+    // One subscription per member: an active one is recorded instead of
+    // buying another, and a checkout page left open in another tab can't
+    // be paid once this one is made. One join at a time, so that two
+    // can't both find nothing open; the member is read again after waiting,
+    // as one before may have changed them, e.g. given them a customer.
+    let _one_at_a_time = members.subscribing.lock().await;
+    let Some(user) = &members.accounts.user_by_id(user.id).await? else {
+        return Ok(redirect("/login", language));
+    };
     // Paid, without the grace: one whose membership just ended may join.
     if user.is_paid(Utc::now())
         || members.is_guest(user)
@@ -1512,11 +1523,6 @@ async fn checkout(
     {
         return Ok(redirect("/account", language));
     }
-    // One subscription per member: an active one is recorded instead of
-    // buying another, and a checkout page left open in another tab can't
-    // be paid once this one is made. One join at a time, so that two
-    // can't both find nothing open.
-    let _one_at_a_time = members.subscribing.lock().await;
     let started = match members.checkout_customer(stripe, user).await {
         Ok((_, Some(active))) => {
             if let Err(Failure(error)) = members.sync_subscription_held(stripe, &active.id).await {
@@ -5687,6 +5693,9 @@ mod tests {
         let made = at("POST /v1/checkout/sessions ");
         assert_eq!((looked.len(), made.len()), (2, 2), "{requests:?}");
         assert!(made[0] < looked[1], "{requests:?}");
+        // The second finds the customer the first made, and makes none.
+        assert_eq!(at("POST /v1/customers ").len(), 1, "{requests:?}");
+        assert_eq!(at("DELETE /v1/customers/").len(), 0, "{requests:?}");
         Ok(())
     }
 
@@ -5773,10 +5782,20 @@ mod tests {
             .await?;
         assert_eq!(notes(&site).await.len(), 1);
 
-        // Ended: the account goes, its customer left to delete by hand.
+        // In the grace days, Stripe may still be retrying: it waits too.
         let session = site.register("bob@example.fi").await?;
         let bob = user("bob@example.fi").await?;
-        let ended = Utc::now() - Duration::days(1);
+        let just_ended = Utc::now() - Duration::hours(1);
+        accounts
+            .record_subscription(bob.id, "cus_2", "sub_2", Some(just_ended), just_ended)
+            .await?;
+        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert!(accounts.user_by_id(bob.id).await?.is_some());
+        assert_eq!(notes(&site).await.len(), 2);
+
+        // Ended: the account goes, its customer left to delete by hand.
+        let ended = Utc::now() - Duration::days(2);
         accounts
             .record_subscription(bob.id, "cus_2", "sub_2", Some(ended), ended)
             .await?;
@@ -5784,11 +5803,11 @@ mod tests {
             .await?;
         assert!(accounts.user_by_id(bob.id).await?.is_none());
         let sent = notes(&site).await;
-        assert_eq!(sent.len(), 2);
+        assert_eq!(sent.len(), 3);
         assert!(
-            sent[1].contains("its Stripe customer cus_2 is left"),
+            sent[2].contains("its Stripe customer cus_2 is left"),
             "{}",
-            sent[1]
+            sent[2]
         );
 
         // Unused, the sweep deletes it too, with the same note.
@@ -5805,9 +5824,9 @@ mod tests {
         assert!(accounts.user_by_id(carl.id).await?.is_none());
         // Ann's too, her paid time long over.
         let sent = notes(&site).await;
-        assert_eq!(sent.len(), 4);
+        assert_eq!(sent.len(), 5);
         assert!(
-            sent[2..]
+            sent[3..]
                 .iter()
                 .any(|note| note.contains("unused account") && note.contains("cus_3 is left")),
             "{sent:?}"
