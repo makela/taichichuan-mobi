@@ -192,9 +192,14 @@ const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 
 /// The page loads only its own styles, fonts and images, and runs no scripts.
 /// The logo is inline SVG markup, which needs no source of its own. Framing
-/// by other sites, forms to other sites and `<base>` are refused.
+/// by other sites, forms to other sites and `<base>` are refused. Forms
+/// may lead on to Stripe's checkout and customer portal, as the site's
+/// answers to the membership forms redirect there, and browsers check
+/// those redirects against `form-action` too.
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'self'; font-src 'self'; \
-    img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    img-src 'self'; media-src 'self'; base-uri 'none'; \
+    form-action 'self' https://checkout.stripe.com https://billing.stripe.com; \
+    frame-ancestors 'none'";
 
 fn app(static_dir: &Path, dev: bool, site_url: &str, members: Option<Arc<Members>>) -> Router {
     assets::init(static_dir);
@@ -442,8 +447,6 @@ struct Translations {
     not_member: &'static str,
     /// For a member whose paid time has passed, see `members::account_page`
     member_ended_on: &'static str,
-    /// For a member whose Stripe subscription has ended, its date unknown
-    member_ended: &'static str,
     logout: &'static str,
     data_title: &'static str,
     data_info: &'static str,
@@ -569,7 +572,6 @@ impl Translations {
                 preview_note: "The lessons are open only to invited guests for now.",
                 not_member: "No membership yet: the free lessons are open to you.",
                 member_ended_on: "Your membership ended on {date}: the free lessons are open to you.",
-                member_ended: "Your membership has ended: the free lessons are open to you.",
                 logout: "Log out",
                 data_title: "Your data",
                 data_info: "You can download everything stored about you here as a machine-readable file (JSON): your account, membership, progress and logins. Payment records are kept by Stripe.",
@@ -683,7 +685,6 @@ impl Translations {
                 preview_note: "Oppitunnit ovat toistaiseksi avoinna vain kutsutuille vieraille.",
                 not_member: "Ei jäsenyyttä vielä: maksuttomat oppitunnit ovat avoinna.",
                 member_ended_on: "Jäsenyytesi päättyi {date}: maksuttomat oppitunnit ovat avoinna.",
-                member_ended: "Jäsenyytesi on päättynyt: maksuttomat oppitunnit ovat avoinna.",
                 logout: "Kirjaudu ulos",
                 data_title: "Tietosi",
                 data_info: "Voit ladata kaikki sinusta täällä tallennetut tiedot koneluettavana tiedostona (JSON): tilisi, jäsenyytesi, edistymisesi ja kirjautumisesi. Maksutiedot säilyttää Stripe.",

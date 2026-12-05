@@ -797,8 +797,6 @@ async fn account_page(
         (Some(until), true) => t.member_until.replace("{date}", &date(until, language)),
         _ if guest => t.guest_member.to_string(),
         (Some(until), false) => t.member_ended_on.replace("{date}", &date(until, language)),
-        // Stripe ended the subscription, which clears the date.
-        (None, _) if user.stripe_customer_id.is_some() => t.member_ended.to_string(),
         (None, _) => t.not_member.to_string(),
     };
     Ok((
@@ -1101,16 +1099,6 @@ impl Members {
     /// active subscription, e.g. one paid in another tab.
     async fn sync_subscription(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
         let mut subscription = stripe.subscription(id).await.map_err(Failure)?;
-        if !subscription.is_active() {
-            let other = stripe
-                .active_subscription(&subscription.customer)
-                .await
-                .map_err(|error| Failure(error.to_string()))?;
-            if let Some(other) = other {
-                tracing::warn!(ended = %subscription.id, active = %other.id, "A customer has another active subscription");
-                subscription = other;
-            }
-        }
         // By the customer, stored before its checkout: the user id in the
         // metadata could be a deleted account's, given to someone since.
         let user = self
@@ -1124,14 +1112,31 @@ impl Members {
         if subscription.user_id().is_some_and(|id| id != user.id) {
             tracing::warn!(subscription = %subscription.id, user = user.id, "A subscription's customer and user id differ");
         }
-        // A day's grace, so that a renewal arriving late doesn't lock the lessons.
+        if !subscription.is_active() {
+            // A customer Stripe no longer has, e.g. deleted with its
+            // account, has no other.
+            let other = match stripe.active_subscription(&subscription.customer).await {
+                Ok(other) => other,
+                Err(error) if error.is_missing(Some("customer")) => None,
+                Err(error) => return Err(Failure(error.to_string())),
+            };
+            if let Some(other) = other {
+                tracing::warn!(ended = %subscription.id, active = %other.id, "A customer has another active subscription");
+                subscription = other;
+            }
+        }
         let until = subscription
             .period_end()
             .filter(|_| subscription.is_active())
-            .and_then(|end| chrono::DateTime::from_timestamp(end, 0))
-            .map(|end| end + Duration::days(1));
+            .and_then(|end| chrono::DateTime::from_timestamp(end, 0));
         self.accounts
-            .record_subscription(user.id, &subscription.customer, &subscription.id, until)
+            .record_subscription(
+                user.id,
+                &subscription.customer,
+                &subscription.id,
+                until,
+                Utc::now(),
+            )
             .await?;
         tracing::info!(user = user.id, subscription = %subscription.id, status = %subscription.status, "Updated a membership");
         Ok(())
@@ -4211,14 +4216,21 @@ mod tests {
                 "cus_1",
                 "sub_1",
                 Some(Utc::now() + Duration::days(30)),
+                Utc::now() - Duration::days(3),
             )
             .await?;
         accounts
-            .record_subscription(user.id, "cus_1", "sub_1", None)
+            .record_subscription(
+                user.id,
+                "cus_1",
+                "sub_1",
+                None,
+                Utc::now() - Duration::days(2),
+            )
             .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply.body.contains("Your membership has ended"),
+            reply.body.contains("Your membership ended on 20"),
             "{}",
             reply.body
         );
@@ -4696,6 +4708,8 @@ mod tests {
         subscription: std::sync::Mutex<serde_json::Value>,
         /// A second subscription of the same customer, `sub_2`, if set.
         other: std::sync::Mutex<serde_json::Value>,
+        /// Whether the customer `cus_1` is deleted, so it has no list.
+        customer_deleted: std::sync::atomic::AtomicBool,
         failing: std::sync::atomic::AtomicBool,
     }
 
@@ -4753,12 +4767,12 @@ mod tests {
                 .map(|subscription| subscription.clone())
                 .unwrap_or_default()
         };
-        if path == "/v1/subscriptions"
-            && uri
-                .query()
-                .unwrap_or_default()
-                .contains("customer=cus_gone")
-        {
+        let query = uri.query().unwrap_or_default();
+        let deleted = fake
+            .customer_deleted
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && query.contains("customer=cus_1");
+        if path == "/v1/subscriptions" && (deleted || query.contains("customer=cus_gone")) {
             let error = serde_json::json!({
                 "error": { "code": "resource_missing", "param": "customer", "message": "No such customer" },
             });
@@ -4994,7 +5008,7 @@ mod tests {
                 .user_by_id(user.id)
                 .await?
                 .ok_or("gone")?
-                .is_member(Utc::now())
+                .is_member(Utc::now() + accounts::MEMBERSHIP_GRACE)
         );
 
         // Deleting the account deletes the Stripe customer too.
@@ -5103,7 +5117,7 @@ mod tests {
             // Paid once, its customer since deleted in Stripe's dashboard.
             let until = Utc::now() - Duration::days(1);
             accounts
-                .record_subscription(user.id, customer, "sub_old", Some(until))
+                .record_subscription(user.id, customer, "sub_old", Some(until), until)
                 .await?;
         }
         let reply = site
@@ -5232,7 +5246,7 @@ mod tests {
         let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
         assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
         let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert!(!user.is_member(Utc::now()));
+        assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
         Ok(())
     }
 
@@ -5247,7 +5261,7 @@ mod tests {
             .ok_or("no user")?;
         let ended = Utc::now() - Duration::days(1);
         accounts
-            .record_subscription(user.id, "cus_gone", "sub_old", Some(ended))
+            .record_subscription(user.id, "cus_gone", "sub_old", Some(ended), ended)
             .await?;
         let reply = site
             .post(
@@ -5279,7 +5293,7 @@ mod tests {
             .ok_or("no user")?;
         let until = Utc::now() - Duration::days(1);
         accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(until))
+            .record_subscription(user.id, "cus_1", "sub_1", Some(until), until)
             .await?;
         let reply = site
             .post("/account/delete?lang=en", Some(&session), "confirm=yes")
@@ -5321,6 +5335,53 @@ mod tests {
             .await?
             .ok_or("no user")?;
         assert!(!user.is_member(Utc::now()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn turning_back_from_the_checkout_isnt_an_ended_membership() -> TestResult {
+        let (site, _fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        site.post(
+            "/membership/checkout?lang=en",
+            Some(&session),
+            "plan=monthly&withdrawal=yes",
+        )
+        .await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains("No membership yet"), "{}", reply.body);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_deleted_customers_ended_subscription_is_answered() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
+        let until = chrono::DateTime::from_timestamp(period_end, 0).ok_or("time")?;
+        accounts
+            .record_subscription(user.id, "cus_1", "sub_1", Some(until), Utc::now())
+            .await?;
+        fake.set_subscription(user.id, "canceled", period_end);
+        fake.customer_deleted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let payload =
+            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_1"}}}"#;
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
+
+        // Nor once the account is gone.
+        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert!(accounts.user_by_id(user.id).await?.is_none());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
         Ok(())
     }
 

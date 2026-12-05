@@ -25,6 +25,10 @@ pub const SESSION_LIFETIME: Duration = Duration::days(30);
 pub const INACTIVE_AFTER: Duration = Duration::days(730);
 /// The warning email goes this long before.
 pub const WARNING_AHEAD: Duration = Duration::days(30);
+/// The lessons stay open this long after the paid time, so that a renewal
+/// arriving late doesn't lock them. The paid time itself is stored and
+/// shown.
+pub const MEMBERSHIP_GRACE: Duration = Duration::days(1);
 /// When the site was last used is written at most this often, not on every
 /// page.
 const SEEN_EVERY: Duration = Duration::days(1);
@@ -74,11 +78,13 @@ pub struct User {
 }
 
 impl User {
+    /// Whether the membership is paid, or ended less than
+    /// [`MEMBERSHIP_GRACE`] ago.
     #[must_use]
     pub fn is_member(&self, now: DateTime<Utc>) -> bool {
         self.member_until
             .as_ref()
-            .is_some_and(|until| *until > timestamp(now))
+            .is_some_and(|until| *until > timestamp(now - MEMBERSHIP_GRACE))
     }
 }
 
@@ -271,7 +277,7 @@ impl Accounts {
              AND (member_until IS NULL OR member_until <= ?)",
         )
         .bind(timestamp(now - INACTIVE_AFTER + WARNING_AHEAD))
-        .bind(timestamp(now))
+        .bind(timestamp(now - MEMBERSHIP_GRACE))
         .fetch_all(&self.pool)
         .await?
         .iter()
@@ -298,7 +304,7 @@ impl Accounts {
         )
         .bind(timestamp(now - INACTIVE_AFTER))
         .bind(timestamp(now - WARNING_AHEAD))
-        .bind(timestamp(now))
+        .bind(timestamp(now - MEMBERSHIP_GRACE))
         .fetch_all(&self.pool)
         .await?
         .iter()
@@ -395,6 +401,7 @@ impl Accounts {
         customer: &str,
         subscription: &str,
         until: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
     ) -> Result<()> {
         match until {
             Some(until) => {
@@ -410,10 +417,14 @@ impl Accounts {
                 .await?;
             }
             None => {
+                // Ended now at the latest, the date kept, so the account
+                // page can say when.
                 sqlx::query(
-                    "UPDATE users SET member_until = NULL, stripe_subscription_id = NULL
+                    "UPDATE users SET member_until = MIN(member_until, ?),
+                     stripe_subscription_id = NULL
                      WHERE id = ? AND stripe_subscription_id = ?",
                 )
+                .bind(timestamp(now))
                 .bind(user_id)
                 .bind(subscription)
                 .execute(&self.pool)
@@ -715,7 +726,9 @@ mod tests {
             .await?;
         let user = accounts.user_by_email("a@b.fi").await?.ok_or("gone")?;
         assert!(user.is_member(time(17, 59)));
-        assert!(!user.is_member(time(18, 0)));
+        // A day's grace after the paid time.
+        assert!(user.is_member(time(17, 59) + MEMBERSHIP_GRACE));
+        assert!(!user.is_member(time(18, 0) + MEMBERSHIP_GRACE));
         Ok(())
     }
 
@@ -724,7 +737,7 @@ mod tests {
         let accounts = accounts().await?;
         let user = new_user(&accounts, "a@b.fi").await?;
         accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(time(18, 0)))
+            .record_subscription(user.id, "cus_1", "sub_1", Some(time(18, 0)), time(12, 0))
             .await?;
         let found = accounts
             .user_by_stripe_customer("cus_1")
@@ -735,7 +748,7 @@ mod tests {
 
         // An old subscription ending leaves the current one alone.
         accounts
-            .record_subscription(user.id, "cus_1", "sub_0", None)
+            .record_subscription(user.id, "cus_1", "sub_0", None, time(13, 0))
             .await?;
         assert!(
             accounts
@@ -745,10 +758,12 @@ mod tests {
                 .is_member(time(17, 0))
         );
         accounts
-            .record_subscription(user.id, "cus_1", "sub_1", None)
+            .record_subscription(user.id, "cus_1", "sub_1", None, time(14, 0))
             .await?;
         let ended = accounts.user_by_id(user.id).await?.ok_or("gone")?;
-        assert!(!ended.is_member(time(17, 0)));
+        // Ended when Stripe said so, the date kept.
+        assert_eq!(ended.member_until.as_deref(), Some("2026-11-24T14:00:00Z"));
+        assert!(!ended.is_member(time(14, 0) + MEMBERSHIP_GRACE));
         // The customer is kept, for receipts and joining again.
         assert_eq!(ended.stripe_customer_id.as_deref(), Some("cus_1"));
         Ok(())
