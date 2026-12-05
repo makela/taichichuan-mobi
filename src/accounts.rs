@@ -82,9 +82,16 @@ impl User {
     /// [`MEMBERSHIP_GRACE`] ago.
     #[must_use]
     pub fn is_member(&self, now: DateTime<Utc>) -> bool {
+        self.is_paid(now - MEMBERSHIP_GRACE)
+    }
+
+    /// Whether the membership is paid at `now`, without the grace: what the
+    /// account page shows, and whether joining again is offered.
+    #[must_use]
+    pub fn is_paid(&self, now: DateTime<Utc>) -> bool {
         self.member_until
             .as_ref()
-            .is_some_and(|until| *until > timestamp(now - MEMBERSHIP_GRACE))
+            .is_some_and(|until| *until > timestamp(now))
     }
 }
 

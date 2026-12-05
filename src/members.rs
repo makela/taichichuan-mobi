@@ -791,7 +791,7 @@ async fn account_page(
         return Ok(redirect("/login", visit.language));
     };
     let (language, t) = (visit.language, &visit.t);
-    let member = user.is_member(Utc::now());
+    let member = user.is_paid(Utc::now());
     let guest = members.is_guest(user);
     let membership = match (&user.member_until, member) {
         (Some(until), true) => t.member_until.replace("{date}", &date(until, language)),
@@ -1001,7 +1001,7 @@ async fn dev_membership(
     let until = match form.until.as_deref() {
         Some(DEV_ENDS_TOMORROW) => Some(now + Duration::days(1)),
         Some(DEV_ENDED_YESTERDAY) => Some(now - Duration::days(1)),
-        _ => (!user.is_member(now)).then(|| now + Duration::days(30)),
+        _ => (!user.is_paid(now)).then(|| now + Duration::days(30)),
     };
     members.accounts.set_member_until(user.id, until).await?;
     Ok(redirect("/account", visit.language))
@@ -1303,7 +1303,11 @@ async fn checkout(
         "yearly" => &prices.yearly,
         _ => return Ok(redirect("/account", language)),
     };
-    if members.is_member(user) || form.withdrawal.as_deref() != Some("yes") {
+    // Paid, without the grace: one whose membership just ended may join.
+    if user.is_paid(Utc::now())
+        || members.is_guest(user)
+        || form.withdrawal.as_deref() != Some("yes")
+    {
         return Ok(redirect("/account", language));
     }
     // One subscription per member: an active one is recorded instead of
@@ -5089,6 +5093,27 @@ mod tests {
                 .await?
                 .ok_or("gone")?
                 .is_member(Utc::now() + accounts::MEMBERSHIP_GRACE)
+        );
+        // Ended at once: the lessons stay open for the grace day, but the
+        // account page says it ended and offers joining again.
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Your membership ended on"),
+            "{}",
+            reply.body
+        );
+        assert!(reply.body.contains("Join for 25 €"));
+        let reply = site
+            .post(
+                "/membership/checkout?lang=en",
+                Some(&session),
+                "plan=yearly&withdrawal=yes",
+            )
+            .await?;
+        assert_ne!(
+            reply.location(),
+            "/account?lang=en",
+            "joining again is let through"
         );
 
         // Deleting the account deletes the Stripe customer too.
