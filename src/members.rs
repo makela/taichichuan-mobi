@@ -1159,15 +1159,22 @@ impl Members {
                 return;
             }
         }
-        if let Some(customer) = &user.stripe_customer_id {
-            let deleted = match &self.stripe {
-                Some(stripe) => stripe.delete_customer(customer).await,
-                None => Err("Stripe isn't set up".to_string()),
-            };
-            if let Err(error) = deleted {
-                tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
-                return;
+        match (&user.stripe_customer_id, &self.stripe) {
+            (Some(customer), Some(stripe)) => {
+                if let Err(error) = stripe.delete_customer(customer).await {
+                    tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
+                    return;
+                }
             }
+            // Without Stripe, e.g. once payments were turned off, the account
+            // still goes as promised, and its customer is left to delete by
+            // hand in Stripe's dashboard.
+            (Some(customer), None) => tracing::warn!(
+                user = user.id,
+                customer,
+                "Stripe isn't set up: delete this customer of an unused account in Stripe's dashboard"
+            ),
+            (None, _) => {}
         }
         match self.accounts.delete_unused(user.id, now).await {
             Ok(true) => tracing::info!(user = user.id, "Deleted an unused account"),
@@ -5571,7 +5578,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accounts_with_a_stripe_customer_wait_for_stripe_to_be_deleted() -> TestResult {
+    async fn deleting_a_stripe_customers_account_waits_for_stripe_unless_unused() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let accounts = &site.members.accounts;
@@ -5594,7 +5601,9 @@ mod tests {
         site.members
             .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
             .await?;
-        assert!(accounts.user_by_id(user.id).await?.is_some());
+        // Unused, it goes without Stripe, its customer left to delete by
+        // hand.
+        assert!(accounts.user_by_id(user.id).await?.is_none());
         Ok(())
     }
 
