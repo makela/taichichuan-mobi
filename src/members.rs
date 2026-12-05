@@ -1039,34 +1039,7 @@ impl Members {
             .await
             .map_err(|e| e.to_string())?
         {
-            let deletion = date(
-                &accounts::timestamp(now + accounts::WARNING_AHEAD),
-                user.language,
-            );
-            let login = format!("{}/login?lang={}", self.site_url, user.language.code());
-            let sent = match mail::inactivity_warning(
-                &self.from,
-                &user.email,
-                user.language,
-                &deletion,
-                &login,
-            ) {
-                Ok(message) => self.mailer.send(message).await,
-                Err(error) => Err(error),
-            };
-            match sent {
-                Ok(()) => match self.accounts.mark_warned(user.id, now).await {
-                    Ok(()) => {
-                        tracing::info!(user = user.id, "Warned an unused account of its deletion");
-                    }
-                    Err(error) => {
-                        tracing::error!(user = user.id, %error, "Failed to note an unused account warned");
-                    }
-                },
-                Err(error) => {
-                    tracing::error!(user = user.id, %error, "Failed to warn an unused account");
-                }
-            }
+            self.warn_unused(&user, now).await;
         }
         for user in self
             .accounts
@@ -1074,24 +1047,81 @@ impl Members {
             .await
             .map_err(|e| e.to_string())?
         {
-            if let Some(customer) = &user.stripe_customer_id {
-                let deleted = match &self.stripe {
-                    Some(stripe) => stripe.delete_customer(customer).await,
-                    None => Err("Stripe isn't set up".to_string()),
-                };
-                if let Err(error) = deleted {
-                    tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
-                    continue;
-                }
-            }
-            match self.accounts.delete_user(user.id).await {
-                Ok(()) => tracing::info!(user = user.id, "Deleted an unused account"),
-                Err(error) => {
-                    tracing::error!(user = user.id, %error, "Failed to delete an unused account");
-                }
-            }
+            self.delete_unused(&user, now).await;
         }
         Ok(())
+    }
+
+    /// Emails `user` that their unused account will be deleted. The first
+    /// try is noted, so that an address the warning can't reach doesn't
+    /// keep the account for good.
+    async fn warn_unused(&self, user: &User, now: chrono::DateTime<Utc>) {
+        if let Err(error) = self.accounts.mark_warning_tried(user.id, now).await {
+            tracing::error!(user = user.id, %error, "Failed to note a warning tried");
+            return;
+        }
+        let deletion = date(
+            &accounts::timestamp(now + accounts::WARNING_AHEAD),
+            user.language,
+        );
+        let login = format!("{}/login?lang={}", self.site_url, user.language.code());
+        let sent = match mail::inactivity_warning(
+            &self.from,
+            &user.email,
+            user.language,
+            &deletion,
+            &login,
+        ) {
+            Ok(message) => self.mailer.send(message).await,
+            Err(error) => Err(error),
+        };
+        match sent {
+            Ok(()) => match self.accounts.mark_warned(user.id, now).await {
+                Ok(()) => {
+                    tracing::info!(user = user.id, "Warned an unused account of its deletion");
+                }
+                Err(error) => {
+                    tracing::error!(user = user.id, %error, "Failed to note an unused account warned");
+                }
+            },
+            Err(error) => {
+                tracing::error!(user = user.id, %error, "Failed to warn an unused account");
+            }
+        }
+    }
+
+    /// Deletes `user`'s unused account and its Stripe customer, unless they
+    /// have come back since it was found: checked before the customer is
+    /// deleted, and again in the deleting statement.
+    async fn delete_unused(&self, user: &User, now: chrono::DateTime<Utc>) {
+        match self.accounts.is_due(user.id, now).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::error!(user = user.id, %error, "Failed to check an unused account");
+                return;
+            }
+        }
+        if let Some(customer) = &user.stripe_customer_id {
+            let deleted = match &self.stripe {
+                Some(stripe) => stripe.delete_customer(customer).await,
+                None => Err("Stripe isn't set up".to_string()),
+            };
+            if let Err(error) = deleted {
+                tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
+                return;
+            }
+        }
+        match self.accounts.delete_unused(user.id, now).await {
+            Ok(true) => tracing::info!(user = user.id, "Deleted an unused account"),
+            Ok(false) => tracing::info!(
+                user = user.id,
+                "An unused account came back before its deletion"
+            ),
+            Err(error) => {
+                tracing::error!(user = user.id, %error, "Failed to delete an unused account");
+            }
+        }
     }
 
     /// Fetches the subscription `id` from Stripe and updates its member. An

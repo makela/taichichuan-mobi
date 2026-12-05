@@ -99,6 +99,17 @@ fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<User> {
     })
 }
 
+/// The conditions of an unused account to delete, see `Accounts::to_delete`,
+/// its times bound by `Accounts::bind_due`. A macro, as queries are literal.
+macro_rules! due {
+    () => {
+        "last_seen_at < ?
+         AND (inactivity_warned_at <= ?
+             OR (inactivity_warned_at IS NULL AND inactivity_warning_tried_at <= ?))
+         AND (member_until IS NULL OR member_until <= ?)"
+    };
+}
+
 /// What an emailed link is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LinkKind {
@@ -219,7 +230,8 @@ impl Accounts {
         .execute(&mut *transaction)
         .await?;
         sqlx::query(
-            "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL WHERE email = ?",
+            "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL,
+             inactivity_warning_tried_at = NULL WHERE email = ?",
         )
         .bind(timestamp(now))
         .bind(&email)
@@ -280,7 +292,8 @@ impl Accounts {
         .transpose()?;
         if let Some(user) = &user {
             sqlx::query(
-                "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL
+                "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL,
+                 inactivity_warning_tried_at = NULL
                  WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
             )
             .bind(timestamp(now))
@@ -308,6 +321,19 @@ impl Accounts {
         .collect()
     }
 
+    /// Notes that the warning was tried, the first time only.
+    pub async fn mark_warning_tried(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
+        sqlx::query(
+            "UPDATE users SET inactivity_warning_tried_at = COALESCE(inactivity_warning_tried_at, ?)
+             WHERE id = ?",
+        )
+        .bind(timestamp(now))
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn mark_warned(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
         sqlx::query("UPDATE users SET inactivity_warned_at = ? WHERE id = ?")
             .bind(timestamp(now))
@@ -319,20 +345,61 @@ impl Accounts {
 
     /// The accounts to delete now: unused for [`INACTIVE_AFTER`], warned at
     /// least [`WARNING_AHEAD`] ago (so a warning sent late still gives its
-    /// full month), and without a paid membership.
+    /// full month), or if the warning couldn't be sent, first tried that
+    /// long ago, and without a paid membership.
     pub async fn to_delete(&self, now: DateTime<Utc>) -> Result<Vec<User>> {
-        sqlx::query(
-            "SELECT * FROM users WHERE last_seen_at < ? AND inactivity_warned_at <= ?
-             AND (member_until IS NULL OR member_until <= ?)",
+        Self::bind_due(
+            sqlx::query(concat!("SELECT * FROM users WHERE ", due!())),
+            now,
         )
-        .bind(timestamp(now - INACTIVE_AFTER))
-        .bind(timestamp(now - WARNING_AHEAD))
-        .bind(timestamp(now - MEMBERSHIP_GRACE))
         .fetch_all(&self.pool)
         .await?
         .iter()
         .map(user_from_row)
         .collect()
+    }
+
+    /// Whether the account is still to be deleted, as in `to_delete`: not
+    /// used again since.
+    pub async fn is_due(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+        let query = sqlx::query(concat!("SELECT * FROM users WHERE id = ? AND ", due!()));
+        let found = Self::bind_due(query.bind(user_id), now)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Deletes the unused account as `delete_user` does, if it is still to
+    /// be deleted, checked in the same statement, so that a login a moment
+    /// before keeps it. Whether it was deleted.
+    pub async fn delete_unused(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+        let mut transaction = self.pool.begin().await?;
+        let links = sqlx::query(concat!(
+            "DELETE FROM login_links WHERE email = (SELECT email FROM users WHERE id = ? AND ",
+            due!(),
+            ")"
+        ));
+        Self::bind_due(links.bind(user_id), now)
+            .execute(&mut *transaction)
+            .await?;
+        let user = sqlx::query(concat!("DELETE FROM users WHERE id = ? AND ", due!()));
+        let deleted = Self::bind_due(user.bind(user_id), now)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
+    /// Binds the times in `due!`.
+    fn bind_due(
+        query: sqlx::query::Query<'_, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+        now: DateTime<Utc>,
+    ) -> sqlx::query::Query<'_, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+        query
+            .bind(timestamp(now - INACTIVE_AFTER))
+            .bind(timestamp(now - WARNING_AHEAD))
+            .bind(timestamp(now - WARNING_AHEAD))
+            .bind(timestamp(now - MEMBERSHIP_GRACE))
     }
 
     /// For tests: as if `user_id` was last seen at `time`.
@@ -354,7 +421,6 @@ impl Accounts {
         Ok(())
     }
 
-    /// Deletes the account with its sessions and progress.
     /// Deletes the account, with its sessions and progress, and the links
     /// emailed to its address and not used yet.
     pub async fn delete_user(&self, user_id: i64) -> Result<()> {
@@ -506,6 +572,7 @@ impl Accounts {
                 "registered": user.try_get::<String, _>("created_at")?,
                 "last_seen": user.try_get::<Option<String>, _>("last_seen_at")?,
                 "warned_of_deletion": user.try_get::<Option<String>, _>("inactivity_warned_at")?,
+                "warning_of_deletion_first_tried": user.try_get::<Option<String>, _>("inactivity_warning_tried_at")?,
             },
             "membership": {
                 "paid_until": user.try_get::<Option<String>, _>("member_until")?,
@@ -825,6 +892,47 @@ mod tests {
             .await?;
         assert!(accounts.use_link(&login, later).await?.is_none());
         assert!(accounts.user_by_email("c@d.fi").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unused_accounts_go_though_their_warning_cant_be_sent() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let now = time(12, 0) + INACTIVE_AFTER;
+        accounts.set_last_seen(user.id, time(12, 0)).await?;
+        // Tried twice, sent never: the first try counts.
+        accounts
+            .mark_warning_tried(user.id, now - Duration::days(10))
+            .await?;
+        accounts.mark_warning_tried(user.id, now).await?;
+        assert_eq!(accounts.to_delete(now).await?.len(), 0);
+        let later = now - Duration::days(10) + WARNING_AHEAD;
+        assert_eq!(accounts.to_delete(later).await?.len(), 1);
+        assert!(accounts.is_due(user.id, later).await?);
+        assert!(accounts.delete_unused(user.id, later).await?);
+        assert!(accounts.user_by_id(user.id).await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unused_account_coming_back_isnt_deleted() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let now = time(12, 0) + INACTIVE_AFTER + WARNING_AHEAD;
+        accounts.set_last_seen(user.id, time(12, 0)).await?;
+        accounts
+            .mark_warned(user.id, time(12, 0) + INACTIVE_AFTER)
+            .await?;
+        assert!(accounts.is_due(user.id, now).await?);
+        // They log in between the sweep finding the account and deleting it.
+        let token = accounts
+            .new_link("a@b.fi", Language::En, LinkKind::Login, now)
+            .await?
+            .ok_or("no link")?;
+        accounts.use_link(&token, now).await?.ok_or("refused")?;
+        assert!(!accounts.delete_unused(user.id, now).await?);
+        assert!(accounts.user_by_id(user.id).await?.is_some());
         Ok(())
     }
 
