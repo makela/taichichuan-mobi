@@ -21,6 +21,7 @@
         contentDir = "/srv/course";
         guestsFile = "${pkgs.writeText "guests" "# Friends\nann@example.fi\n"}";
         skipPausesFile = "${pkgs.writeText "skip-pauses" "ann@example.fi slow-set\n"}";
+        adminEmail = "admin@example.test";
         # The local stand-in below, which logs the emails.
         smtp = {
           host = "127.0.0.1";

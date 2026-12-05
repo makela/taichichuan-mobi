@@ -1,6 +1,7 @@
 //! The login emails, and how they are sent: by SMTP, e.g. through the server's own mail server, or,
 //! without `SMTP_HOST`, only logged.
 
+use lettre::message::header::ContentType;
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -202,6 +203,22 @@ pub fn inactivity_warning(
 fn site_of(link: &str) -> &str {
     let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// A plain note to the site's admin about something to do by hand.
+pub fn admin_notice(
+    from: &Mailbox,
+    to: &Mailbox,
+    subject: &str,
+    body: &str,
+) -> Result<Message, String> {
+    Message::builder()
+        .from(from.clone())
+        .to(to.clone())
+        .subject(subject)
+        .header(ContentType::TEXT_PLAIN)
+        .body(body.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// An email as they all are: paragraphs, a button with its link, more

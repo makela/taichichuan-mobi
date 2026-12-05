@@ -60,6 +60,11 @@ pub struct Members {
     /// can't both start a checkout page to pay, nor write Stripe's older
     /// state over its newer.
     subscribing: tokio::sync::Mutex<()>,
+    /// Where notes about things to do by hand go, by `ADMIN_EMAIL`; none
+    /// without it.
+    admin: Option<Mailbox>,
+    /// When each note last went out, so that one stuck goes once a day.
+    notified: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Development only: the sets, by user id, in which skipping pauses is
     /// turned the other way than `skip_pauses` has it, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
@@ -68,7 +73,8 @@ pub struct Members {
 impl Members {
     /// The lessons from `content_dir`, with the database in `DATABASE_URL`
     /// and the emails sent as set by `MAIL_FROM` and the `SMTP_` variables;
-    /// without `SMTP_HOST` the emails are only logged.
+    /// without `SMTP_HOST` the emails are only logged. Notes about things
+    /// to do by hand go to `ADMIN_EMAIL`, if set.
     pub async fn from_env(content_dir: &Path, site_url: &str, dev: bool) -> Result<Self, String> {
         let course = load_course(content_dir)?;
         let setting = |name: &str| {
@@ -84,38 +90,7 @@ impl Members {
             .unwrap_or(mail::DEFAULT_FROM.to_string())
             .parse()
             .map_err(|error| format!("MAIL_FROM isn't an address: {error}"))?;
-        let mailer = match setting("SMTP_HOST") {
-            // Logged login links would let anyone reading the logs log in.
-            None if !dev => {
-                return Err("SMTP_HOST is needed outside development mode".into());
-            }
-            None => {
-                tracing::info!("SMTP_HOST isn't set: emails are only logged");
-                Mailer::Log
-            }
-            Some(host) => {
-                let encryption =
-                    Encryption::parse(&setting("SMTP_ENCRYPTION").unwrap_or("tls".into()))?;
-                let port = match setting("SMTP_PORT") {
-                    Some(port) => port
-                        .parse()
-                        .map_err(|_| format!("SMTP_PORT isn't a port: {port}"))?,
-                    None if encryption == Encryption::Tls => 465,
-                    None => 587,
-                };
-                let login = match (setting("SMTP_USER"), setting("SMTP_PASSWORD_FILE")) {
-                    (None, _) => None,
-                    (Some(_), None) => return Err("SMTP_USER needs SMTP_PASSWORD_FILE".into()),
-                    (Some(user), Some(file)) => {
-                        let password = std::fs::read_to_string(&file)
-                            .map_err(|error| format!("SMTP_PASSWORD_FILE {file}: {error}"))?;
-                        Some((user, password.trim().to_string()))
-                    }
-                };
-                tracing::info!(%host, port, ?encryption, "Sending emails by SMTP");
-                Mailer::smtp(&host, port, encryption, login).map_err(|error| error.to_string())?
-            }
-        };
+        let mailer = mailer_from(&setting, dev)?;
         let stripe = match setting("STRIPE_SECRET_KEY_FILE") {
             None => {
                 tracing::info!("STRIPE_SECRET_KEY_FILE isn't set: memberships can't be bought");
@@ -151,6 +126,16 @@ impl Members {
                 Some(stripe)
             }
         };
+        let admin = setting("ADMIN_EMAIL")
+            .map(|address| {
+                address
+                    .parse::<Mailbox>()
+                    .map_err(|error| format!("ADMIN_EMAIL isn't an address: {error}"))
+            })
+            .transpose()?;
+        if admin.is_none() {
+            tracing::info!("ADMIN_EMAIL isn't set: things to do by hand are only logged");
+        }
         let guests = guests_from(setting("GUESTS_FILE"))?;
         let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
         tracing::info!(guests = guests.len(), preview, "Guests read");
@@ -159,7 +144,9 @@ impl Members {
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             subscribing: tokio::sync::Mutex::new(()),
+            notified: std::sync::Mutex::default(),
             stripe,
+            admin,
             guests,
             preview,
             course,
@@ -947,20 +934,58 @@ async fn delete_account(
     if form.confirm.as_deref() != Some("yes") {
         return Ok(redirect("/account", visit.language));
     }
-    // Deleting the Stripe customer ends the membership's payments too;
-    // without Stripe set up, the account waits, lest they go on.
-    if let Some(customer) = &user.stripe_customer_id {
-        let Some(stripe) = &members.stripe else {
+    // Deleting the Stripe customer ends the membership's payments too.
+    match (&user.stripe_customer_id, &members.stripe) {
+        (Some(customer), Some(stripe)) => {
+            if let Err(error) = stripe.delete_customer(customer).await {
+                tracing::error!(user = user.id, %error, "Failed to delete a Stripe customer");
+                return Ok(Members::payment_unavailable(&visit));
+            }
+        }
+        // Without Stripe set up, a paid membership's account waits, lest
+        // the payments go on with no account; the admin is told.
+        (Some(customer), None) if user.is_paid(Utc::now()) => {
             tracing::error!(
                 user = user.id,
-                "Can't delete an account with a Stripe customer without Stripe set up"
+                customer,
+                "Can't delete a paying member's account without Stripe set up"
             );
-            return Ok(Members::payment_unavailable(&visit));
-        };
-        if let Err(error) = stripe.delete_customer(customer).await {
-            tracing::error!(user = user.id, %error, "Failed to delete a Stripe customer");
+            members
+                .notify_admin(
+                    &format!("paying {customer}"),
+                    "a paying member asks to delete their account",
+                    &format!(
+                        "The member {} asked to delete their account, but Stripe isn't set up \
+                         on the site, so their subscription can't be ended. Cancel it and \
+                         delete the customer {customer} in Stripe's dashboard; the account can \
+                         be deleted then.",
+                        user.id
+                    ),
+                )
+                .await;
             return Ok(Members::payment_unavailable(&visit));
         }
+        // An ended membership's goes, its customer left to delete by hand.
+        (Some(customer), None) => {
+            tracing::warn!(
+                user = user.id,
+                customer,
+                "Stripe isn't set up: delete this customer of a deleted account in Stripe's dashboard"
+            );
+            members
+                .notify_admin(
+                    &format!("customer {customer}"),
+                    "a Stripe customer to delete by hand",
+                    &format!(
+                        "The account {} was deleted at its member's request, but Stripe isn't \
+                         set up on the site, so its Stripe customer {customer} is left. Delete \
+                         it in Stripe's dashboard.",
+                        user.id
+                    ),
+                )
+                .await;
+        }
+        (None, _) => {}
     }
     members.accounts.delete_user(user.id).await?;
     tracing::info!(user = user.id, "Deleted an account");
@@ -1052,6 +1077,16 @@ impl Members {
                 Err(error @ stripe::StripeError::Refused { .. }) => {
                     if !refused {
                         tracing::error!(%error, "Stripe refused the prices: check STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY and the secret key");
+                        self.notify_admin(
+                            "prices refused",
+                            "memberships can't be bought",
+                            &format!(
+                                "Stripe refused the membership prices: {error}. Check the \
+                                 prices in Stripe's dashboard, and the site's settings \
+                                 monthlyPrice, yearlyPrice and the secret key."
+                            ),
+                        )
+                        .await;
                     }
                     refused = true;
                 }
@@ -1066,6 +1101,80 @@ impl Members {
 
 /// How often unused accounts are looked for.
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
+/// The mailer the `SMTP_` settings ask for; without `SMTP_HOST`, in
+/// development, one that only logs.
+fn mailer_from(setting: &impl Fn(&str) -> Option<String>, dev: bool) -> Result<Mailer, String> {
+    Ok(match setting("SMTP_HOST") {
+        // Logged login links would let anyone reading the logs log in.
+        None if !dev => {
+            return Err("SMTP_HOST is needed outside development mode".into());
+        }
+        None => {
+            tracing::info!("SMTP_HOST isn't set: emails are only logged");
+            Mailer::Log
+        }
+        Some(host) => {
+            let encryption =
+                Encryption::parse(&setting("SMTP_ENCRYPTION").unwrap_or("tls".into()))?;
+            let port = match setting("SMTP_PORT") {
+                Some(port) => port
+                    .parse()
+                    .map_err(|_| format!("SMTP_PORT isn't a port: {port}"))?,
+                None if encryption == Encryption::Tls => 465,
+                None => 587,
+            };
+            let login = match (setting("SMTP_USER"), setting("SMTP_PASSWORD_FILE")) {
+                (None, _) => None,
+                (Some(_), None) => return Err("SMTP_USER needs SMTP_PASSWORD_FILE".into()),
+                (Some(user), Some(file)) => {
+                    let password = std::fs::read_to_string(&file)
+                        .map_err(|error| format!("SMTP_PASSWORD_FILE {file}: {error}"))?;
+                    Some((user, password.trim().to_string()))
+                }
+            };
+            tracing::info!(%host, port, ?encryption, "Sending emails by SMTP");
+            Mailer::smtp(&host, port, encryption, login).map_err(|error| error.to_string())?
+        }
+    })
+}
+
+/// How often the same note goes to the admin at most.
+const NOTIFY_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
+
+impl Members {
+    /// Emails the admin, if `ADMIN_EMAIL` is set, about something to do by
+    /// hand; it's logged anyway where it happens. A note with the same
+    /// `key` goes at most once every [`NOTIFY_EVERY`], until a restart.
+    async fn notify_admin(&self, key: &str, subject: &str, body: &str) {
+        let Some(admin) = &self.admin else {
+            return;
+        };
+        {
+            let mut notified = self
+                .notified
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            notified.retain(|_, at| at.elapsed() < NOTIFY_EVERY);
+            if notified.contains_key(key) {
+                return;
+            }
+            notified.insert(key.to_string(), std::time::Instant::now());
+        }
+        let subject = format!("taichichuan.mobi: {subject}");
+        let body = format!(
+            "{body}\n\nThe server's log tells more.\n{}\n",
+            self.site_url
+        );
+        let sent = match mail::admin_notice(&self.from, admin, &subject, &body) {
+            Ok(message) => self.mailer.send(message).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = sent {
+            tracing::error!(%error, "Failed to email the admin");
+        }
+    }
+}
+
 /// How often expired login links and sessions are deleted.
 pub const PURGE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
 
@@ -1143,6 +1252,17 @@ impl Members {
             },
             Err(error) => {
                 tracing::error!(user = user.id, %error, "Failed to warn an unused account");
+                self.notify_admin(
+                    "warning not sent",
+                    "a deletion warning couldn't be sent",
+                    &format!(
+                        "The email warning the unused account {} of its deletion couldn't be \
+                         sent: {error}. It's tried again every day; the account is deleted a \
+                         month after the first try all the same.",
+                        user.id
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -1163,17 +1283,40 @@ impl Members {
             (Some(customer), Some(stripe)) => {
                 if let Err(error) = stripe.delete_customer(customer).await {
                     tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
+                    self.notify_admin(
+                        "unused account not deleted",
+                        "an unused account couldn't be deleted",
+                        &format!(
+                            "The unused account {} is due to be deleted, but deleting its Stripe \
+                             customer {customer} failed: {error}. It's tried again every day; \
+                             if this keeps coming, delete the customer in Stripe's dashboard.",
+                            user.id
+                        ),
+                    )
+                    .await;
                     return;
                 }
             }
             // Without Stripe, e.g. once payments were turned off, the account
             // still goes as promised, and its customer is left to delete by
             // hand in Stripe's dashboard.
-            (Some(customer), None) => tracing::warn!(
-                user = user.id,
-                customer,
-                "Stripe isn't set up: delete this customer of an unused account in Stripe's dashboard"
-            ),
+            (Some(customer), None) => {
+                tracing::warn!(
+                    user = user.id,
+                    customer,
+                    "Stripe isn't set up: delete this customer of an unused account in Stripe's dashboard"
+                );
+                self.notify_admin(
+                    &format!("customer {customer}"),
+                    "a Stripe customer to delete by hand",
+                    &format!(
+                        "The unused account {} was deleted, but Stripe isn't set up on the site, \
+                         so its Stripe customer {customer} is left. Delete it in Stripe's dashboard.",
+                        user.id
+                    ),
+                )
+                .await;
+            }
             (None, _) => {}
         }
         match self.accounts.delete_unused(user.id, now).await {
@@ -2876,6 +3019,8 @@ mod tests {
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             subscribing: tokio::sync::Mutex::new(()),
+            admin: Some("admin@example.test".parse()?),
+            notified: std::sync::Mutex::default(),
         }))
     }
 
@@ -5580,30 +5725,93 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_stripe_customers_account_waits_for_stripe_unless_unused() -> TestResult {
         let site = site(false).await?;
-        let session = site.register("ann@example.fi").await?;
+        let notes = |site: &Site| {
+            let outbox = site.outbox.clone();
+            async move {
+                outbox
+                    .messages()
+                    .await
+                    .into_iter()
+                    .filter(|(envelope, _)| {
+                        envelope
+                            .to()
+                            .iter()
+                            .any(|to| to.to_string() == "admin@example.test")
+                    })
+                    .map(|(_, raw)| raw.replace("=\r\n", ""))
+                    .collect::<Vec<_>>()
+            }
+        };
         let accounts = &site.members.accounts;
-        let user = accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        let until = Utc::now() - Duration::days(1);
+        let user = |email: &'static str| async move {
+            let user = accounts.user_by_email(email).await?;
+            user.ok_or_else(|| Box::<dyn std::error::Error>::from("no user"))
+        };
+
+        // Still paying: without Stripe, the payments couldn't be ended, so
+        // the account waits, and the admin is told.
+        let session = site.register("ann@example.fi").await?;
+        let ann = user("ann@example.fi").await?;
+        let until = Utc::now() + Duration::days(20);
         accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(until), until)
+            .record_subscription(ann.id, "cus_1", "sub_1", Some(until), Utc::now())
             .await?;
         let reply = site
             .post("/account/delete?lang=en", Some(&session), "confirm=yes")
             .await?;
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(accounts.user_by_id(user.id).await?.is_some());
+        assert!(accounts.user_by_id(ann.id).await?.is_some());
+        let sent = notes(&site).await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("Cancel it and delete the customer cus_1"),
+            "{}",
+            sent[0]
+        );
+        // Asked again, the note isn't sent again the same day.
+        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert_eq!(notes(&site).await.len(), 1);
 
+        // Ended: the account goes, its customer left to delete by hand.
+        let session = site.register("bob@example.fi").await?;
+        let bob = user("bob@example.fi").await?;
+        let ended = Utc::now() - Duration::days(1);
+        accounts
+            .record_subscription(bob.id, "cus_2", "sub_2", Some(ended), ended)
+            .await?;
+        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert!(accounts.user_by_id(bob.id).await?.is_none());
+        let sent = notes(&site).await;
+        assert_eq!(sent.len(), 2);
+        assert!(
+            sent[1].contains("its Stripe customer cus_2 is left"),
+            "{}",
+            sent[1]
+        );
+
+        // Unused, the sweep deletes it too, with the same note.
+        site.register("carl@example.fi").await?;
+        let carl = user("carl@example.fi").await?;
+        accounts
+            .record_subscription(carl.id, "cus_3", "sub_3", Some(ended), ended)
+            .await?;
         let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
         site.members.sweep_inactive(later).await?;
         site.members
             .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
             .await?;
-        // Unused, it goes without Stripe, its customer left to delete by
-        // hand.
-        assert!(accounts.user_by_id(user.id).await?.is_none());
+        assert!(accounts.user_by_id(carl.id).await?.is_none());
+        // Ann's too, her paid time long over.
+        let sent = notes(&site).await;
+        assert_eq!(sent.len(), 4);
+        assert!(
+            sent[2..]
+                .iter()
+                .any(|note| note.contains("unused account") && note.contains("cus_3 is left")),
+            "{sent:?}"
+        );
         Ok(())
     }
 

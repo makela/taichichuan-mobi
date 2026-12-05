@@ -23,6 +23,8 @@
 #       # register, before the launch.
 #       guestsFile = "/var/lib/secrets/taichichuan-mobi/guests";
 #       preview = true;
+#       # Notes about things to do by hand, e.g. in Stripe's dashboard.
+#       adminEmail = "timo@taichichuan.mobi";
 #     };
 #     test = {
 #       package = pkgs.callPackage /srv/taichichuan-mobi-test/nix/package.nix { };
@@ -141,6 +143,13 @@ let
           description = "Who the login emails are from (MAIL_FROM). The mail server must be allowed to send for its domain (SPF, DKIM).";
         };
 
+        adminEmail = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "timo@taichichuan.mobi";
+          description = "Where notes about things to do by hand go (ADMIN_EMAIL), e.g. a Stripe customer to delete in Stripe's dashboard; each at most once a day. Without it they are only logged.";
+        };
+
         smtp = {
           host = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
@@ -243,6 +252,9 @@ let
       }
       // lib.optionalAttrs (members && instance.smtp.user != null) {
         SMTP_USER = instance.smtp.user;
+      }
+      // lib.optionalAttrs (members && instance.adminEmail != null) {
+        ADMIN_EMAIL = instance.adminEmail;
       }
       // lib.optionalAttrs members {
         PREVIEW = if instance.preview then "true" else "false";
