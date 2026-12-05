@@ -4751,6 +4751,8 @@ mod tests {
         subscription: std::sync::Mutex<serde_json::Value>,
         /// A second subscription of the same customer, `sub_2`, if set.
         other: std::sync::Mutex<serde_json::Value>,
+        /// Whether every request is answered "too many requests".
+        rate_limited: std::sync::atomic::AtomicBool,
         /// Whether the customer `cus_1` is deleted, so it has no list.
         customer_deleted: std::sync::atomic::AtomicBool,
         failing: std::sync::atomic::AtomicBool,
@@ -4803,6 +4805,9 @@ mod tests {
         }
         if fake.failing.load(std::sync::atomic::Ordering::Relaxed) {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        if fake.rate_limited.load(std::sync::atomic::Ordering::Relaxed) {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
         }
         let get = |subscription: &std::sync::Mutex<serde_json::Value>| {
             subscription
@@ -5190,6 +5195,30 @@ mod tests {
                 .iter()
                 .any(|request| request.starts_with("DELETE /v1/customers/cus_gone_too"))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_site_starts_while_stripe_limits_requests() -> TestResult {
+        let fake = Arc::new(FakeStripe::default());
+        fake.rate_limited
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let api = Router::new()
+            .fallback(fake_stripe_api)
+            .with_state(fake.clone());
+        tokio::spawn(async move { axum::serve(listener, api).await });
+        let stripe = Stripe::connect(stripe::Settings {
+            api_url: format!("http://{address}"),
+            secret_key: "sk_test".to_string(),
+            webhook_secret: "whsec_test".to_string(),
+            monthly_price: "price_month".to_string(),
+            yearly_price: "price_year".to_string(),
+            automatic_tax: false,
+        })
+        .await?;
+        assert_eq!(stripe.prices(), None);
         Ok(())
     }
 

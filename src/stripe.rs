@@ -20,8 +20,9 @@ const WEBHOOK_TOLERANCE_SECONDS: i64 = 300;
 /// A failed request to Stripe.
 #[derive(Debug)]
 pub enum StripeError {
-    /// Stripe couldn't be reached, or failed on its side (5xx): worth
-    /// trying again later.
+    /// Stripe couldn't be reached, failed on its side (5xx), limited the
+    /// rate of requests (429) or timed out on a lock (409): worth trying
+    /// again later.
     Unreachable(String),
     /// Stripe refused the request (4xx), saying why.
     Refused {
@@ -308,7 +309,12 @@ impl Stripe {
         let body = response.text().await.map_err(unreachable)?;
         // Stripe's errors say what is wrong, without secrets.
         let text = format!("Stripe {path}: {status}: {body}");
-        if status.is_server_error() {
+        // Stripe failing on its side, limiting the rate of requests or timing
+        // out on a lock: worth trying again later.
+        let passing = status.is_server_error()
+            || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            || status == reqwest::StatusCode::CONFLICT;
+        if passing {
             return Err(StripeError::Unreachable(text));
         }
         if !status.is_success() {
