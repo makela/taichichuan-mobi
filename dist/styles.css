@@ -431,6 +431,11 @@ p.lesson-meta {
   gap: 0.5rem 0.75rem;
 }
 
+/* Development only: the buttons changing progress, under a lesson */
+.email-form.dev-tools {
+  margin-top: 2.5rem;
+}
+
 .email-form label {
   width: 100%;
 }

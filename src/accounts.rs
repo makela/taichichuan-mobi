@@ -492,6 +492,32 @@ impl Accounts {
         .await?;
         Ok(())
     }
+
+    /// Development only: forgets that `user_id` passed the lessons `slugs`.
+    pub async fn uncomplete(&self, user_id: i64, slugs: &[&str]) -> Result<()> {
+        for slug in slugs {
+            sqlx::query("DELETE FROM completed_lessons WHERE user_id = ? AND slug = ?")
+                .bind(user_id)
+                .bind(slug)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Development only: moves the times `user_id` passed lessons a day
+    /// back, as if a day had gone by.
+    pub async fn complete_a_day_earlier(&self, user_id: i64) -> Result<()> {
+        sqlx::query(
+            "UPDATE completed_lessons
+             SET completed_at = strftime('%Y-%m-%dT%H:%M:%SZ', completed_at, '-1 day')
+             WHERE user_id = ?",
+        )
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -726,6 +752,40 @@ mod tests {
         );
         assert!(accounts.completed(user.id).await?.is_empty());
         assert_eq!(accounts.completed(other.id).await?.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn development_unpasses_lessons_and_moves_passing_a_day_back() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let other = new_user(&accounts, "c@d.fi").await?;
+        for slug in ["preparation", "opening", "single-whip"] {
+            accounts.complete(user.id, slug, time(12, 0)).await?;
+        }
+        accounts.complete(other.id, "opening", time(12, 0)).await?;
+
+        accounts
+            .uncomplete(user.id, &["opening", "single-whip", "never-passed"])
+            .await?;
+        assert_eq!(
+            accounts.completed(user.id).await?,
+            HashSet::from(["preparation".to_string()])
+        );
+        assert_eq!(accounts.completed(other.id).await?.len(), 1);
+
+        let today = time(4, 0);
+        assert_eq!(accounts.completed_since(user.id, today).await?.len(), 1);
+        accounts.complete_a_day_earlier(user.id).await?;
+        assert!(accounts.completed_since(user.id, today).await?.is_empty());
+        assert_eq!(
+            accounts
+                .completed_since(user.id, today - Duration::days(1))
+                .await?
+                .len(),
+            1
+        );
+        assert_eq!(accounts.completed_since(other.id, today).await?.len(), 1);
         Ok(())
     }
 }
