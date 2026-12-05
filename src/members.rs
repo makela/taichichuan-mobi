@@ -54,6 +54,8 @@ pub struct Members {
     preview: bool,
     /// The sets in which pauses don't hold back these addresses' accounts.
     skip_pauses: HashMap<String, HashSet<String>>,
+    /// Login links being emailed in the background, see `send_link`.
+    sending: std::sync::atomic::AtomicUsize,
     /// Development only: the sets, by user id, in which skipping pauses is
     /// turned the other way than `skip_pauses` has it, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
@@ -151,6 +153,7 @@ impl Members {
         Ok(Self {
             skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
+            sending: std::sync::atomic::AtomicUsize::new(0),
             stripe,
             guests,
             preview,
@@ -572,8 +575,12 @@ async fn register(
     send_link(&members, query, &headers, LinkKind::Register, &form.email).await
 }
 
+/// Emails a link to log in or register, in the background: the page says
+/// the same at once whether there is an account or not and whatever the
+/// sending takes, so it doesn't tell who has one. A link that fails to go
+/// is forgotten, so that another can be asked at once.
 async fn send_link(
-    members: &Members,
+    members: &Arc<Members>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: &HeaderMap,
     kind: LinkKind,
@@ -607,24 +614,29 @@ async fn send_link(
             members.site_url,
             language.code()
         );
-        let sent = match mail::login_link(&members.from, &email, language, kind, &link) {
-            Ok(message) => members.mailer.send(message).await,
-            Err(error) => Err(error),
-        };
         if matches!(members.mailer, Mailer::Log) {
             // The email isn't sent in development, so the link is shown here.
             tracing::info!(%link, "Link in the email");
         }
-        if let Err(error) = sent {
-            tracing::error!(%error, ?kind, "Failed to send a login link");
-            members.accounts.forget_link(&token).await?;
-            return Ok((
-                StatusCode::SERVICE_UNAVAILABLE,
-                page_headers(),
-                email_page(&visit, kind, &email, Some(t.send_failed)),
-            )
-                .into_response());
-        }
+        let members = Arc::clone(members);
+        members
+            .sending
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        tokio::spawn(async move {
+            let sent = match mail::login_link(&members.from, &email, language, kind, &link) {
+                Ok(message) => members.mailer.send(message).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = sent {
+                tracing::error!(%error, ?kind, "Failed to send a login link");
+                if let Err(error) = members.accounts.forget_link(&token).await {
+                    tracing::error!(%error, "Failed to forget a login link not sent");
+                }
+            }
+            members
+                .sending
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
     }
     let (path, message) = match kind {
         LinkKind::Login => ("/login", t.link_sent_login),
@@ -2678,6 +2690,7 @@ mod tests {
             preview: false,
             skip_pauses: HashMap::new(),
             dev_skip_pauses: std::sync::Mutex::default(),
+            sending: std::sync::atomic::AtomicUsize::new(0),
         }))
     }
 
@@ -2770,8 +2783,21 @@ mod tests {
             self.request("POST", uri, session, Some(form)).await
         }
 
+        /// Waits for the emails being sent in the background.
+        async fn emails_sent(&self) {
+            while self
+                .members
+                .sending
+                .load(std::sync::atomic::Ordering::SeqCst)
+                > 0
+            {
+                tokio::task::yield_now().await;
+            }
+        }
+
         /// The secrets in the links of the emails sent so far.
         async fn sent_tokens(&self) -> Vec<String> {
+            self.emails_sent().await;
             self.outbox
                 .messages()
                 .await
@@ -3130,6 +3156,7 @@ mod tests {
                 .body
                 .contains("Linkki rekisteröitymisen viimeistelyyn on matkalla")
         );
+        site.emails_sent().await;
         let messages = site.outbox.messages().await;
         let (envelope, raw) = messages.first().ok_or("no email")?;
         assert_eq!(
@@ -3239,9 +3266,12 @@ mod tests {
                     "email=ann%40example.fi&terms=yes",
                 )
                 .await?;
-            assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
-            assert!(reply.body.contains("The email could not be sent."));
+            // The same page as when it goes, telling nothing.
+            assert_eq!(reply.status, StatusCode::OK);
+            assert!(reply.body.contains("Check your email"), "{}", reply.body);
+            site.emails_sent().await;
         }
+        assert_eq!(site.outbox.messages().await.len(), 2);
         Ok(())
     }
 
