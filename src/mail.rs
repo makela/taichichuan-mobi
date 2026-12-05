@@ -107,7 +107,7 @@ pub fn login_link(
         (Language::En, LinkKind::Login) => (
             "Your link to log in to taichichuan.mobi",
             "Hi!",
-            format!("You asked for a link to log in to the lessons at {site}. Here it is:"),
+            format!("You asked for a link to log in to the classes at {site}. Here it is:"),
             "Log in",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't ask for it, just ignore this email.",
@@ -115,7 +115,7 @@ pub fn login_link(
         (Language::En, LinkKind::Register) => (
             "Finish registering to taichichuan.mobi",
             "Hi!",
-            format!("Thank you for registering to the lessons at {site}! Finish with this link:"),
+            format!("Thank you for registering to the classes at {site}! Finish with this link:"),
             "Finish registering",
             format!("The link works once, within {minutes} minutes."),
             "If you didn't register, just ignore this email, and no account is made.",
@@ -281,7 +281,7 @@ mod tests {
         let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
         let link = "https://taichichuan.mobi/login/confirm?token=x";
         for (language, says) in [
-            (Language::En, "lessons at taichichuan.mobi."),
+            (Language::En, "classes at taichichuan.mobi."),
             (Language::Fi, "osoitteessa taichichuan.mobi."),
         ] {
             let message = login_link(&from, "ann@example.fi", language, LinkKind::Login, link)?;

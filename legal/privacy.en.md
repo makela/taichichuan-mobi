@@ -1,6 +1,6 @@
 Updated 1 December 2026
 
-This notice tells what personal data the Taiji-Timo lessons at
+This notice tells what personal data the Taiji-Timo classes at
 taichichuan.mobi handle, why, and what your rights are. The front page alone
 collects no personal data.
 
@@ -12,13 +12,13 @@ Email: timo@taichichuan.mobi
 ## What data, and why
 
 - **Account:** your email address, the language you chose, when you
-  registered, and when you last used the lessons. They are used to log you in by emailed links and to give you the
-  lessons. Basis: the contract between us (your account and these terms).
+  registered, and when you last used the classes. They are used to log you in by emailed links and to give you the
+  classes. Basis: the contract between us (your account and these terms).
 - **Guests:** if you were invited as a guest, your email address is on a list
   of guests, also before you register. It is used to let you register before
-  the launch and to give you the lessons free. Basis: legitimate interest.
-- **Progress:** which lessons you have passed, and when. It is used to open
-  the lessons in order. Basis: contract.
+  the launch and to give you the classes free. Basis: legitimate interest.
+- **Progress:** which classes you have passed, and when. It is used to open
+  the classes in order. Basis: contract.
 - **Membership:** until when your membership is paid, and the identifiers of
   your customer and subscription at Stripe. Basis: contract.
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only;

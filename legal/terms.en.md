@@ -1,6 +1,6 @@
 Updated 1 December 2026
 
-These terms apply to the online Tai Chi lessons of Taiji-Timo (business ID
+These terms apply to the online Tai Chi classes of Taiji-Timo (business ID
 2212553-3, Finland) at taichichuan.mobi. How personal data is handled is told
 in the [privacy notice](/privacy?lang=en).
 
@@ -8,13 +8,13 @@ in the [privacy notice](/privacy?lang=en).
 
 - You register with your email address and log in with links sent to it.
 - An account is for one person. Don't let others use your account.
-- The free lessons and practices are open to everyone registered.
-- Guests invited by Taiji-Timo get the members' lessons free, without a
+- The free classes and practices are open to everyone registered.
+- Guests invited by Taiji-Timo get the members' classes free, without a
   membership.
 
 ## Membership
 
-- A membership opens the members' lessons in order, the practices, and the
+- A membership opens the members' classes in order, the practices, and the
   following sets as you finish the earlier ones.
 - It is paid in advance, monthly or yearly, through Stripe, and renews
   automatically until you cancel it. The price is shown before you pay.
@@ -23,15 +23,15 @@ in the [privacy notice](/privacy?lang=en).
   have paid for. Periods already begun are not refunded, unless the law
   requires it.
 - **Right of withdrawal:** as a consumer you would usually have 14 days to
-  withdraw from a purchase. The membership opens the lessons at once, at your
+  withdraw from a purchase. The membership opens the classes at once, at your
   request: when joining, you agree to this and acknowledge that you then lose
   the right of withdrawal.
 - Price changes are told by email at least 30 days before they apply, and
   they apply from your next period. You can cancel before that.
 
-## The lessons are for you only
+## The classes are for you only
 
-- The lesson texts and videos are copyright of Taiji-Timo, and they are for
+- The class texts and videos are copyright of Taiji-Timo, and they are for
   your own practice only.
 - **Downloading, recording, copying or sharing the videos or texts, or sharing
   your account, is not allowed.** Breaking this may lead to your account being
@@ -40,13 +40,13 @@ in the [privacy notice](/privacy?lang=en).
 ## Practice safely
 
 Tai Chi is physical exercise. Practice within your own limits, and ask a
-doctor first if you have health problems or are unsure. The lessons do not
+doctor first if you have health problems or are unsure. The classes do not
 replace medical advice. You practice at your own risk, as far as the law
 allows.
 
 ## Changes and breaks
 
-The lessons are developed and can change. The service aims to be available at
+The classes are developed and can change. The service aims to be available at
 all times, but there may be breaks. Changes to these terms are told by email
 before they apply; if you don't accept them, you can cancel your membership and
 delete your account.

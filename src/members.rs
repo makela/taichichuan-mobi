@@ -2080,6 +2080,9 @@ async fn course_page(
                         }
                     }
                 }
+                p.private-class {
+                    (linked_markup(t.private_class, &[("class", &href("/", language), t.private_class_link)]))
+                }
             },
         ),
     )
@@ -3107,7 +3110,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains("The lessons are open only to invited guests for now.")
+                .contains("The classes are open only to invited guests for now.")
         );
 
         // Others are told the same as guests, but get no email.
@@ -3148,7 +3151,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains("You are a guest: all the lessons are open to you, free.")
+                .contains("You are a guest: all the classes are open to you, free.")
         );
         Ok(())
     }
@@ -3474,9 +3477,10 @@ mod tests {
     async fn visitors_see_the_lessons_but_must_log_in_to_open_them() -> TestResult {
         let site = site(false).await?;
         let reply = site.get("/lessons?lang=en", None).await?;
-        assert!(reply.body.contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 lessons</span></li>"#));
+        assert!(reply.body.contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
+        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains(r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the lessons."#));
+        assert!(reply.body.contains(r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#));
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
         // Locked, until they log in
@@ -3551,7 +3555,7 @@ mod tests {
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains("This lesson is for members."));
+        assert!(reply.body.contains("This class is for members."));
         assert!(!reply.body.contains("Hook the hand"));
         Ok(())
     }
@@ -3601,7 +3605,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/preparation?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("You have passed this lesson."));
+        assert!(reply.body.contains("You have passed this class."));
         assert!(
             reply
                 .body
@@ -3744,7 +3748,7 @@ mod tests {
                 Some(&session),
             )
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this lesson.</p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this class.</p>"#)));
         assert!(reply.body.contains(
             r#"Next: <a href="/lessons/slow-set/single-whip?lang=en" rel="next">Single Whip</a> →"#
         ));
@@ -3752,7 +3756,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this lesson.</p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this class.</p>"#)));
         assert!(!reply.body.contains(r#"class="quiz""#));
         // Answering again changes nothing.
         let reply = site
@@ -3800,7 +3804,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next lesson opens tomorrow.</span></p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens tomorrow.</span></p>"#)));
         assert!(
             reply
                 .body
@@ -4025,7 +4029,7 @@ mod tests {
         let reply = site.get("/lessons?lang=en", Some(&session)).await?;
         assert!(
             reply.body.contains(
-                "Slow Set</a><span class=\"lesson-meta\"> · 0 of 3 lessons passed</span>"
+                "Slow Set</a><span class=\"lesson-meta\"> · 0 of 3 classes passed</span>"
             )
         );
         assert!(reply.body.contains(r#"Fast Set</a><span class="lesson-meta"> · Opens when <a href="/lessons/slow-set?lang=en">Slow Set</a> is finished.</span>"#));
@@ -4069,7 +4073,7 @@ mod tests {
         );
         assert!(
             reply.body.contains(
-                "Fast Set</a><span class=\"lesson-meta\"> · 0 of 1 lessons passed</span>"
+                "Fast Set</a><span class=\"lesson-meta\"> · 0 of 1 classes passed</span>"
             )
         );
 
@@ -4499,7 +4503,7 @@ mod tests {
     async fn set_pages_link_back_to_the_lessons() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        for (language, link) in [("en", "Lessons"), ("fi", "Oppitunnit")] {
+        for (language, link) in [("en", "Classes"), ("fi", "Oppitunnit")] {
             let uri = format!("/lessons/practices?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(reply.body.contains(&format!(
@@ -4571,7 +4575,7 @@ mod tests {
         let reply = site.get("/lessons?lang=en", None).await?;
         assert!(
             reply.body.contains(
-                r#"<h2>Lessons</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
+                r#"<h2>Classes</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
             ),
             "{}",
             reply.body
@@ -5026,7 +5030,7 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"This lesson is for members. <a href="/account?lang=en#membership">Become a member</a>."#));
+        assert!(reply.body.contains(r#"This class is for members. <a href="/account?lang=en#membership">Become a member</a>."#));
 
         let reply = site
             .post(
