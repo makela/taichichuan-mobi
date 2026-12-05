@@ -1845,9 +1845,10 @@ async fn set_page(
         };
         let access = members.access(id, progress.as_ref());
         let (class, label, icon) = lesson_status(t, access);
-        let href = access
-            .is_open()
-            .then(|| set_href(set, Some(lesson), language));
+        // Locked lessons aren't linked, so that walking past them doesn't
+        // look possible, except in development, for their progress tools.
+        let linked = access.is_open() || (members.dev && progress.is_some());
+        let href = linked.then(|| set_href(set, Some(lesson), language));
         let rows = listing_rows(set, lesson, language);
         html! {
             li class=(class) {
@@ -3734,6 +3735,16 @@ mod tests {
             async move { site.post(&uri, Some(session), &form).await }
         };
         assert_eq!(status(whip).await?, StatusCode::FORBIDDEN);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"<a href="/lessons/slow-set/single-whip?lang=en">"#),
+            "{}",
+            reply.body
+        );
         let reply = site.get(whip, Some(&session)).await?;
         assert!(reply.body.contains("mark the set practiced up to here"));
         assert!(!reply.body.contains("mark not practiced"));
@@ -3828,6 +3839,14 @@ mod tests {
         let session = production.register("bob@example.fi").await?;
         let reply = production.get(whip, Some(&session)).await?;
         assert!(!reply.body.contains("Development"));
+        let reply = production
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(
+            !reply
+                .body
+                .contains(r#"href="/lessons/slow-set/single-whip"#)
+        );
         let reply = production
             .post(
                 "/lessons/slow-set/preparation/dev?lang=en",
