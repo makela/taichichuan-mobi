@@ -1139,10 +1139,16 @@ async fn welcome(
     };
     let session = welcome.ok().and_then(|Query(welcome)| welcome.session);
     if let (Some(stripe), Some(session)) = (&members.stripe, session) {
+        // On failure the page says the payment is being processed, and the
+        // webhook still updates the membership.
         match stripe.checkout_subscription(&session).await {
-            Ok(Some(subscription)) => members.sync_subscription(stripe, &subscription).await?,
+            Ok(Some(subscription)) => {
+                if let Err(Failure(error)) = members.sync_subscription(stripe, &subscription).await
+                {
+                    tracing::error!(%error, "Failed to update a membership after checkout");
+                }
+            }
             Ok(None) => {}
-            // The webhook still updates the membership.
             Err(error) => tracing::error!(%error, "Failed to look up a checkout"),
         }
     }
@@ -4519,6 +4525,10 @@ mod tests {
             ("GET", "/v1/checkout/sessions/cs_test_1") => {
                 serde_json::json!({ "subscription": "sub_1" })
             }
+            // A checkout whose subscription Stripe then fails to give.
+            ("GET", "/v1/checkout/sessions/cs_test_2") => {
+                serde_json::json!({ "subscription": "sub_unknown" })
+            }
             ("GET", "/v1/subscriptions/sub_1") => fake
                 .subscription
                 .lock()
@@ -4624,6 +4634,17 @@ mod tests {
         ] {
             assert!(checkout.contains(part), "{part} not in {checkout}");
         }
+
+        // Stripe failing to give the subscription bought still welcomes,
+        // the payment being processed.
+        let reply = site
+            .get(
+                "/membership/welcome?session=cs_test_2&lang=en",
+                Some(&session),
+            )
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert!(!reply.body.contains("Your membership is active"));
 
         // Back from paying, the membership starts without waiting for Stripe's webhook.
         let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
