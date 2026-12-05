@@ -1237,10 +1237,14 @@ pub struct Learner<'a> {
 /// time, so that practicing past midnight doesn't make it the next day.
 #[must_use]
 pub fn day_start(now: DateTime<Utc>) -> DateTime<Utc> {
-    let offset = finnish_offset(now);
-    let local = now.naive_utc() + offset;
+    let local = now.naive_utc() + finnish_offset(now);
     let day = (local - TimeDelta::hours(4)).date();
-    (day.and_hms_opt(4, 0, 0).unwrap_or(local) - offset).and_utc()
+    let start = day.and_hms_opt(4, 0, 0).unwrap_or(local);
+    // In UTC by the offset at the start itself, which differs from now's
+    // on the morning summer time ends. Read two hours before 4:00 local,
+    // the offset is that of the start, as the clocks change at 1:00 UTC.
+    let offset = finnish_offset((start - TimeDelta::hours(2)).and_utc());
+    (start - offset).and_utc()
 }
 
 /// How far Finnish time is ahead of UTC at `now`: three hours in summer
@@ -3046,7 +3050,12 @@ mod tests {
         assert_eq!(start("2026-03-29T00:30:00Z")?, "2026-03-28T02:00Z");
         assert_eq!(start("2026-03-29T01:30:00Z")?, "2026-03-29T01:00Z");
         assert_eq!(start("2026-10-25T00:30:00Z")?, "2026-10-24T01:00Z");
+        // After the change, but before 4:00 EET: still the day begun at
+        // 4:00 EEST on Saturday.
+        assert_eq!(start("2026-10-25T01:30:00Z")?, "2026-10-24T01:00Z");
         assert_eq!(start("2026-10-25T02:30:00Z")?, "2026-10-25T02:00Z");
+        assert_eq!(start("2026-03-29T00:59:00Z")?, "2026-03-28T02:00Z");
+        assert_eq!(start("2026-03-29T01:00:00Z")?, "2026-03-29T01:00Z");
         Ok(())
     }
 
