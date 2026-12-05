@@ -62,9 +62,11 @@
     machine.wait_for_open_port(3101)
 
     with subtest("site serves the page in both languages"):
-        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=en' | grep -q 'Online Tai Chi Teaching'")
-        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=fi' | grep -q 'Taijiopetusta'")
-        machine.succeed("curl -sf -H 'Accept-Language: fi' http://127.0.0.1:3100/ | grep -q '<html lang=\"fi\">'")
+        # grep reads the pages whole: with -q, it could stop at the match while
+        # curl is still writing, and fail curl with exit code 23.
+        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=en' | grep >/dev/null 'Online Tai Chi Teaching'")
+        machine.succeed("curl -sf 'http://127.0.0.1:3100/?lang=fi' | grep >/dev/null 'Taijiopetusta'")
+        machine.succeed("curl -sf -H 'Accept-Language: fi' http://127.0.0.1:3100/ | grep >/dev/null '<html lang=\"fi\">'")
 
     with subtest("security headers are sent"):
         headers = machine.succeed("curl -sfI http://127.0.0.1:3100/")
@@ -76,11 +78,11 @@
         page = machine.succeed("curl -sf http://127.0.0.1:3100/")
         styles = re.search(r'href="(/static/styles.css\?v=[0-9a-f]{16})"', page)
         assert styles is not None, page
-        machine.succeed(f"curl -sfI 'http://127.0.0.1:3100{styles.group(1)}' | grep -qi 'cache-control: public, max-age=31536000, immutable'")
-        machine.succeed("curl -sf http://127.0.0.1:3100/static/styles.css | grep -q 'max-width'")
+        machine.succeed(f"curl -sfI 'http://127.0.0.1:3100{styles.group(1)}' | grep -i >/dev/null 'cache-control: public, max-age=31536000, immutable'")
+        machine.succeed("curl -sf http://127.0.0.1:3100/static/styles.css | grep >/dev/null 'max-width'")
         # Saved first, as head would close a pipe before curl is done
         machine.succeed("curl -sf -o /tmp/font.woff2 http://127.0.0.1:3100/static/fonts/nunito-latin.woff2")
-        machine.succeed("head -c4 /tmp/font.woff2 | grep -q wOF2")
+        machine.succeed("head -c4 /tmp/font.woff2 | grep >/dev/null wOF2")
         machine.succeed("curl -sf -o /dev/null http://127.0.0.1:3100/favicon.ico")
         machine.succeed("test \"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/missing)\" = 404")
 
@@ -89,9 +91,9 @@
         machine.wait_for_open_port(2525)
         machine.wait_for_open_port(3103)
         members = "http://127.0.0.1:3103"
-        machine.succeed(f"curl -sf -m 60 '{members}/lessons?lang=en' | grep -q 'Slow Set'")
-        machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes' '{members}/register?lang=en' | grep -q 'on its way'")
-        machine.wait_until_succeeds("journalctl -u smtp-sink --no-pager -o cat | grep -q 'ann@example.fi'", timeout=60)
+        machine.succeed(f"curl -sf -m 60 '{members}/lessons?lang=en' | grep >/dev/null 'Slow Set'")
+        machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes' '{members}/register?lang=en' | grep >/dev/null 'on its way'")
+        machine.wait_until_succeeds("journalctl -u smtp-sink --no-pager -o cat | grep >/dev/null 'ann@example.fi'", timeout=60)
         mail = machine.succeed("journalctl -u smtp-sink --no-pager -o cat")
         # Undo quoted-printable line breaks and escapes.
         mail = mail.replace("=\n", "").replace("=3D", "=")
@@ -102,33 +104,33 @@
         cookie = re.search(r"(?im)^set-cookie: (session=[0-9a-f]{64});.*; Secure", reply)
         assert cookie is not None, reply
         session = cookie.group(1)
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep -q 'Stand still'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep -q 'not a real video'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep >/dev/null 'Stand still'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
         # Opening pauses, but Ann skips the slow set's pauses.
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep -q 'Hook the hand'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep -q 'You are a guest'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep >/dev/null 'You are a guest'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.
-        machine.fail(f"journalctl -b --no-pager -u taichichuan-mobi-members | grep -q {token.group(1)}")
+        machine.fail(f"journalctl -b --no-pager -u taichichuan-mobi-members | grep >/dev/null {token.group(1)}")
 
     with subtest("each instance has its own address"):
-        machine.succeed("curl -sf http://127.0.0.1:3100/ | grep -q 'https://www.taichichuan.mobi/?lang=en'")
+        machine.succeed("curl -sf http://127.0.0.1:3100/ | grep >/dev/null 'https://www.taichichuan.mobi/?lang=en'")
         test = machine.succeed("curl -sf http://127.0.0.1:3101/")
         assert "https://test.taichichuan.mobi/?lang=en" in test, test
         assert "www.taichichuan.mobi" not in test, test
 
     with subtest("a disabled instance does not run"):
         machine.fail("systemctl cat taichichuan-mobi-off.service")
-        machine.fail("ss -ltnH | grep -q ':3102 '")
+        machine.fail("ss -ltnH | grep >/dev/null ':3102 '")
 
     with subtest("instances only listen locally"):
-        machine.succeed("ss -ltnH | grep -q '127.0.0.1:3100 '")
-        machine.fail("ss -ltnH | grep -q '0.0.0.0:3100 '")
+        machine.succeed("ss -ltnH | grep >/dev/null '127.0.0.1:3100 '")
+        machine.fail("ss -ltnH | grep >/dev/null '0.0.0.0:3100 '")
 
     with subtest("services stop cleanly"):
         machine.succeed("systemctl stop taichichuan-mobi-test.service")
-        machine.succeed("journalctl -b --no-pager -u taichichuan-mobi-test.service | grep -q 'HTTP server stopped'")
+        machine.succeed("journalctl -b --no-pager -u taichichuan-mobi-test.service | grep >/dev/null 'HTTP server stopped'")
 
     with subtest("no sandbox violations"):
         machine.fail("journalctl -b --no-pager | grep -E 'type=1326|SIGSYS|Bad system call'")
