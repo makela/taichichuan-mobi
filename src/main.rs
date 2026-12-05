@@ -547,8 +547,8 @@ impl Translations {
                 quote_attribution: "Master Tung Chen Wei",
                 language_label: "Language",
                 who: "Who am I?",
-                bio: "My name is Timo, and {tai_chi} is my passion. I write {blog} about my own experiences with the art.",
-                blog_link: "a blog",
+                bio: "My name is Timo, and {tai_chi} is my passion. I write a {blog} about my own experiences with the art.",
+                blog_link: "blog",
                 tai_chi: "Tai Chi",
                 teachers: "{rami} is my teacher from {association}, and my master is {master}.",
                 rami_link: "Rami Salo",
@@ -557,12 +557,12 @@ impl Translations {
                 what: "What do I do?",
                 classes: "I offer private online classes to beginners and fellow Tung-style practitioners. My classes are flexible, and we can personalize them to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 price: "One class is one hour long. Classes are 30 € each or 100 € for a package of four.",
-                booking: "Send me {email} to schedule a free introductory session!",
-                email_link: "an email",
+                booking: "Send me an {email} to schedule a free introductory session!",
+                email_link: "email",
                 email_subject: "Interest in Tai Chi Classes",
                 profile_alt: "Timo practicing Tai Chi in a garden",
                 not_found_title: "Not Found",
-                not_found: "The page you are looking for does not exist. Try {front_page} instead.",
+                not_found: "The page you are looking for does not exist. Try the {front_page} instead.",
                 front_page_link: "front page",
                 business_id_label: "Business ID",
                 lessons_title: "Classes",
@@ -876,7 +876,7 @@ fn layout(
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
                     h1 { (t.site_title) }
-                    p.site-subtitle { (SITE_NAME) }
+                    p.site-subtitle { a href={ "/?lang=" (language.code()) } { (SITE_NAME) } }
                     figure.quote {
                         blockquote {
                             span.keep-together { (t.quote_first_line) }
