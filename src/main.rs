@@ -466,6 +466,9 @@ struct Translations {
     /// Under a lesson's first video, see `lessons::render_lesson_text`
     video_notice: &'static str,
     video_unsupported: &'static str,
+    /// In place of a video for visitors not logged in, see
+    /// `lessons::video_placeholder`
+    video_placeholder: &'static str,
     /// The toggle for the videos of a movement's earlier places in the form
     earlier_videos: &'static str,
     lesson_count: &'static str,
@@ -582,6 +585,7 @@ impl Translations {
                 server_error: "Please try again in a while.",
                 video_notice: "The videos are for your own practice only. Downloading or sharing them is against the terms of use.",
                 video_unsupported: "Your browser can't play this video.",
+                video_placeholder: "{login} or {register} to watch the video.",
                 earlier_videos: "Earlier in the form",
                 lesson_count: "{count} lessons",
                 practice_count: "{count} practices",
@@ -692,6 +696,7 @@ impl Translations {
                 server_error: "Yritä hetken päästä uudelleen.",
                 video_notice: "Videot ovat vain omaa harjoitteluasi varten. Niiden lataaminen tai jakaminen on käyttöehtojen vastaista.",
                 video_unsupported: "Selaimesi ei pysty toistamaan tätä videota.",
+                video_placeholder: "{login} tai {register} katsoaksesi videon.",
                 earlier_videos: "Aiemmin sarjassa",
                 lesson_count: "{count} oppituntia",
                 practice_count: "{count} harjoitetta",

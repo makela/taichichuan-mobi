@@ -157,7 +157,7 @@
 //! and practices are only in sets that require no other set.
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, TimeDelta, Utc};
-use maud::html;
+use maud::{PreEscaped, html};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -404,7 +404,8 @@ impl Set {
 /// `fi.md`, or a set's above its lessons, from `<set>/en.md` and `fi.md`.
 #[derive(Default)]
 struct Intro {
-    /// In English and in Finnish, with the videos and without them.
+    /// In English and in Finnish, with the videos and, for visitors not
+    /// logged in, with placeholders in their place.
     html: [String; 2],
     text_only: [String; 2],
     /// The directory of the text, which has its videos.
@@ -1748,7 +1749,8 @@ fn render_lesson_text(
     Ok((rendered.sections, rendered.names))
 }
 
-/// As `render_lesson_text`, leaving the videos out without `videos_url`.
+/// As `render_lesson_text`, without `videos_url` showing placeholders
+/// asking to log in in place of the videos.
 /// With `places`, the movements of a lesson teaching one at several places,
 /// videos of the places written one after another make a `VideoGroup`, see
 /// `place_of`.
@@ -1834,6 +1836,8 @@ fn render_text(
                 let player = video_player(&src, &caption, names.is_empty(), language);
                 out.push(Event::Html(player.into()));
             }
+        } else {
+            out.push(Event::Html(video_placeholder(&caption, language).into()));
         }
         names.push(name);
     }
@@ -1913,6 +1917,34 @@ fn check_video_name(name: &str) -> Result<(), String> {
         ))
     }
 }
+
+/// A video's place for visitors not logged in: a still box the size of the
+/// player, asking them to log in or register, with the video's caption.
+fn video_placeholder(caption: &str, language: Language) -> String {
+    let t = crate::Translations::for_language(language);
+    let login = format!("/login?lang={}", language.code());
+    let register = format!("/register?lang={}", language.code());
+    html! {
+        figure.lesson-video {
+            div.video-placeholder {
+                (PreEscaped(ICON_PLAY))
+                p {
+                    (crate::linked_markup(t.video_placeholder, &[
+                        ("login", login.as_str(), t.login_inline),
+                        ("register", register.as_str(), t.register_inline),
+                    ]))
+                }
+            }
+            @if !caption.is_empty() {
+                figcaption { (caption) }
+            }
+        }
+    }
+    .into_string()
+        + "\n"
+}
+
+const ICON_PLAY: &str = r#"<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 15v18l15-9z" fill="currentColor"/></svg>"#;
 
 /// A lesson's video player, with its caption and, under the first one, the
 /// notice on sharing.
@@ -3039,10 +3071,15 @@ mod tests {
         );
         assert!(html.contains("video-notice"), "{html}");
         let html = set.intro(Language::En, false);
-        assert_eq!(
-            html,
-            "<p>Start from <a href=\"/lessons/a/x?lang=en#movement-1\">x</a>.</p>\n"
+        assert!(
+            html.starts_with(
+                "<p>Start from <a href=\"/lessons/a/x?lang=en#movement-1\">x</a>.</p>\n"
+            ),
+            "{html}"
         );
+        assert!(html.contains("video-placeholder"), "{html}");
+        assert!(html.contains("<figcaption>Whole</figcaption>"), "{html}");
+        assert!(!html.contains("intro.mp4"), "{html}");
         assert!(
             set.intro(Language::Fi, true)
                 .contains("intro-fi.mp4?lang=fi")
@@ -3080,7 +3117,10 @@ mod tests {
             html.contains(r#"src="/lessons/videos/hello.mp4?lang=en""#),
             "{html}"
         );
-        assert_eq!(loaded.intro(Language::En, false), "<p>Welcome.</p>\n");
+        let html = loaded.intro(Language::En, false);
+        assert!(html.starts_with("<p>Welcome.</p>"), "{html}");
+        assert!(html.contains(r#"href="/login?lang=en""#), "{html}");
+        assert!(!html.contains("hello.mp4"), "{html}");
         assert_eq!(loaded.intro(Language::Fi, true), "<p>Tervetuloa.</p>\n");
         assert_eq!(loaded.video("hello.mp4"), Some(content.0.join("hello.mp4")));
         assert_eq!(loaded.video("en.md"), None);
