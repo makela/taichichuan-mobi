@@ -814,11 +814,13 @@ async fn account_page(
                 h2 #membership { (t.membership_title) }
                 p { (membership) }
                 @if let Some(stripe) = &members.stripe {
-                    @if member && user.stripe_customer_id.is_some() {
+                    // Also after the membership ended, for its receipts.
+                    @if user.stripe_customer_id.is_some() && user.member_until.is_some() {
                         form.email-form method="post" action=(href("/membership/manage", language)) {
                             button type="submit" { (t.manage_membership) }
                         }
-                    } @else if !member && !guest {
+                    }
+                    @if !member && !guest {
                         p { (t.membership_intro) }
                         @if let Some(prices) = stripe.prices() {
                         form.email-form method="post" action=(href("/membership/checkout", language)) {
@@ -948,7 +950,10 @@ async fn delete_account(
             );
             return Ok(Members::payment_unavailable(&visit));
         };
-        stripe.delete_customer(customer).await.map_err(Failure)?;
+        if let Err(error) = stripe.delete_customer(customer).await {
+            tracing::error!(user = user.id, %error, "Failed to delete a Stripe customer");
+            return Ok(Members::payment_unavailable(&visit));
+        }
     }
     members.accounts.delete_user(user.id).await?;
     tracing::info!(user = user.id, "Deleted an account");
@@ -1306,7 +1311,10 @@ async fn checkout(
     // be paid once this one is made.
     let started = match members.checkout_customer(stripe, user).await {
         Ok((_, Some(active))) => {
-            members.sync_subscription(stripe, &active.id).await?;
+            if let Err(Failure(error)) = members.sync_subscription(stripe, &active.id).await {
+                tracing::error!(%error, "Failed to record an active subscription");
+                return Ok(Members::payment_unavailable(&visit));
+            }
             return Ok(redirect("/account", language));
         }
         Ok((customer, None)) => match stripe.expire_open_checkouts(&customer).await {
@@ -5105,6 +5113,27 @@ mod tests {
         let ignored = r#"{"type":"invoice.paid","data":{"object":{"id":"in_1"}}}"#;
         let signature = stripe::sign("whsec_test", ignored.as_bytes(), Utc::now().timestamp());
         assert_eq!(webhook(&site, ignored, &signature).await?, StatusCode::OK);
+
+        // Deleting an account waits for Stripe, saying so.
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let ended = Utc::now() - Duration::days(1);
+        accounts
+            .record_subscription(user.id, "cus_1", "sub_1", Some(ended), ended)
+            .await?;
+        let reply = site
+            .post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            reply
+                .body
+                .contains("The payment service can't be reached right now.")
+        );
+        assert!(accounts.user_by_id(user.id).await?.is_some());
         Ok(())
     }
 
@@ -5431,6 +5460,29 @@ mod tests {
         .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(reply.body.contains("No membership yet"), "{}", reply.body);
+        assert!(!reply.body.contains("Manage membership and payments"));
+
+        // Once paid and ended, the portal stays at hand for the receipts,
+        // beside joining again.
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let ended = Utc::now() - Duration::days(3);
+        site.members
+            .accounts
+            .record_subscription(user.id, "cus_1", "sub_1", Some(ended), ended)
+            .await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Your membership ended on"),
+            "{}",
+            reply.body
+        );
+        assert!(reply.body.contains("Manage membership and payments"));
+        assert!(reply.body.contains("Join for 25 €"));
         Ok(())
     }
 
