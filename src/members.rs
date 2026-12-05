@@ -940,8 +940,16 @@ async fn delete_account(
     if form.confirm.as_deref() != Some("yes") {
         return Ok(redirect("/account", visit.language));
     }
-    // Deleting the Stripe customer ends the membership's payments too.
-    if let (Some(stripe), Some(customer)) = (&members.stripe, &user.stripe_customer_id) {
+    // Deleting the Stripe customer ends the membership's payments too;
+    // without Stripe set up, the account waits, lest they go on.
+    if let Some(customer) = &user.stripe_customer_id {
+        let Some(stripe) = &members.stripe else {
+            tracing::error!(
+                user = user.id,
+                "Can't delete an account with a Stripe customer without Stripe set up"
+            );
+            return Ok(Members::payment_unavailable(&visit));
+        };
         stripe.delete_customer(customer).await.map_err(Failure)?;
     }
     members.accounts.delete_user(user.id).await?;
@@ -1024,7 +1032,8 @@ impl Members {
     /// [`accounts::INACTIVE_AFTER`], and deletes those warned a month ago
     /// who haven't been back, as deleting on the account page does. Paid
     /// memberships are left alone. Run every [`SWEEP_EVERY`]; an email or
-    /// a deletion that fails is tried again the next time.
+    /// a deletion that fails is logged and tried again the next time, and
+    /// the others go on.
     pub async fn sweep_inactive(&self, now: chrono::DateTime<Utc>) -> Result<(), String> {
         for user in self
             .accounts
@@ -1048,13 +1057,14 @@ impl Members {
                 Err(error) => Err(error),
             };
             match sent {
-                Ok(()) => {
-                    self.accounts
-                        .mark_warned(user.id, now)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    tracing::info!(user = user.id, "Warned an unused account of its deletion");
-                }
+                Ok(()) => match self.accounts.mark_warned(user.id, now).await {
+                    Ok(()) => {
+                        tracing::info!(user = user.id, "Warned an unused account of its deletion");
+                    }
+                    Err(error) => {
+                        tracing::error!(user = user.id, %error, "Failed to note an unused account warned");
+                    }
+                },
                 Err(error) => {
                     tracing::error!(user = user.id, %error, "Failed to warn an unused account");
                 }
@@ -1066,17 +1076,22 @@ impl Members {
             .await
             .map_err(|e| e.to_string())?
         {
-            if let (Some(stripe), Some(customer)) = (&self.stripe, &user.stripe_customer_id)
-                && let Err(error) = stripe.delete_customer(customer).await
-            {
-                tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
-                continue;
+            if let Some(customer) = &user.stripe_customer_id {
+                let deleted = match &self.stripe {
+                    Some(stripe) => stripe.delete_customer(customer).await,
+                    None => Err("Stripe isn't set up".to_string()),
+                };
+                if let Err(error) = deleted {
+                    tracing::error!(user = user.id, %error, "Failed to delete an unused account's Stripe customer");
+                    continue;
+                }
             }
-            self.accounts
-                .delete_user(user.id)
-                .await
-                .map_err(|e| e.to_string())?;
-            tracing::info!(user = user.id, "Deleted an unused account");
+            match self.accounts.delete_user(user.id).await {
+                Ok(()) => tracing::info!(user = user.id, "Deleted an unused account"),
+                Err(error) => {
+                    tracing::error!(user = user.id, %error, "Failed to delete an unused account");
+                }
+            }
         }
         Ok(())
     }
@@ -1096,18 +1111,19 @@ impl Members {
                 subscription = other;
             }
         }
-        let user = match subscription.user_id() {
-            Some(user_id) => self.accounts.user_by_id(user_id).await?,
-            None => {
-                self.accounts
-                    .user_by_stripe_customer(&subscription.customer)
-                    .await?
-            }
-        };
+        // By the customer, stored before its checkout: the user id in the
+        // metadata could be a deleted account's, given to someone since.
+        let user = self
+            .accounts
+            .user_by_stripe_customer(&subscription.customer)
+            .await?;
         let Some(user) = user else {
             tracing::warn!(subscription = %subscription.id, "Subscription of no account");
             return Ok(());
         };
+        if subscription.user_id().is_some_and(|id| id != user.id) {
+            tracing::warn!(subscription = %subscription.id, user = user.id, "A subscription's customer and user id differ");
+        }
         // A day's grace, so that a renewal arriving late doesn't lock the lessons.
         let until = subscription
             .period_end()
@@ -5249,6 +5265,62 @@ mod tests {
                 .any(|request| request.starts_with("POST /v1/checkout/sessions ")
                     && request.contains("customer=cus_1"))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn accounts_with_a_stripe_customer_wait_for_stripe_to_be_deleted() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let until = Utc::now() - Duration::days(1);
+        accounts
+            .record_subscription(user.id, "cus_1", "sub_1", Some(until))
+            .await?;
+        let reply = site
+            .post("/account/delete?lang=en", Some(&session), "confirm=yes")
+            .await?;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(accounts.user_by_id(user.id).await?.is_some());
+
+        let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
+        site.members.sweep_inactive(later).await?;
+        site.members
+            .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
+            .await?;
+        assert!(accounts.user_by_id(user.id).await?.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn subscriptions_go_to_their_customers_account_not_a_user_id() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        // Ann has no customer cus_1: a subscription naming her id, as a
+        // deleted account's with the same id would, gives her nothing.
+        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
+        fake.set_subscription(user.id, "active", period_end);
+        let payload =
+            r#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_1"}}}"#;
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
+        let user = site
+            .members
+            .accounts
+            .user_by_id(user.id)
+            .await?
+            .ok_or("no user")?;
+        assert!(!user.is_member(Utc::now()));
         Ok(())
     }
 
