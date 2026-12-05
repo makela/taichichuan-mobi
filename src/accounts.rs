@@ -109,6 +109,16 @@ pub enum LinkKind {
     Register,
 }
 
+impl LinkKind {
+    /// As stored with the link.
+    fn code(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Register => "register",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Accounts {
     pool: SqlitePool,
@@ -142,8 +152,8 @@ impl Accounts {
         // no recent link and each send one.
         let token = new_token()?;
         let inserted = sqlx::query(
-            "INSERT INTO login_links (token_hash, email, language, created_at, expires_at)
-             SELECT ?, ?, ?, ?, ?
+            "INSERT INTO login_links (token_hash, email, language, created_at, expires_at, kind)
+             SELECT ?, ?, ?, ?, ?, ?
              WHERE NOT EXISTS
                  (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)",
         )
@@ -152,6 +162,7 @@ impl Accounts {
         .bind(language.code())
         .bind(timestamp(now))
         .bind(timestamp(now + LINK_LIFETIME))
+        .bind(kind.code())
         .bind(email)
         .bind(timestamp(now - LINK_INTERVAL))
         .execute(&self.pool)
@@ -169,13 +180,14 @@ impl Accounts {
         Ok(())
     }
 
-    /// Uses up the link with `token`, making the account if there is none.
-    /// None if the link is unknown, used or expired.
+    /// Uses up the link with `token`, a registration link making the account
+    /// if there is none. None if the link is unknown, used or expired, or a
+    /// login link to an account since deleted.
     pub async fn use_link(&self, token: &str, now: DateTime<Utc>) -> Result<Option<User>> {
         let mut transaction = self.pool.begin().await?;
         let Some(row) = sqlx::query(
             "DELETE FROM login_links WHERE token_hash = ? AND expires_at > ?
-             RETURNING email, language",
+             RETURNING email, language, kind",
         )
         .bind(hash(token))
         .bind(timestamp(now))
@@ -186,6 +198,17 @@ impl Accounts {
         };
         let email: String = row.try_get("email")?;
         let language: String = row.try_get("language")?;
+        let kind: String = row.try_get("kind")?;
+        if kind == LinkKind::Login.code() {
+            let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
+                .bind(&email)
+                .fetch_optional(&mut *transaction)
+                .await?;
+            if exists.is_none() {
+                transaction.commit().await?;
+                return Ok(None);
+            }
+        }
         sqlx::query(
             "INSERT INTO users (email, language, created_at) VALUES (?, ?, ?)
              ON CONFLICT (email) DO NOTHING",
@@ -332,12 +355,19 @@ impl Accounts {
     }
 
     /// Deletes the account with its sessions and progress.
+    /// Deletes the account, with its sessions and progress, and the links
+    /// emailed to its address and not used yet.
     pub async fn delete_user(&self, user_id: i64) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("DELETE FROM login_links WHERE email = (SELECT email FROM users WHERE id = ?)")
+            .bind(user_id)
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query("DELETE FROM users WHERE id = ?")
             .bind(user_id)
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await?;
-        Ok(())
+        transaction.commit().await
     }
 
     pub async fn user_by_id(&self, id: i64) -> Result<Option<User>> {
@@ -766,6 +796,35 @@ mod tests {
         assert!(!ended.is_member(time(14, 0) + MEMBERSHIP_GRACE));
         // The customer is kept, for receipts and joining again.
         assert_eq!(ended.stripe_customer_id.as_deref(), Some("cus_1"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_dont_bring_back_a_deleted_account() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let now = time(12, 0);
+        let login = accounts
+            .new_link("a@b.fi", Language::En, LinkKind::Login, now)
+            .await?
+            .ok_or("no link")?;
+        accounts.delete_user(user.id).await?;
+        assert!(accounts.use_link(&login, now).await?.is_none());
+        assert!(accounts.user_by_email("a@b.fi").await?.is_none());
+
+        // Nor does a login link left after the deletion somehow.
+        let user = new_user(&accounts, "c@d.fi").await?;
+        let later = now + LINK_INTERVAL;
+        let login = accounts
+            .new_link("c@d.fi", Language::En, LinkKind::Login, later)
+            .await?
+            .ok_or("no link")?;
+        sqlx::query("DELETE FROM users WHERE id = ?")
+            .bind(user.id)
+            .execute(&accounts.pool)
+            .await?;
+        assert!(accounts.use_link(&login, later).await?.is_none());
+        assert!(accounts.user_by_email("c@d.fi").await?.is_none());
         Ok(())
     }
 
