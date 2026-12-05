@@ -129,6 +129,16 @@ struct CheckoutSession {
     subscription: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct List<T> {
+    data: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct Id {
+    id: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Subscription {
     pub id: String,
@@ -336,14 +346,70 @@ impl Stripe {
         }
     }
 
-    /// A checkout page for a membership at `price`, returning its address.
-    /// `customer` is the user's Stripe customer from an earlier membership.
+    /// A new customer for the user `user_id`, returning its id.
+    pub async fn create_customer(&self, email: &str, user_id: i64) -> Result<String, StripeError> {
+        let customer: Id = self
+            .request(
+                reqwest::Method::POST,
+                "/v1/customers",
+                &[
+                    ("email", email.to_string()),
+                    ("metadata[user_id]", user_id.to_string()),
+                ],
+            )
+            .await?;
+        Ok(customer.id)
+    }
+
+    /// The customer's subscription giving access, if any: the one paid the
+    /// furthest, if there are several.
+    pub async fn active_subscription(
+        &self,
+        customer: &str,
+    ) -> Result<Option<Subscription>, StripeError> {
+        let list: List<Subscription> = self
+            .request(
+                reqwest::Method::GET,
+                &format!("/v1/subscriptions?customer={customer}&status=all&limit=100"),
+                &[],
+            )
+            .await?;
+        Ok(list
+            .data
+            .into_iter()
+            .filter(Subscription::is_active)
+            .max_by_key(Subscription::period_end))
+    }
+
+    /// Expires the customer's checkout pages still open, so that only the
+    /// one made next can be paid.
+    pub async fn expire_open_checkouts(&self, customer: &str) -> Result<(), StripeError> {
+        let open: List<Id> = self
+            .request(
+                reqwest::Method::GET,
+                &format!("/v1/checkout/sessions?customer={customer}&status=open&limit=100"),
+                &[],
+            )
+            .await?;
+        for session in open.data {
+            let _: serde_json::Value = self
+                .request(
+                    reqwest::Method::POST,
+                    &format!("/v1/checkout/sessions/{}/expire", session.id),
+                    &[],
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// A checkout page for `customer`'s membership at `price`, returning its
+    /// address.
     pub async fn checkout(
         &self,
         price: &Price,
         user_id: i64,
-        email: &str,
-        customer: Option<&str>,
+        customer: &str,
         language: Language,
         site_url: &str,
     ) -> Result<String, String> {
@@ -364,16 +430,9 @@ impl Stripe {
             ("locale", lang.to_string()),
             ("allow_promotion_codes", "true".to_string()),
         ];
-        match customer {
-            Some(customer) => {
-                form.push(("customer", customer.to_string()));
-                if self.automatic_tax {
-                    form.push(("customer_update[address]", "auto".to_string()));
-                }
-            }
-            None => form.push(("customer_email", email.to_string())),
-        }
+        form.push(("customer", customer.to_string()));
         if self.automatic_tax {
+            form.push(("customer_update[address]", "auto".to_string()));
             form.push(("automatic_tax[enabled]", "true".to_string()));
         }
         let session: UrlObject = self

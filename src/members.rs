@@ -1046,9 +1046,21 @@ impl Members {
         Ok(())
     }
 
-    /// Fetches the subscription `id` from Stripe and updates its member.
+    /// Fetches the subscription `id` from Stripe and updates its member. An
+    /// ended one ends the membership only if its customer has no other
+    /// active subscription, e.g. one paid in another tab.
     async fn sync_subscription(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
-        let subscription = stripe.subscription(id).await.map_err(Failure)?;
+        let mut subscription = stripe.subscription(id).await.map_err(Failure)?;
+        if !subscription.is_active() {
+            let other = stripe
+                .active_subscription(&subscription.customer)
+                .await
+                .map_err(|error| Failure(error.to_string()))?;
+            if let Some(other) = other {
+                tracing::warn!(ended = %subscription.id, active = %other.id, "A customer has another active subscription");
+                subscription = other;
+            }
+        }
         let user = match subscription.user_id() {
             Some(user_id) => self.accounts.user_by_id(user_id).await?,
             None => {
@@ -1072,6 +1084,62 @@ impl Members {
             .await?;
         tracing::info!(user = user.id, subscription = %subscription.id, status = %subscription.status, "Updated a membership");
         Ok(())
+    }
+
+    /// The user's Stripe customer, made now if they have none, or if theirs
+    /// is gone at Stripe; with its active subscription, if any.
+    async fn checkout_customer(
+        &self,
+        stripe: &Stripe,
+        user: &User,
+    ) -> Result<(String, Option<stripe::Subscription>), String> {
+        let mut known = user.stripe_customer_id.clone();
+        loop {
+            let customer = if let Some(customer) = known.take() {
+                customer
+            } else {
+                let created = stripe.create_customer(&user.email, user.id).await?;
+                self.keep_customer(stripe, user, created).await?
+            };
+            match stripe.active_subscription(&customer).await {
+                Ok(active) => return Ok((customer, active)),
+                Err(error)
+                    if error.is_missing(Some("customer"))
+                        && user.stripe_customer_id.as_deref() == Some(customer.as_str()) =>
+                {
+                    tracing::warn!(user = user.id, %customer, "The Stripe customer was gone: making a new one");
+                    self.accounts
+                        .forget_stripe_customer(user.id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    /// Stores the customer `created` for the user, unless another request
+    /// gave them one first: then that one is kept and `created` deleted.
+    async fn keep_customer(
+        &self,
+        stripe: &Stripe,
+        user: &User,
+        created: String,
+    ) -> Result<String, String> {
+        let stored = self
+            .accounts
+            .set_stripe_customer(user.id, &created)
+            .await
+            .map_err(|e| e.to_string())?;
+        match stored {
+            Some(stored) if stored != created => {
+                if let Err(error) = stripe.delete_customer(&created).await {
+                    tracing::error!(%error, customer = %created, "Failed to delete an extra Stripe customer");
+                }
+                Ok(stored)
+            }
+            _ => Ok(created),
+        }
     }
 
     /// A page saying the payment service can't be reached.
@@ -1129,17 +1197,25 @@ async fn checkout(
     if members.is_member(user) || form.withdrawal.as_deref() != Some("yes") {
         return Ok(redirect("/account", language));
     }
-    match stripe
-        .checkout(
-            price,
-            user.id,
-            &user.email,
-            user.stripe_customer_id.as_deref(),
-            language,
-            &members.site_url,
-        )
-        .await
-    {
+    // One subscription per member: an active one is recorded instead of
+    // buying another, and a checkout page left open in another tab can't
+    // be paid once this one is made.
+    let started = match members.checkout_customer(stripe, user).await {
+        Ok((_, Some(active))) => {
+            members.sync_subscription(stripe, &active.id).await?;
+            return Ok(redirect("/account", language));
+        }
+        Ok((customer, None)) => match stripe.expire_open_checkouts(&customer).await {
+            Ok(()) => {
+                stripe
+                    .checkout(price, user.id, &customer, language, &members.site_url)
+                    .await
+            }
+            Err(error) => Err(error.into()),
+        },
+        Err(error) => Err(error),
+    };
+    match started {
         Ok(url) => Ok(Redirect::to(&url).into_response()),
         Err(error) => {
             tracing::error!(%error, "Failed to start a checkout");
@@ -4502,6 +4578,8 @@ mod tests {
     struct FakeStripe {
         requests: std::sync::Mutex<Vec<String>>,
         subscription: std::sync::Mutex<serde_json::Value>,
+        /// A second subscription of the same customer, `sub_2`, if set.
+        other: std::sync::Mutex<serde_json::Value>,
         failing: std::sync::atomic::AtomicBool,
     }
 
@@ -4514,9 +4592,23 @@ mod tests {
         }
 
         fn set_subscription(&self, user_id: i64, status: &str, period_end: i64) {
-            if let Ok(mut subscription) = self.subscription.lock() {
+            Self::set(&self.subscription, "sub_1", user_id, status, period_end);
+        }
+
+        fn set_other(&self, user_id: i64, status: &str, period_end: i64) {
+            Self::set(&self.other, "sub_2", user_id, status, period_end);
+        }
+
+        fn set(
+            subscription: &std::sync::Mutex<serde_json::Value>,
+            id: &str,
+            user_id: i64,
+            status: &str,
+            period_end: i64,
+        ) {
+            if let Ok(mut subscription) = subscription.lock() {
                 *subscription = serde_json::json!({
-                    "id": "sub_1",
+                    "id": id,
                     "customer": "cus_1",
                     "status": status,
                     "metadata": { "user_id": user_id.to_string() },
@@ -4539,6 +4631,23 @@ mod tests {
         if fake.failing.load(std::sync::atomic::Ordering::Relaxed) {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+        let get = |subscription: &std::sync::Mutex<serde_json::Value>| {
+            subscription
+                .lock()
+                .map(|subscription| subscription.clone())
+                .unwrap_or_default()
+        };
+        if path == "/v1/subscriptions"
+            && uri
+                .query()
+                .unwrap_or_default()
+                .contains("customer=cus_gone")
+        {
+            let error = serde_json::json!({
+                "error": { "code": "resource_missing", "param": "customer", "message": "No such customer" },
+            });
+            return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
+        }
         let json = match (method.as_str(), path.as_str()) {
             ("GET", "/v1/prices/price_month") => serde_json::json!({
                 "id": "price_month", "unit_amount": 2500, "currency": "eur",
@@ -4558,11 +4667,19 @@ mod tests {
             ("GET", "/v1/checkout/sessions/cs_test_2") => {
                 serde_json::json!({ "subscription": "sub_unknown" })
             }
-            ("GET", "/v1/subscriptions/sub_1") => fake
-                .subscription
-                .lock()
-                .map(|subscription| subscription.clone())
-                .unwrap_or_default(),
+            ("GET", "/v1/subscriptions/sub_1") => get(&fake.subscription),
+            ("GET", "/v1/subscriptions/sub_2") => get(&fake.other),
+            ("GET", "/v1/subscriptions") => {
+                let all = [get(&fake.subscription), get(&fake.other)];
+                serde_json::json!({ "data": all.into_iter().filter(|s| !s.is_null()).collect::<Vec<_>>() })
+            }
+            ("POST", "/v1/customers") => serde_json::json!({ "id": "cus_1" }),
+            ("GET", "/v1/checkout/sessions") => {
+                serde_json::json!({ "data": [{ "id": "cs_open_1" }] })
+            }
+            ("POST", "/v1/checkout/sessions/cs_open_1/expire") => {
+                serde_json::json!({ "id": "cs_open_1", "status": "expired" })
+            }
             ("POST", "/v1/billing_portal/sessions") => {
                 serde_json::json!({ "url": "https://billing.stripe.test/portal" })
             }
@@ -4659,12 +4776,30 @@ mod tests {
         let checkout = fake
             .requests()
             .into_iter()
-            .find(|request| request.starts_with("POST /v1/checkout/sessions"))
+            .find(|request| request.starts_with("POST /v1/checkout/sessions "))
             .ok_or("no checkout")?;
+        let requests = fake.requests();
+        let customer = requests
+            .iter()
+            .find(|request| request.starts_with("POST /v1/customers "))
+            .ok_or("no customer made")?;
+        assert!(customer.contains("email=ann%40example.fi"), "{customer}");
+        assert!(
+            customer.contains(&format!("metadata%5Buser_id%5D={}", user.id)),
+            "{customer}"
+        );
+        // A checkout page left open in another tab can't be paid any more.
+        let expired = requests
+            .iter()
+            .position(|request| request.starts_with("POST /v1/checkout/sessions/cs_open_1/expire"));
+        let made = requests
+            .iter()
+            .position(|request| request.starts_with("POST /v1/checkout/sessions "));
+        assert!(expired.is_some() && expired < made, "{requests:?}");
         for part in [
             "mode=subscription",
             "line_items%5B0%5D%5Bprice%5D=price_month",
-            "customer_email=ann%40example.fi",
+            "customer=cus_1",
             &format!("subscription_data%5Bmetadata%5D%5Buser_id%5D={}", user.id),
             "success_url=https%3A%2F%2Fexample.test%2Fmembership%2Fwelcome%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D%26lang%3Den",
             "locale=en",
@@ -4926,6 +5061,94 @@ mod tests {
         .await;
         let error = connected.err().ok_or("connected")?;
         assert!(error.contains("price_mistyped"), "{error}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_member_has_one_subscription_at_a_time() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let join = "plan=monthly&withdrawal=yes";
+        site.post("/membership/checkout?lang=en", Some(&session), join)
+            .await?;
+
+        // Paid in one tab, the site not told yet: joining again in another
+        // records that subscription instead of selling a second.
+        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
+        fake.set_subscription(user.id, "active", period_end);
+        let checkouts = |fake: &FakeStripe| {
+            fake.requests()
+                .iter()
+                .filter(|request| request.starts_with("POST /v1/checkout/sessions "))
+                .count()
+        };
+        assert_eq!(checkouts(&fake), 1);
+        let reply = site
+            .post("/membership/checkout?lang=en", Some(&session), join)
+            .await?;
+        assert_eq!(reply.location(), "/account?lang=en");
+        assert_eq!(checkouts(&fake), 1);
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Membership paid until"),
+            "{}",
+            reply.body
+        );
+
+        // With two subscriptions after all, the one ending keeps the
+        // membership on the other.
+        fake.set_other(user.id, "active", period_end);
+        fake.set_subscription(user.id, "canceled", period_end);
+        let payload =
+            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_1"}}}"#;
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert!(user.is_member(Utc::now()));
+        fake.set_other(user.id, "canceled", period_end);
+        let payload =
+            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_2"}}}"#;
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert!(!user.is_member(Utc::now()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn joining_again_replaces_a_stripe_customer_since_deleted() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let ended = Utc::now() - Duration::days(1);
+        accounts
+            .record_subscription(user.id, "cus_gone", "sub_old", Some(ended))
+            .await?;
+        let reply = site
+            .post(
+                "/membership/checkout?lang=en",
+                Some(&session),
+                "plan=monthly&withdrawal=yes",
+            )
+            .await?;
+        assert_eq!(reply.location(), "https://checkout.stripe.test/pay");
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert_eq!(user.stripe_customer_id.as_deref(), Some("cus_1"));
+        assert!(
+            fake.requests()
+                .iter()
+                .any(|request| request.starts_with("POST /v1/checkout/sessions ")
+                    && request.contains("customer=cus_1"))
+        );
         Ok(())
     }
 

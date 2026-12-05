@@ -358,6 +358,38 @@ impl Accounts {
             .transpose()
     }
 
+    /// Gives the user the Stripe `customer` unless they have one already,
+    /// returning the one they have now.
+    pub async fn set_stripe_customer(
+        &self,
+        user_id: i64,
+        customer: &str,
+    ) -> Result<Option<String>> {
+        sqlx::query(
+            "UPDATE users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL",
+        )
+        .bind(customer)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        sqlx::query_scalar("SELECT stripe_customer_id FROM users WHERE id = ?")
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map(Option::flatten)
+    }
+
+    /// Forgets the user's Stripe customer, e.g. one deleted at Stripe.
+    pub async fn forget_stripe_customer(&self, user_id: i64) -> Result<()> {
+        sqlx::query(
+            "UPDATE users SET stripe_customer_id = NULL, stripe_subscription_id = NULL WHERE id = ?",
+        )
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Records the user's Stripe subscription: an active one makes them a
     /// member `until`, and an ended one ends the membership if it was the
     /// subscription that paid for it.
