@@ -487,7 +487,7 @@ impl Stripe {
 
     /// The customer portal, where members change or cancel their membership
     /// and see their receipts, returning its address.
-    pub async fn portal(&self, customer: &str, return_url: &str) -> Result<String, String> {
+    pub async fn portal(&self, customer: &str, return_url: &str) -> Result<String, StripeError> {
         let session: UrlObject = self
             .request(
                 reqwest::Method::POST,

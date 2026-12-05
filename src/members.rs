@@ -1137,10 +1137,19 @@ impl Members {
         }
         match self.accounts.delete_unused(user.id, now).await {
             Ok(true) => tracing::info!(user = user.id, "Deleted an unused account"),
-            Ok(false) => tracing::info!(
-                user = user.id,
-                "An unused account came back before its deletion"
-            ),
+            Ok(false) => {
+                tracing::info!(
+                    user = user.id,
+                    "An unused account came back before its deletion"
+                );
+                // Its Stripe customer may be deleted already: the account
+                // goes on without it, as one that never paid.
+                if user.stripe_customer_id.is_some()
+                    && let Err(error) = self.accounts.forget_stripe_customer(user.id).await
+                {
+                    tracing::error!(user = user.id, %error, "Failed to forget a deleted Stripe customer");
+                }
+            }
             Err(error) => {
                 tracing::error!(user = user.id, %error, "Failed to delete an unused account");
             }
@@ -1412,6 +1421,13 @@ async fn manage_membership(
     let return_url = format!("{}{}", members.site_url, href("/account", language));
     match stripe.portal(customer, &return_url).await {
         Ok(url) => Ok(Redirect::to(&url).into_response()),
+        // Deleted at Stripe, e.g. in its dashboard: there's nothing to
+        // manage, and the account can join again with a new customer.
+        Err(error) if error.is_missing(Some("customer")) => {
+            tracing::warn!(user = user.id, "The Stripe customer to manage was gone");
+            members.accounts.forget_stripe_customer(user.id).await?;
+            Ok(redirect("/account", language))
+        }
         Err(error) => {
             tracing::error!(%error, "Failed to open the customer portal");
             Ok(Members::payment_unavailable(&visit))
@@ -4852,7 +4868,14 @@ mod tests {
             .customer_deleted
             .load(std::sync::atomic::Ordering::Relaxed)
             && query.contains("customer=cus_1");
-        if path == "/v1/subscriptions" && (deleted || query.contains("customer=cus_gone")) {
+        let deleted = deleted
+            || fake
+                .customer_deleted
+                .load(std::sync::atomic::Ordering::Relaxed)
+                && body.contains("customer=cus_1");
+        if (path == "/v1/subscriptions" || path == "/v1/billing_portal/sessions")
+            && (deleted || query.contains("customer=cus_gone"))
+        {
             let error = serde_json::json!({
                 "error": { "code": "resource_missing", "param": "customer", "message": "No such customer" },
             });
@@ -5554,6 +5577,19 @@ mod tests {
         assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
         let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
         assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
+
+        // Managing it forgets the customer, instead of failing for good.
+        let reply = site
+            .post("/membership/manage?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.location(), "/account?lang=en");
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert_eq!(user.stripe_customer_id, None);
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("Manage membership and payments"));
+        accounts
+            .record_subscription(user.id, "cus_1", "sub_1", Some(until), Utc::now())
+            .await?;
 
         // Nor once the account is gone.
         site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
