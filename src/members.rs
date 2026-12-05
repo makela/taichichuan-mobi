@@ -2333,12 +2333,7 @@ fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Lang
                     "Development: mark practiced today"
                 }
             }
-            @if access == Access::Done {
-                (button(DEV_UNPASS, "Development: mark not practiced"))
-            }
-            (button(DEV_PASS_TO_HERE, "Development: mark the set practiced up to here"))
-            (button(DEV_PASS_SET, "Development: mark the whole set practiced"))
-            (button(DEV_UNPASS_REST, "Development: mark this and the rest not practiced"))
+            (button(DEV_START_HERE, "Development: start the set here"))
             (button(DEV_NEXT_DAY, "Development: pretend it's tomorrow"))
         }
     }
@@ -2350,10 +2345,9 @@ struct DevProgressForm {
     action: String,
 }
 
-const DEV_UNPASS: &str = "unpass";
-const DEV_PASS_TO_HERE: &str = "pass-to-here";
-const DEV_PASS_SET: &str = "pass-set";
-const DEV_UNPASS_REST: &str = "unpass-rest";
+/// The lessons before this one practiced, this and the rest not: where a
+/// student reaching it would be.
+const DEV_START_HERE: &str = "start-here";
 const DEV_NEXT_DAY: &str = "next-day";
 
 /// Development only: changes the progress in a lesson's set, to try a far
@@ -2385,10 +2379,10 @@ async fn dev_progress(
             .collect()
     };
     let (to_pass, to_unpass) = match form.action.as_str() {
-        DEV_UNPASS => (vec![], vec![lesson.key.clone()]),
-        DEV_PASS_TO_HERE => (keys(&set.lessons[..=id.lesson]), vec![]),
-        DEV_PASS_SET => (keys(&set.lessons), vec![]),
-        DEV_UNPASS_REST => (vec![], keys(&set.lessons[id.lesson..])),
+        DEV_START_HERE => (
+            keys(&set.lessons[..id.lesson]),
+            keys(&set.lessons[id.lesson..]),
+        ),
         DEV_NEXT_DAY => {
             members.accounts.complete_a_day_earlier(user.id).await?;
             (vec![], vec![])
@@ -4259,25 +4253,25 @@ mod tests {
             reply.body
         );
         let reply = site.get(whip, Some(&session)).await?;
-        assert!(reply.body.contains("mark the set practiced up to here"));
-        assert!(!reply.body.contains("mark not practiced"));
+        assert!(reply.body.contains("start the set here"));
 
-        let reply = dev("single-whip", DEV_PASS_TO_HERE).await?;
+        // Starting at a lesson opens it, the earlier ones passed.
+        let reply = dev("single-whip", DEV_START_HERE).await?;
         assert_eq!(reply.location(), whip);
-        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
-        let reply = site.get(whip, Some(&session)).await?;
-        assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains("mark not practiced"));
+        let completed = site.members.accounts.completed(user.id).await?;
+        assert_eq!(completed.len(), 2);
+        assert!(!completed.contains("slow-set/single-whip"));
+        assert_eq!(status(whip).await?, StatusCode::OK);
 
-        dev("opening", DEV_UNPASS_REST).await?;
+        // Starting at an earlier one undoes the later ones.
+        dev("opening", DEV_START_HERE).await?;
         assert_eq!(
             site.members.accounts.completed(user.id).await?,
             HashSet::from(["slow-set/preparation".to_string()])
         );
-        dev("opening", DEV_PASS_SET).await?;
-        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
-        dev("single-whip", DEV_UNPASS).await?;
-        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        // And at the first, the whole set.
+        dev("preparation", DEV_START_HERE).await?;
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 0);
 
         let reply = dev("opening", "nonsense").await?;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST);
@@ -4417,7 +4411,7 @@ mod tests {
             .post(
                 "/lessons/slow-set/preparation/dev?lang=en",
                 Some(&session),
-                "action=pass-set",
+                "action=start-here",
             )
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
