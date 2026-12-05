@@ -62,6 +62,8 @@ impl std::fmt::Display for StripeError {
     }
 }
 
+impl std::error::Error for StripeError {}
+
 impl From<StripeError> for String {
     fn from(error: StripeError) -> Self {
         error.to_string()
@@ -202,10 +204,19 @@ pub struct Stripe {
     api_url: String,
     secret_key: String,
     webhook_secret: String,
-    pub monthly: Price,
-    pub yearly: Price,
+    monthly_price: String,
+    yearly_price: String,
+    /// Fetched from Stripe; None while it couldn't be reached.
+    prices: std::sync::RwLock<Option<Prices>>,
     /// Whether Stripe Tax adds VAT by the customer's address.
     automatic_tax: bool,
+}
+
+/// The memberships' prices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prices {
+    pub monthly: Price,
+    pub yearly: Price,
 }
 
 /// What `Stripe::connect` needs to know.
@@ -219,29 +230,51 @@ pub struct Settings {
 }
 
 impl Stripe {
-    /// Connects to Stripe and fetches the prices, so a wrong key or price
-    /// stops the server at start-up.
+    /// Connects to Stripe and fetches the prices, so that a wrong key or
+    /// price, which Stripe refuses, stops the server at start-up. If Stripe
+    /// can't be reached, the server starts without the prices, and
+    /// `fetch_prices` tries again later.
     pub async fn connect(settings: Settings) -> Result<Self, String> {
-        let mut stripe = Self {
+        let stripe = Self {
             http: http_client()?,
             api_url: settings.api_url.trim_end_matches('/').to_string(),
             secret_key: settings.secret_key,
             webhook_secret: settings.webhook_secret,
-            monthly: Price {
-                id: settings.monthly_price,
-                amount: 0,
-                currency: String::new(),
-            },
-            yearly: Price {
-                id: settings.yearly_price,
-                amount: 0,
-                currency: String::new(),
-            },
+            monthly_price: settings.monthly_price,
+            yearly_price: settings.yearly_price,
+            prices: std::sync::RwLock::new(None),
             automatic_tax: settings.automatic_tax,
         };
-        stripe.monthly = stripe.price(&stripe.monthly.id).await?;
-        stripe.yearly = stripe.price(&stripe.yearly.id).await?;
+        match stripe.fetch_prices().await {
+            Ok(_) => {}
+            Err(StripeError::Unreachable(error)) => {
+                tracing::error!(%error, "Stripe can't be reached: memberships can't be bought until it can");
+            }
+            Err(error) => return Err(error.into()),
+        }
         Ok(stripe)
+    }
+
+    /// The prices, if fetched from Stripe.
+    #[must_use]
+    pub fn prices(&self) -> Option<Prices> {
+        self.prices
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Fetches the prices from Stripe and keeps them.
+    pub async fn fetch_prices(&self) -> Result<Prices, StripeError> {
+        let prices = Prices {
+            monthly: self.price(&self.monthly_price).await?,
+            yearly: self.price(&self.yearly_price).await?,
+        };
+        *self
+            .prices
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(prices.clone());
+        Ok(prices)
     }
 
     async fn request<T: DeserializeOwned>(
@@ -283,7 +316,7 @@ impl Stripe {
             .map_err(|error| StripeError::Unreachable(format!("Stripe {path}: {error}")))
     }
 
-    async fn price(&self, id: &str) -> Result<Price, String> {
+    async fn price(&self, id: &str) -> Result<Price, StripeError> {
         let price: PriceObject = self
             .request(reqwest::Method::GET, &format!("/v1/prices/{id}"), &[])
             .await?;
@@ -293,9 +326,13 @@ impl Stripe {
                 amount,
                 currency: price.currency,
             }),
-            _ => Err(format!(
-                "Stripe price {id} should be a recurring price with a fixed amount"
-            )),
+            // A mistake in the settings, as if Stripe refused it.
+            _ => Err(StripeError::Refused {
+                status: 400,
+                code: None,
+                param: None,
+                text: format!("Stripe price {id} should be a recurring price with a fixed amount"),
+            }),
         }
     }
 
@@ -522,23 +559,20 @@ mod tests {
             api_url: "http://127.0.0.1:9".to_string(),
             secret_key: "sk_test".to_string(),
             webhook_secret: "whsec_test".to_string(),
-            monthly: Price {
-                id: "price_month".to_string(),
-                amount: 2500,
-                currency: "eur".to_string(),
-            },
-            yearly: Price {
-                id: "price_year".to_string(),
-                amount: 25000,
-                currency: "eur".to_string(),
-            },
+            monthly_price: "price_month".to_string(),
+            yearly_price: "price_year".to_string(),
+            prices: std::sync::RwLock::new(None),
             automatic_tax: false,
         })
     }
 
     #[test]
-    fn prices_are_written_as_usual() -> Result<(), String> {
-        let mut price = stripe()?.monthly;
+    fn prices_are_written_as_usual() {
+        let mut price = Price {
+            id: "price_month".to_string(),
+            amount: 2500,
+            currency: "eur".to_string(),
+        };
         assert_eq!(price.text(Language::En), "25 €");
         price.amount = 2490;
         assert_eq!(price.text(Language::En), "24.90 €");
@@ -546,7 +580,6 @@ mod tests {
         price.amount = 2405;
         price.currency = "usd".to_string();
         assert_eq!(price.text(Language::Fi), "24,05 USD");
-        Ok(())
     }
 
     #[test]

@@ -135,11 +135,13 @@ impl Members {
                     automatic_tax: crate::flag_enabled(setting("STRIPE_AUTOMATIC_TAX").as_deref()),
                 };
                 let stripe = Stripe::connect(settings).await?;
-                tracing::info!(
-                    monthly = %stripe.monthly.text(Language::En),
-                    yearly = %stripe.yearly.text(Language::En),
-                    "Memberships are paid by Stripe"
-                );
+                if let Some(prices) = stripe.prices() {
+                    tracing::info!(
+                        monthly = %prices.monthly.text(Language::En),
+                        yearly = %prices.yearly.text(Language::En),
+                        "Memberships are paid by Stripe"
+                    );
+                }
                 Some(stripe)
             }
         };
@@ -785,17 +787,21 @@ async fn account_page(
                         }
                     } @else if !member && !guest {
                         p { (t.membership_intro) }
+                        @if let Some(prices) = stripe.prices() {
                         form.email-form method="post" action=(href("/membership/checkout", language)) {
                             label.checkbox {
                                 input type="checkbox" name="withdrawal" value="yes" required;
                                 " " span { (t.withdrawal_consent) }
                             }
                             button type="submit" name="plan" value="monthly" {
-                                (t.join_monthly.replace("{price}", &stripe.monthly.text(language)))
+                                (t.join_monthly.replace("{price}", &prices.monthly.text(language)))
                             }
                             button type="submit" name="plan" value="yearly" {
-                                (t.join_yearly.replace("{price}", &stripe.yearly.text(language)))
+                                (t.join_yearly.replace("{price}", &prices.yearly.text(language)))
                             }
+                        }
+                        } @else {
+                            p.error role="alert" { (t.payment_unavailable) }
                         }
                     }
                 }
@@ -955,6 +961,26 @@ async fn dev_membership(
     Ok(redirect("/account", visit.language))
 }
 
+/// How often the prices are fetched again while Stripe can't be reached.
+pub const PRICES_RETRY_EVERY: std::time::Duration = std::time::Duration::from_mins(1);
+
+impl Members {
+    /// Fetches the memberships' prices from Stripe until it can be reached,
+    /// if it couldn't be when the server started.
+    pub async fn fetch_missing_prices(&self) {
+        let Some(stripe) = &self.stripe else {
+            return;
+        };
+        while stripe.prices().is_none() {
+            tokio::time::sleep(PRICES_RETRY_EVERY).await;
+            match stripe.fetch_prices().await {
+                Ok(_) => tracing::info!("Stripe reached: memberships can be bought"),
+                Err(error) => tracing::warn!(%error, "Stripe still can't be reached"),
+            }
+        }
+    }
+}
+
 /// How often unused accounts are looked for.
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
 
@@ -1092,9 +1118,12 @@ async fn checkout(
     let Some(stripe) = &members.stripe else {
         return Ok(not_found(language));
     };
+    let Some(prices) = stripe.prices() else {
+        return Ok(Members::payment_unavailable(&visit));
+    };
     let price = match form.plan.as_str() {
-        "monthly" => &stripe.monthly,
-        "yearly" => &stripe.yearly,
+        "monthly" => &prices.monthly,
+        "yearly" => &prices.yearly,
         _ => return Ok(redirect("/account", language)),
     };
     if members.is_member(user) || form.withdrawal.as_deref() != Some("yes") {
@@ -4552,7 +4581,16 @@ mod tests {
     }
 
     async fn site_with_stripe() -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
+        site_with_stripe_failing(false).await
+    }
+
+    /// A site whose Stripe is `failing` already when the site starts.
+    async fn site_with_stripe_failing(
+        failing: bool,
+    ) -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
         let fake = Arc::new(FakeStripe::default());
+        fake.failing
+            .store(failing, std::sync::atomic::Ordering::Relaxed);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let api = Router::new()
@@ -4840,6 +4878,54 @@ mod tests {
                 .iter()
                 .any(|request| request.starts_with("DELETE /v1/customers/cus_gone_too"))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_site_starts_while_stripe_cant_be_reached() -> TestResult {
+        let (site, fake) = site_with_stripe_failing(true).await?;
+        let session = site.register("ann@example.fi").await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("Join for"), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="error" role="alert">"#));
+        let reply = site
+            .post(
+                "/membership/checkout?lang=en",
+                Some(&session),
+                "plan=monthly&withdrawal=yes",
+            )
+            .await?;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+
+        fake.failing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let stripe = site.members.stripe.as_ref().ok_or("no Stripe")?;
+        stripe.fetch_prices().await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains("Join for 25 €"), "{}", reply.body);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_price_stripe_doesnt_know_stops_the_start() -> TestResult {
+        let fake = Arc::new(FakeStripe::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let api = Router::new()
+            .fallback(fake_stripe_api)
+            .with_state(fake.clone());
+        tokio::spawn(async move { axum::serve(listener, api).await });
+        let connected = Stripe::connect(stripe::Settings {
+            api_url: format!("http://{address}"),
+            secret_key: "sk_test".to_string(),
+            webhook_secret: "whsec_test".to_string(),
+            monthly_price: "price_mistyped".to_string(),
+            yearly_price: "price_year".to_string(),
+            automatic_tax: false,
+        })
+        .await;
+        let error = connected.err().ok_or("connected")?;
+        assert!(error.contains("price_mistyped"), "{error}");
         Ok(())
     }
 

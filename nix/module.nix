@@ -220,6 +220,9 @@ let
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      # Keep restarting after failures, e.g. while the network isn't up yet
+      # at boot, rather than giving up after a few quick ones.
+      startLimitIntervalSec = 0;
 
       environment = {
         HOST = instance.host;
@@ -265,6 +268,7 @@ let
       serviceConfig = {
         ExecStart = lib.getExe instance.package;
         Restart = "on-failure";
+        RestartSec = "5s";
 
         # The server reads from the Nix store and listens on a port; with the
         # lessons, it also reads the course, keeps the members in its state
