@@ -756,12 +756,14 @@ async fn confirm(
 
 /// Whether the browser says the request comes from another site's page:
 /// by `Sec-Fetch-Site`, or in older browsers, by an `Origin` other than
-/// `site_url`'s.
+/// `site_url`'s. With neither, it can't be told, and counts as elsewhere.
 fn from_elsewhere(headers: &HeaderMap, site_url: &str) -> bool {
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     match header("sec-fetch-site") {
         Some(site) => !matches!(site, "same-origin" | "none"),
-        None => header("origin").is_some_and(|origin| origin != site_url.trim_end_matches('/')),
+        // Browsers send Origin with every POST; without it, it can't be
+        // told where the request came from.
+        None => header("origin").is_none_or(|origin| origin != site_url.trim_end_matches('/')),
     }
 }
 
@@ -1035,11 +1037,23 @@ impl Members {
         let Some(stripe) = &self.stripe else {
             return;
         };
+        // A refusal is told once, until the answer changes: it needs the
+        // settings fixed, at Stripe or here, and trying again shows when.
+        let mut refused = false;
         while stripe.prices().is_none() {
             tokio::time::sleep(PRICES_RETRY_EVERY).await;
             match stripe.fetch_prices().await {
                 Ok(_) => tracing::info!("Stripe reached: memberships can be bought"),
-                Err(error) => tracing::warn!(%error, "Stripe still can't be reached"),
+                Err(error @ stripe::StripeError::Refused { .. }) => {
+                    if !refused {
+                        tracing::error!(%error, "Stripe refused the prices: check STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY and the secret key");
+                    }
+                    refused = true;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Stripe still can't be reached");
+                    refused = false;
+                }
             }
         }
     }
@@ -1514,8 +1528,12 @@ async fn legal_page(
     };
     let text = render_markdown(legal_text(legal, visit.language));
     Ok((
-        // Public pages, unlike the other members' pages.
-        [(header::VARY, "Accept-Language")],
+        // Public pages, unlike the other members' pages, but the menu shows
+        // whether one is logged in: not to be kept for others.
+        [
+            (header::VARY, "Accept-Language, Cookie"),
+            (header::CACHE_CONTROL, "private, no-cache"),
+        ],
         page(
             &visit,
             path,
@@ -1679,8 +1697,13 @@ fn movement_numbers(movements: &[u8]) -> String {
     while let Some((&first, _)) = rest.split_first() {
         let run = rest
             .iter()
-            .zip(first..)
-            .take_while(|(movement, expected)| **movement == *expected)
+            .enumerate()
+            .take_while(|&(index, &movement)| {
+                u8::try_from(index)
+                    .ok()
+                    .and_then(|index| first.checked_add(index))
+                    == Some(movement)
+            })
             .count();
         let last = rest[run - 1];
         parts.push(if run > 1 {
@@ -2881,7 +2904,10 @@ mod tests {
                 request = request.header(header::COOKIE, format!("theme=dark; session={session}"));
             }
             if form.is_some() {
-                request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+                // As browsers send them with a form.
+                request = request
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(header::ORIGIN, "https://example.test");
             }
             let body = form.map_or_else(Body::empty, |form| Body::from(form.to_string()));
             let response = self.app.clone().oneshot(request.body(body)?).await?;
@@ -3248,6 +3274,8 @@ mod tests {
         assert_eq!(movement_numbers(&[7, 9, 10, 11, 13]), "7, 9–11, 13");
         assert_eq!(movement_numbers(&[62, 63, 64, 65, 66, 67, 68]), "62–68");
         assert_eq!(movement_numbers(&[]), "");
+        assert_eq!(movement_numbers(&[254, 255]), "254–255");
+        assert_eq!(movement_numbers(&[255]), "255");
     }
 
     #[test]
@@ -3404,6 +3432,8 @@ mod tests {
             &[("sec-fetch-site", "cross-site")][..],
             &[("sec-fetch-site", "same-site")],
             &[("origin", "https://evil.test")],
+            // Neither: it can't be told where it came from.
+            &[],
         ] {
             let response = confirm(headers).await?;
             assert_eq!(response.status(), StatusCode::SEE_OTHER);
@@ -5247,7 +5277,11 @@ mod tests {
             assert_eq!(reply.status, StatusCode::OK, "{uri}");
             assert!(reply.body.contains(&format!("<h2>{title}</h2>")), "{uri}");
             assert!(reply.body.contains(text), "{uri}");
-            assert!(!reply.headers.contains_key(header::CACHE_CONTROL), "{uri}");
+            assert_eq!(
+                reply.headers[header::CACHE_CONTROL],
+                "private, no-cache",
+                "{uri}"
+            );
         }
         // Every members' page links to both.
         let reply = site.get("/lessons?lang=fi", None).await?;
