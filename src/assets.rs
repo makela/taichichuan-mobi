@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 /// again whenever they change.
 const VERSIONED_FILES: &[&str] = &[
     "styles.css",
+    "next-day.js",
     "img/profile.jpg",
     "img/profile-432.jpg",
     "favicon.svg",

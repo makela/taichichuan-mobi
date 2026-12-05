@@ -1976,6 +1976,18 @@ impl Members {
             .access(id, progress.map(Progress::learner).as_ref())
     }
 
+    /// Whether a lesson of the set at `position` opens tomorrow.
+    fn waits_tomorrow(&self, position: usize, progress: Option<&Progress>) -> bool {
+        let lessons = self.course.sets()[position].lessons.len();
+        (0..lessons).any(|lesson| {
+            let id = LessonId {
+                set: position,
+                lesson,
+            };
+            self.access(id, progress) == Access::NeedsTomorrow
+        })
+    }
+
     /// The set's lesson at `position` if the visitor may open it. Only such
     /// lessons are linked, so that walking past a locked lesson doesn't look
     /// like it is open.
@@ -2187,10 +2199,22 @@ impl Members {
                 )
             }
             Access::NeedsPrevious => html! { (t.needs_previous) },
-            Access::NeedsTomorrow => html! { (t.needs_tomorrow) },
+            Access::NeedsTomorrow => html! { (t.needs_tomorrow) (next_day_reload(Utc::now())) },
             Access::Open | Access::Done | Access::NeedsLogin => html! {},
         }
     }
+}
+
+/// For a page that says a class opens tomorrow: a script that reloads it
+/// once the next day for pauses has begun, at [`day_start`]'s time, so
+/// that one left open overnight opens the class without a refresh.
+fn next_day_reload(now: chrono::DateTime<Utc>) -> Markup {
+    // A day from 4:00 to 4:00 is 23 to 25 hours long: 26 hours after one
+    // begins is always in the next.
+    let next = day_start(day_start(now) + Duration::hours(26));
+    // A second late, so that the page reloaded is surely of the new day.
+    let seconds = (next - now).num_seconds() + 1;
+    html! { script src=(crate::assets::url("next-day.js")) data-in=(seconds) defer {} }
 }
 
 fn needs_login(t: &Translations, language: Language) -> Markup {
@@ -2342,6 +2366,7 @@ async fn set_page(
             set.title(language),
             &html! {
                 h2 { (set.title(language)) }
+                @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
                 @let intro = set.intro(language, visit.user.is_some());
                 @if !intro.is_empty() {
                     div.lesson-text.set-intro { (PreEscaped(intro)) }
@@ -2451,7 +2476,7 @@ async fn lesson_page(
                         (t.lesson_done)
                     }
                     @if paused {
-                        (pause_note(&html! { (t.pause_today) }))
+                        (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
                     }
                     @if set_passed {
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
@@ -3991,13 +4016,15 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens tomorrow.</span></p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens tomorrow.<script"#)));
         assert!(
             reply
                 .body
                 .contains(r#"<p class="lesson-nav lesson-next waiting">Next: Single Whip</p>"#)
         );
         assert!(!reply.body.contains(r#"rel="next""#));
+        // Left open, the page reloads itself the next day.
+        assert!(reply.body.contains("/static/next-day.js"));
 
         // The next lesson waits, its quiz too.
         let reply = site
@@ -4011,6 +4038,7 @@ mod tests {
         );
         assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/lessons/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
         assert!(!reply.body.contains("Hook the hand"));
+        assert!(reply.body.contains("/static/next-day.js"));
         let reply = site
             .post(
                 "/lessons/slow-set/single-whip/answer?lang=en",
@@ -4024,6 +4052,30 @@ mod tests {
             .get("/lessons/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#)));
+        assert!(reply.body.contains("/static/next-day.js"));
+        // A page with nothing waiting for tomorrow doesn't reload.
+        let reply = site
+            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("next-day.js"));
+        Ok(())
+    }
+
+    #[test]
+    fn pages_waiting_for_tomorrow_reload_when_the_next_day_begins() -> TestResult {
+        let data_in = |now: &str| -> Result<String, Box<dyn std::error::Error>> {
+            let markup = next_day_reload(now.parse()?).into_string();
+            let (_, rest) = markup.split_once(r#"data-in=""#).ok_or("no data-in")?;
+            Ok(rest.split('"').next().unwrap_or_default().to_string())
+        };
+        // Noon in Finland: 4:00 tomorrow is 16 hours away, and a second.
+        assert_eq!(data_in("2026-12-05T10:00:00Z")?, "57601");
+        // 3:00 in Finland is still the day before: 4:00 is an hour away.
+        assert_eq!(data_in("2026-12-05T01:00:00Z")?, "3601");
+        // The night summer time begins, 4:00 comes an hour sooner.
+        assert_eq!(data_in("2026-03-28T22:00:00Z")?, "10801");
+        // The night it ends, an hour later: four hours from 1:00.
+        assert_eq!(data_in("2026-10-24T22:00:00Z")?, "14401");
         Ok(())
     }
 
@@ -4999,8 +5051,12 @@ mod tests {
             let reply = site.get(uri, Some(&session)).await?;
             let policy = reply.headers[header::CONTENT_SECURITY_POLICY].to_str()?;
             assert!(policy.contains("form-action 'self'"), "{policy}");
-            for blocked in ["<script", "<style", " style=", "<iframe", "<base"] {
+            for blocked in ["<style", " style=", "<iframe", "<base"] {
                 assert!(!reply.body.contains(blocked), "{uri}: {blocked}");
+            }
+            // Scripts only from the site's own files, as the policy allows.
+            for script in reply.body.split("<script").skip(1) {
+                assert!(script.starts_with(r#" src="/static/"#), "{uri}: {script}");
             }
             for action in reply.body.split(r#" action=""#).skip(1) {
                 assert!(action.starts_with('/'), "{uri}: {action}");

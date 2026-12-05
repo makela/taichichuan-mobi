@@ -213,14 +213,16 @@ const SITE_NAME: &str = "taichichuan.mobi";
 /// ignore it over plain HTTP.
 const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 
-/// The page loads only its own styles, fonts and images, and runs no scripts.
+/// The page loads only its own styles, fonts and images, and runs only its
+/// own script files, none inline: the one reloading a page that waits for
+/// the next day.
 /// The logo is inline SVG markup, which needs no source of its own. Framing
 /// by other sites, forms to other sites and `<base>` are refused. Forms
 /// may lead on to Stripe's checkout and customer portal, as the site's
 /// answers to the membership forms redirect there, and browsers check
 /// those redirects against `form-action` too.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'self'; font-src 'self'; \
-    img-src 'self'; media-src 'self'; base-uri 'none'; \
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
+    font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; \
     form-action 'self' https://checkout.stripe.com https://billing.stripe.com; \
     frame-ancestors 'none'";
 
