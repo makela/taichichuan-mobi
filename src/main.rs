@@ -439,6 +439,10 @@ struct Translations {
     guest_member: &'static str,
     preview_note: &'static str,
     not_member: &'static str,
+    /// For a member whose paid time has passed, see `members::account_page`
+    member_ended_on: &'static str,
+    /// For a member whose Stripe subscription has ended, its date unknown
+    member_ended: &'static str,
     logout: &'static str,
     data_title: &'static str,
     data_info: &'static str,
@@ -559,6 +563,8 @@ impl Translations {
                 guest_member: "You are a guest: all the lessons are open to you, free.",
                 preview_note: "The lessons are open only to invited guests for now.",
                 not_member: "No membership yet: the free lessons are open to you.",
+                member_ended_on: "Your membership ended on {date}: the free lessons are open to you.",
+                member_ended: "Your membership has ended: the free lessons are open to you.",
                 logout: "Log out",
                 data_title: "Your data",
                 data_info: "You can download everything stored about you here as a machine-readable file (JSON): your account, membership, progress and logins. Payment records are kept by Stripe.",
@@ -670,6 +676,8 @@ impl Translations {
                 guest_member: "Olet vieras: kaikki oppitunnit ovat avoinna sinulle maksutta.",
                 preview_note: "Oppitunnit ovat toistaiseksi avoinna vain kutsutuille vieraille.",
                 not_member: "Ei jäsenyyttä vielä: maksuttomat oppitunnit ovat avoinna.",
+                member_ended_on: "Jäsenyytesi päättyi {date}: maksuttomat oppitunnit ovat avoinna.",
+                member_ended: "Jäsenyytesi on päättynyt: maksuttomat oppitunnit ovat avoinna.",
                 logout: "Kirjaudu ulos",
                 data_title: "Tietosi",
                 data_info: "Voit ladata kaikki sinusta täällä tallennetut tiedot koneluettavana tiedostona (JSON): tilisi, jäsenyytesi, edistymisesi ja kirjautumisesi. Maksutiedot säilyttää Stripe.",

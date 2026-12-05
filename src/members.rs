@@ -759,7 +759,10 @@ async fn account_page(
     let membership = match (&user.member_until, member) {
         (Some(until), true) => t.member_until.replace("{date}", &date(until, language)),
         _ if guest => t.guest_member.to_string(),
-        _ => t.not_member.to_string(),
+        (Some(until), false) => t.member_ended_on.replace("{date}", &date(until, language)),
+        // Stripe ended the subscription, which clears the date.
+        (None, _) if user.stripe_customer_id.is_some() => t.member_ended.to_string(),
+        (None, _) => t.not_member.to_string(),
     };
     Ok((
         page_headers(),
@@ -3785,7 +3788,75 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn development_skips_pauses_waits_a_day_and_ends_membership() -> TestResult {
+    async fn account_page_tells_an_ended_membership_from_none() -> TestResult {
+        let site = site(true).await?;
+        let session = site.register("ann@example.fi").await?;
+        let whip = "/lessons/slow-set/single-whip?lang=en";
+        site.post(
+            "/account/dev-membership?lang=en",
+            Some(&session),
+            "until=yesterday",
+        )
+        .await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Your membership ended on 20"),
+            "{}",
+            reply.body
+        );
+        assert_eq!(
+            site.get(whip, Some(&session)).await?.status,
+            StatusCode::FORBIDDEN
+        );
+        let reply = site.get("/account?lang=fi", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Jäsenyytesi päättyi "),
+            "{}",
+            reply.body
+        );
+
+        // Stripe ending the subscription clears the date.
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let accounts = &site.members.accounts;
+        accounts
+            .record_subscription(
+                user.id,
+                "cus_1",
+                "sub_1",
+                Some(Utc::now() + Duration::days(30)),
+            )
+            .await?;
+        accounts
+            .record_subscription(user.id, "cus_1", "sub_1", None)
+            .await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Your membership has ended"),
+            "{}",
+            reply.body
+        );
+        site.post(
+            "/account/dev-membership?lang=en",
+            Some(&session),
+            "until=tomorrow",
+        )
+        .await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains("Membership paid until 20"),
+            "{}",
+            reply.body
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn development_skips_pauses_and_waits_a_day() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
         site.post("/account/dev-membership?lang=en", Some(&session), "")
@@ -3825,28 +3896,6 @@ mod tests {
         site.post(next_day, Some(&session), "action=next-day")
             .await?;
         assert_eq!(status(whip).await?, StatusCode::OK);
-
-        site.post(
-            "/account/dev-membership?lang=en",
-            Some(&session),
-            "until=yesterday",
-        )
-        .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("No membership yet"), "{}", reply.body);
-        assert_eq!(status(whip).await?, StatusCode::FORBIDDEN);
-        site.post(
-            "/account/dev-membership?lang=en",
-            Some(&session),
-            "until=tomorrow",
-        )
-        .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Membership paid until 20"),
-            "{}",
-            reply.body
-        );
 
         let production = self::site(false).await?;
         let session = production.register("bob@example.fi").await?;
