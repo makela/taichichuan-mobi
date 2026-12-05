@@ -3731,6 +3731,29 @@ mod tests {
                 .body
                 .contains(r#"<a href="/lessons/slow-set/preparation?lang=en">Preparation</a>"#)
         );
+        // Free, but in order: Opening waits for Preparation to be passed.
+        assert!(
+            !reply
+                .body
+                .contains(r#"<a href="/lessons/slow-set/opening?lang=en">"#)
+        );
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        let ann = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .complete(ann.id, "slow-set/preparation", Utc::now())
+            .await?;
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
         assert!(
             reply
                 .body
@@ -4413,6 +4436,19 @@ mod tests {
     async fn development_lets_any_lesson_be_marked_and_membership_toggled() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
+        // A lesson passed by practicing is marked as members do it.
+        let reply = site
+            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("Mark as practiced"));
+        assert!(!reply.body.contains("mark practiced today"));
+        site.post(
+            "/lessons/slow-set/preparation/complete?lang=en",
+            Some(&session),
+            "",
+        )
+        .await?;
+        // A quiz, in development, can be marked too.
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
@@ -4429,11 +4465,6 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(!reply.body.contains("mark practiced today"));
-        let reply = site
-            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
-            .await?;
-        assert!(reply.body.contains("Mark as practiced"));
         assert!(!reply.body.contains("mark practiced today"));
 
         let reply = site.get("/account?lang=en", Some(&session)).await?;
@@ -4678,6 +4709,24 @@ mod tests {
         assert_eq!(reply.location(), "/login?lang=en");
 
         let session = site.register("ann@example.fi").await?;
+        // Opening is free, but waits for Preparation, its video too.
+        let reply = site
+            .get(
+                "/lessons/slow-set/opening/videos/video.mp4?lang=en",
+                Some(&session),
+            )
+            .await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        let ann = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        site.members
+            .accounts
+            .complete(ann.id, "slow-set/preparation", Utc::now())
+            .await?;
         let reply = site
             .get("/lessons/slow-set/opening?lang=fi", Some(&session))
             .await?;

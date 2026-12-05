@@ -105,6 +105,9 @@
         assert cookie is not None, reply
         session = cookie.group(1)
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep >/dev/null 'Stand still'")
+        # Opening, free too, opens once Preparation is passed.
+        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' --data-binary @/dev/null '{members}/lessons/slow-set/preparation/complete?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
         # Opening pauses, but Ann skips the slow set's pauses.
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")

@@ -94,8 +94,9 @@
 //!
 //! A pause gives members time to practice: once they pass a lesson with
 //! `pause = true`, the next one opens the next day, which starts at 4:00
-//! Finnish time (see `day_start`). Free lessons open regardless, and so do
-//! the lessons of students who skip the set's pauses (`SKIP_PAUSES_FILE`).
+//! Finnish time (see `day_start`). The lessons of students who skip the
+//! set's pauses (`SKIP_PAUSES_FILE`) open regardless. Free lessons are open
+//! without a membership, but in a form they too wait for the one before.
 //!
 //! A quiz lesson asks one or more questions; answering all of them right
 //! passes it. A question is answered either with the name of a lesson of the
@@ -1164,11 +1165,11 @@ impl Course {
             .find(|&required| !self.finished(required, completed))
     }
 
-    /// Whether `learner` may open the lesson `id`. Free lessons and practices
-    /// are open to everyone logged in. Members take the lessons of a form in
-    /// order once the sets it requires are finished: a lesson opens when the
-    /// one before it is passed, the next day if that one pauses, and passed
-    /// lessons stay open. Practices open to members at once, or when the
+    /// Whether `learner` may open the lesson `id`. Free lessons are open to
+    /// everyone logged in, members or not. The lessons of a form go in order
+    /// once the sets it requires are finished, free ones too: a lesson opens
+    /// when the one before it is passed, the next day if that one pauses,
+    /// and passed lessons stay open. Practices open at once, or when the
     /// lesson they wait for is passed.
     #[must_use]
     pub fn access(&self, id: LessonId, learner: Option<&Learner>) -> Access {
@@ -1179,10 +1180,11 @@ impl Course {
             return Access::NeedsLogin;
         };
         let done = learner.completed.contains(&lesson.key);
-        if lesson.free {
+        // A free practice can't wait for another lesson.
+        if lesson.free && set.kind == Kind::Practices {
             return if done { Access::Done } else { Access::Open };
         }
-        if !learner.member {
+        if !lesson.free && !learner.member {
             return Access::NeedsMembership;
         }
         if let Some(required) = self.missing_set(id.set, learner.completed) {
@@ -2312,14 +2314,27 @@ mod tests {
         };
         let opening = NeedsLesson(LessonId { set: 1, lesson: 1 });
         let m = NeedsMembership;
-        assert_eq!(access(&[], false), [Open, m, m, Open, Open, m, m]);
+        assert_eq!(access(&[], false), [Open, m, m, Open, NeedsPrevious, m, m]);
+        // A free lesson of a form waits for the one before it.
+        assert_eq!(
+            access(&["slow-set/preparation"], false),
+            [Open, m, m, Done, Open, m, m]
+        );
         assert_eq!(
             access(&["slow-set/opening"], false),
             [Open, m, m, Open, Done, m, m]
         );
         assert_eq!(
             access(&[], true),
-            [Open, Open, opening, Open, Open, NeedsPrevious, NeedsSet(1)]
+            [
+                Open,
+                Open,
+                opening,
+                Open,
+                NeedsPrevious,
+                NeedsPrevious,
+                NeedsSet(1)
+            ]
         );
         assert_eq!(
             access(&["slow-set/opening"], true),
@@ -2328,7 +2343,7 @@ mod tests {
         // Passed lessons stay open even if an earlier one isn't passed.
         assert_eq!(
             access(&["slow-set/single-whip"], true),
-            [Open, Open, opening, Open, Open, Done, NeedsSet(1)]
+            [Open, Open, opening, Open, NeedsPrevious, Done, NeedsSet(1)]
         );
         // Finishing the slow set opens the fast set.
         let all = [
