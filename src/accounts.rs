@@ -132,29 +132,25 @@ impl Accounts {
         if kind == LinkKind::Login && self.user_by_email(email).await?.is_none() {
             return Ok(None);
         }
-        let recent: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM login_links WHERE email = ? AND created_at > ?",
-        )
-        .bind(email)
-        .bind(timestamp(now - LINK_INTERVAL))
-        .fetch_one(&self.pool)
-        .await?;
-        if recent > 0 {
-            return Ok(None);
-        }
+        // One statement, so that requests at the same moment can't all find
+        // no recent link and each send one.
         let token = new_token()?;
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT INTO login_links (token_hash, email, language, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?)",
+             SELECT ?, ?, ?, ?, ?
+             WHERE NOT EXISTS
+                 (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)",
         )
         .bind(hash(&token))
         .bind(email)
         .bind(language.code())
         .bind(timestamp(now))
         .bind(timestamp(now + LINK_LIFETIME))
+        .bind(email)
+        .bind(timestamp(now - LINK_INTERVAL))
         .execute(&self.pool)
         .await?;
-        Ok(Some(token))
+        Ok((inserted.rows_affected() > 0).then_some(token))
     }
 
     /// Forgets a link whose email could not be sent, so another can be asked
@@ -755,6 +751,27 @@ mod tests {
         assert!(!ended.is_member(time(17, 0)));
         // The customer is kept, for receipts and joining again.
         assert_eq!(ended.stripe_customer_id.as_deref(), Some("cus_1"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_asked_at_the_same_moment_go_out_once() -> TestResult {
+        let pool = crate::db::in_memory().await?;
+        let now = time(12, 0);
+        let mut asks = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            let accounts = Accounts::new(pool.clone());
+            asks.spawn(async move {
+                accounts
+                    .new_link("ann@example.fi", Language::En, LinkKind::Register, now)
+                    .await
+            });
+        }
+        let mut sent = 0;
+        while let Some(token) = asks.join_next().await {
+            sent += usize::from(token??.is_some());
+        }
+        assert_eq!(sent, 1);
         Ok(())
     }
 
