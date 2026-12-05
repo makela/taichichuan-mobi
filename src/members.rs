@@ -726,6 +726,18 @@ async fn confirm(
     Form(form): Form<TokenForm>,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
+    if from_elsewhere(&headers, &members.site_url) {
+        // Another site's form, which could log the visitor in to someone
+        // else's account: they confirm on this site's own page instead.
+        tracing::warn!("A login confirmation from another site");
+        let page = href("/login/confirm", visit.language);
+        let token: String = form
+            .token
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        return Ok(Redirect::to(&format!("{page}&token={token}")).into_response());
+    }
     let now = Utc::now();
     let Some(user) = members.accounts.use_link(&form.token, now).await? else {
         return Ok(expired_link(&visit));
@@ -740,6 +752,17 @@ async fn confirm(
         redirect("/lessons", visit.language),
     )
         .into_response())
+}
+
+/// Whether the browser says the request comes from another site's page:
+/// by `Sec-Fetch-Site`, or in older browsers, by an `Origin` other than
+/// `site_url`'s.
+fn from_elsewhere(headers: &HeaderMap, site_url: &str) -> bool {
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    match header("sec-fetch-site") {
+        Some(site) => !matches!(site, "same-origin" | "none"),
+        None => header("origin").is_some_and(|origin| origin != site_url.trim_end_matches('/')),
+    }
 }
 
 async fn logout(
@@ -3251,6 +3274,53 @@ mod tests {
         assert!(reply.body.contains("Please check the email address."));
         assert!(reply.body.contains(r#"value="ann@""#));
         assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_site_cant_confirm_a_login() -> TestResult {
+        let site = site(false).await?;
+        site.post(
+            "/register?lang=en",
+            None,
+            "email=ann%40example.fi&terms=yes",
+        )
+        .await?;
+        let token = site.sent_tokens().await.pop().ok_or("no email")?;
+        let confirm = |headers: &[(&str, &str)]| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/login/confirm?lang=en")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.body(Body::from(format!("token={token}")));
+            let app = site.app.clone();
+            async move { Ok::<_, Box<dyn std::error::Error>>(app.oneshot(request?).await?) }
+        };
+        for headers in [
+            &[("sec-fetch-site", "cross-site")][..],
+            &[("sec-fetch-site", "same-site")],
+            &[("origin", "https://evil.test")],
+        ] {
+            let response = confirm(headers).await?;
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert!(response.headers().get(header::SET_COOKIE).is_none());
+            let location = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+            assert_eq!(location, format!("/login/confirm?lang=en&token={token}"));
+        }
+        // The link still works from the site's own page.
+        let response = confirm(&[
+            ("sec-fetch-site", "same-origin"),
+            ("origin", "https://example.test"),
+        ])
+        .await?;
+        assert!(response.headers().get(header::SET_COOKIE).is_some());
         Ok(())
     }
 
