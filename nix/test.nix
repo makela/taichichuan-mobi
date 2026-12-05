@@ -96,7 +96,8 @@
         mail = mail.replace("=\n", "").replace("=3D", "=")
         token = re.search(r"token=([0-9a-f]{64})", mail)
         assert token is not None, mail
-        reply = machine.succeed(f"curl -si -m 60 -d 'token={token.group(1)}' '{members}/login/confirm?lang=en'")
+        # As the browser sends it from the confirm page
+        reply = machine.succeed(f"curl -si -m 60 -H 'Sec-Fetch-Site: same-origin' -d 'token={token.group(1)}' '{members}/login/confirm?lang=en'")
         cookie = re.search(r"(?im)^set-cookie: (session=[0-9a-f]{64});.*; Secure", reply)
         assert cookie is not None, reply
         session = cookie.group(1)
