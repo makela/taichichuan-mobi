@@ -1,7 +1,7 @@
-Updated 1 December 2026
+Updated 5 December 2026
 
-This notice tells what personal data the Taiji-Timo classes at
-taichichuan.mobi handle, why, and what your rights are. The front page alone
+This notice tells what personal data taichichuan.mobi, the online Tai Chi
+classes of Taiji-Timo, handles, why, and what your rights are. The front page alone
 collects no personal data.
 
 ## Controller

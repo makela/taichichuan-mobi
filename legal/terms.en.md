@@ -1,7 +1,7 @@
-Updated 1 December 2026
+Updated 5 December 2026
 
-These terms apply to the online Tai Chi classes of Taiji-Timo (business ID
-2212553-3, Finland) at taichichuan.mobi. How personal data is handled is told
+These terms apply to taichichuan.mobi, the online Tai Chi classes of
+Taiji-Timo (business ID 2212553-3, Finland). How personal data is handled is told
 in the [privacy notice](/privacy?lang=en).
 
 ## Account
