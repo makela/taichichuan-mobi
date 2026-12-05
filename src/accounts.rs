@@ -328,23 +328,43 @@ impl Accounts {
         .collect()
     }
 
-    /// Notes that the warning was tried, the first time only.
-    pub async fn mark_warning_tried(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
-        sqlx::query(
+    /// Notes that the warning was tried, the first time only, if the
+    /// account is still unused as in `to_warn`. Whether it is: one used
+    /// since it was found isn't warned.
+    pub async fn mark_warning_tried(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+        let marked = sqlx::query(
             "UPDATE users SET inactivity_warning_tried_at = COALESCE(inactivity_warning_tried_at, ?)
-             WHERE id = ?",
+             WHERE id = ? AND last_seen_at < ?",
         )
         .bind(timestamp(now))
         .bind(user_id)
+        .bind(timestamp(now - INACTIVE_AFTER + WARNING_AHEAD))
         .execute(&self.pool)
         .await?;
+        Ok(marked.rows_affected() > 0)
+    }
+
+    /// Notes the warning sent, if the account is still unused: a login
+    /// while it was sent cleared the notes, and they stay cleared.
+    pub async fn mark_warned(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
+        sqlx::query("UPDATE users SET inactivity_warned_at = ? WHERE id = ? AND last_seen_at < ?")
+            .bind(timestamp(now))
+            .bind(user_id)
+            .bind(timestamp(now - INACTIVE_AFTER + WARNING_AHEAD))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
-    pub async fn mark_warned(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
-        sqlx::query("UPDATE users SET inactivity_warned_at = ? WHERE id = ?")
+    /// Deletes the login links and sessions that have expired, as the
+    /// privacy notice promises.
+    pub async fn purge_expired(&self, now: DateTime<Utc>) -> Result<()> {
+        sqlx::query("DELETE FROM login_links WHERE expires_at <= ?")
             .bind(timestamp(now))
-            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+            .bind(timestamp(now))
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -899,6 +919,47 @@ mod tests {
             .await?;
         assert!(accounts.use_link(&login, later).await?.is_none());
         assert!(accounts.user_by_email("c@d.fi").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_login_while_warning_keeps_the_account_unwarned() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let now = time(12, 0) + INACTIVE_AFTER;
+        accounts.set_last_seen(user.id, time(12, 0)).await?;
+        assert_eq!(accounts.to_warn(now).await?.len(), 1);
+        // They come back after the sweep found them.
+        accounts.set_last_seen(user.id, now).await?;
+        assert!(!accounts.mark_warning_tried(user.id, now).await?);
+        accounts.mark_warned(user.id, now).await?;
+        // Unused again for the whole time, they are warned, not deleted.
+        let later = now + INACTIVE_AFTER;
+        assert_eq!(accounts.to_warn(later).await?.len(), 1);
+        assert_eq!(accounts.to_delete(later).await?.len(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn expired_links_and_sessions_are_purged() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let now = time(12, 0);
+        accounts
+            .new_link("stranger@b.fi", Language::En, LinkKind::Register, now)
+            .await?
+            .ok_or("no link")?;
+        accounts.new_session(user.id, now).await?;
+        accounts.purge_expired(now + LINK_LIFETIME).await?;
+        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_links")
+            .fetch_one(&accounts.pool)
+            .await?;
+        assert_eq!(links, 0);
+        let data = accounts.personal_data(user.id).await?.ok_or("no user")?;
+        assert_ne!(data["logged_in_browsers"].as_array().map(Vec::len), Some(0));
+        accounts.purge_expired(now + SESSION_LIFETIME).await?;
+        let data = accounts.personal_data(user.id).await?.ok_or("no user")?;
+        assert_eq!(data["logged_in_browsers"].as_array().map(Vec::len), Some(0));
         Ok(())
     }
 

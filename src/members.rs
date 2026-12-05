@@ -56,6 +56,10 @@ pub struct Members {
     skip_pauses: HashMap<String, HashSet<String>>,
     /// Login links being emailed in the background, see `send_link`.
     sending: std::sync::atomic::AtomicUsize,
+    /// Held while joining or recording a subscription, so that two at once
+    /// can't both start a checkout page to pay, nor write Stripe's older
+    /// state over its newer.
+    subscribing: tokio::sync::Mutex<()>,
     /// Development only: the sets, by user id, in which skipping pauses is
     /// turned the other way than `skip_pauses` has it, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
@@ -154,6 +158,7 @@ impl Members {
             skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
+            subscribing: tokio::sync::Mutex::new(()),
             stripe,
             guests,
             preview,
@@ -1061,8 +1066,19 @@ impl Members {
 
 /// How often unused accounts are looked for.
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_hours(24);
+/// How often expired login links and sessions are deleted.
+pub const PURGE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
 
 impl Members {
+    /// Deletes the expired login links and sessions; run every
+    /// [`PURGE_EVERY`].
+    pub async fn purge_expired(&self, now: chrono::DateTime<Utc>) -> Result<(), String> {
+        self.accounts
+            .purge_expired(now)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Warns the members whose accounts nobody has used for nearly
     /// [`accounts::INACTIVE_AFTER`], and deletes those warned a month ago
     /// who haven't been back, as deleting on the account page does. Paid
@@ -1093,9 +1109,13 @@ impl Members {
     /// try is noted, so that an address the warning can't reach doesn't
     /// keep the account for good.
     async fn warn_unused(&self, user: &User, now: chrono::DateTime<Utc>) {
-        if let Err(error) = self.accounts.mark_warning_tried(user.id, now).await {
-            tracing::error!(user = user.id, %error, "Failed to note a warning tried");
-            return;
+        match self.accounts.mark_warning_tried(user.id, now).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::error!(user = user.id, %error, "Failed to note a warning tried");
+                return;
+            }
         }
         let deletion = date(
             &accounts::timestamp(now + accounts::WARNING_AHEAD),
@@ -1174,6 +1194,12 @@ impl Members {
     /// ended one ends the membership only if its customer has no other
     /// active subscription, e.g. one paid in another tab.
     async fn sync_subscription(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
+        let _one_at_a_time = self.subscribing.lock().await;
+        self.sync_subscription_held(stripe, id).await
+    }
+
+    /// `sync_subscription`, with `subscribing` already held.
+    async fn sync_subscription_held(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
         let mut subscription = stripe.subscription(id).await.map_err(Failure)?;
         // By the customer, stored before its checkout: the user id in the
         // metadata could be a deleted account's, given to someone since.
@@ -1338,10 +1364,12 @@ async fn checkout(
     }
     // One subscription per member: an active one is recorded instead of
     // buying another, and a checkout page left open in another tab can't
-    // be paid once this one is made.
+    // be paid once this one is made. One join at a time, so that two
+    // can't both find nothing open.
+    let _one_at_a_time = members.subscribing.lock().await;
     let started = match members.checkout_customer(stripe, user).await {
         Ok((_, Some(active))) => {
-            if let Err(Failure(error)) = members.sync_subscription(stripe, &active.id).await {
+            if let Err(Failure(error)) = members.sync_subscription_held(stripe, &active.id).await {
                 tracing::error!(%error, "Failed to record an active subscription");
                 return Ok(Members::payment_unavailable(&visit));
             }
@@ -2840,6 +2868,7 @@ mod tests {
             skip_pauses: HashMap::new(),
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
+            subscribing: tokio::sync::Mutex::new(()),
         }))
     }
 
@@ -5470,6 +5499,42 @@ mod tests {
         assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
         let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
         assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn joins_at_the_same_moment_go_one_at_a_time() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        let join = |plan: &'static str| {
+            let (site, session) = (&site, &session);
+            async move {
+                site.post(
+                    "/membership/checkout?lang=en",
+                    Some(session),
+                    &format!("plan={plan}&withdrawal=yes"),
+                )
+                .await
+            }
+        };
+        let (monthly, yearly) = tokio::join!(join("monthly"), join("yearly"));
+        assert_eq!(monthly?.status, StatusCode::SEE_OTHER);
+        assert_eq!(yearly?.status, StatusCode::SEE_OTHER);
+        // The second looks for open checkout pages only after the first
+        // made its own, so that it can close it.
+        let requests = fake.requests();
+        let at = |prefix: &str| -> Vec<usize> {
+            requests
+                .iter()
+                .enumerate()
+                .filter(|(_, request)| request.starts_with(prefix))
+                .map(|(index, _)| index)
+                .collect()
+        };
+        let looked = at("GET /v1/checkout/sessions ");
+        let made = at("POST /v1/checkout/sessions ");
+        assert_eq!((looked.len(), made.len()), (2, 2), "{requests:?}");
+        assert!(made[0] < looked[1], "{requests:?}");
         Ok(())
     }
 

@@ -87,17 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(_) => None,
     };
     if let Some(members) = &members {
-        let sweeping = members.clone();
-        tokio::spawn(async move {
-            loop {
-                if let Err(error) = sweeping.sweep_inactive(chrono::Utc::now()).await {
-                    tracing::error!(%error, "Failed to look for unused accounts");
-                }
-                tokio::time::sleep(crate::members::SWEEP_EVERY).await;
-            }
-        });
-        let members = members.clone();
-        tokio::spawn(async move { members.fetch_missing_prices().await });
+        spawn_upkeep(members);
     }
     // Kept to finish the emails being sent when the server stops.
     let sending = members.clone();
@@ -144,6 +134,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// How long a stopping server waits for the emails still being sent.
 const EMAILS_FINISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Starts the members' background work: the daily sweep of unused accounts,
+/// deleting expired links and sessions, and fetching the prices missing.
+fn spawn_upkeep(members: &Arc<Members>) {
+    let sweeping = members.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = sweeping.sweep_inactive(chrono::Utc::now()).await {
+                tracing::error!(%error, "Failed to look for unused accounts");
+            }
+            tokio::time::sleep(crate::members::SWEEP_EVERY).await;
+        }
+    });
+    let purging = members.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = purging.purge_expired(chrono::Utc::now()).await {
+                tracing::error!(%error, "Failed to delete expired links and sessions");
+            }
+            tokio::time::sleep(crate::members::PURGE_EVERY).await;
+        }
+    });
+    let members = members.clone();
+    tokio::spawn(async move { members.fetch_missing_prices().await });
+}
 
 /// Completes on Ctrl-C or, on Unix, SIGTERM (sent e.g. by systemd and watchexec).
 async fn shutdown_signal() {
