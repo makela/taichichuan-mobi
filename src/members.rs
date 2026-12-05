@@ -32,10 +32,6 @@ use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_fo
 
 const SESSION_COOKIE: &str = "session";
 
-/// Shown in development under quiz lessons, which can be marked practiced
-/// there to skip the quiz.
-const DEV_PASSING_NOTE: &str = "Development only: this lesson can also be marked practiced.";
-
 /// How many wrong choices a quiz question offers besides the answer.
 const QUIZ_OTHER_CHOICES: usize = 3;
 
@@ -1993,10 +1989,7 @@ async fn lesson_page(
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, language, wrong_answer))
                 }
-                @if access != Access::Done && members.can_mark_done(lesson) {
-                    @if passing != Passing::Practice {
-                        p.dev-note { (DEV_PASSING_NOTE) }
-                    }
+                @if access != Access::Done && passing == Passing::Practice {
                     form.email-form method="post" action=(href(&format!("/lessons/{}/{}/complete", set.slug, lesson.slug), language)) {
                         button type="submit" { (t.mark_done) }
                     }
@@ -2041,15 +2034,22 @@ async fn lesson_page(
 /// Development only: buttons on a lesson of a form to change the progress
 /// in its set, see `dev_progress`.
 fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Language) -> Markup {
-    let action = href(
-        &format!("/lessons/{}/{}/dev", set.slug, lesson.slug),
-        language,
-    );
+    let path = format!("/lessons/{}/{}", set.slug, lesson.slug);
+    let action = href(&format!("{path}/dev"), language);
     let button = |value: &str, label: &str| {
         html! { button type="submit" name="action" value=(value) { (label) } }
     };
+    // Passing a lesson as its quiz would, today, so that a pause after it
+    // holds back the next one; a lesson passed by practice has its own
+    // button for that.
+    let today = access == Access::Open && lesson.passing != Some(Passing::Practice);
     html! {
         form.email-form.dev-tools method="post" action=(action) {
+            @if today {
+                button type="submit" formaction=(href(&format!("{path}/complete"), language)) {
+                    "Development: mark practiced today"
+                }
+            }
             @if access == Access::Done {
                 (button(DEV_UNPASS, "Development: mark not practiced"))
             }
@@ -3679,12 +3679,25 @@ mod tests {
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(
-            reply
-                .body
-                .contains("Development only: this lesson can also")
-        );
+        assert!(reply.body.contains("Development: mark practiced today"));
+        assert!(!reply.body.contains("Mark as practiced"));
+        let reply = site
+            .post(
+                "/lessons/slow-set/opening/complete?lang=en",
+                Some(&session),
+                "",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("mark practiced today"));
+        let reply = site
+            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .await?;
         assert!(reply.body.contains("Mark as practiced"));
+        assert!(!reply.body.contains("mark practiced today"));
 
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(reply.body.contains("Development: start a month"));
