@@ -1174,18 +1174,21 @@ impl Members {
         if subscription.user_id().is_some_and(|id| id != user.id) {
             tracing::warn!(subscription = %subscription.id, user = user.id, "A subscription's customer and user id differ");
         }
-        if !subscription.is_active() {
-            // A customer Stripe no longer has, e.g. deleted with its
-            // account, has no other.
-            let other = match stripe.active_subscription(&subscription.customer).await {
-                Ok(other) => other,
-                Err(error) if error.is_missing(Some("customer")) => None,
-                Err(error) => return Err(Failure(error.to_string())),
-            };
-            if let Some(other) = other {
-                tracing::warn!(ended = %subscription.id, active = %other.id, "A customer has another active subscription");
-                subscription = other;
-            }
+        // The membership is the customer's subscription paid furthest, which
+        // may be another than the one told about, e.g. one paid in another
+        // tab. A customer Stripe no longer has, e.g. deleted with its
+        // account, has no other.
+        let furthest = match stripe.active_subscription(&subscription.customer).await {
+            Ok(furthest) => furthest,
+            Err(error) if error.is_missing(Some("customer")) => None,
+            Err(error) => return Err(Failure(error.to_string())),
+        };
+        if let Some(other) = furthest.filter(|other| {
+            other.id != subscription.id
+                && (!subscription.is_active() || other.period_end() > subscription.period_end())
+        }) {
+            tracing::warn!(told = %subscription.id, recorded = %other.id, "A customer has another active subscription, paid further");
+            subscription = other;
         }
         let until = subscription
             .period_end()
@@ -5408,8 +5411,18 @@ mod tests {
             reply.body
         );
 
-        // With two subscriptions after all, the one ending keeps the
-        // membership on the other.
+        // With two subscriptions after all, the one paid further is the
+        // membership, whichever is told about.
+        let year_end = period_end + 335 * 24 * 3600;
+        fake.set_other(user.id, "active", year_end);
+        let payload =
+            r#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_1"}}}"#;
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
+        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
+        assert!(user.is_paid(Utc::now() + Duration::days(300)));
+
+        // The one ending keeps the membership on the other.
         fake.set_other(user.id, "active", period_end);
         fake.set_subscription(user.id, "canceled", period_end);
         let payload =
