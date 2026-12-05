@@ -4783,6 +4783,10 @@ mod tests {
                 "id": "price_month", "unit_amount": 2500, "currency": "eur",
                 "recurring": { "interval": "month" },
             }),
+            ("GET", "/v1/prices/price_dollars") => serde_json::json!({
+                "id": "price_dollars", "unit_amount": 2500, "currency": "usd",
+                "recurring": { "interval": "month" },
+            }),
             ("GET", "/v1/prices/price_year") => serde_json::json!({
                 "id": "price_year", "unit_amount": 25000, "currency": "eur",
                 "recurring": { "interval": "year" },
@@ -5172,7 +5176,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_price_stripe_doesnt_know_stops_the_start() -> TestResult {
+    async fn a_price_unknown_or_not_in_euros_stops_the_start() -> TestResult {
         let fake = Arc::new(FakeStripe::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -5180,17 +5184,22 @@ mod tests {
             .fallback(fake_stripe_api)
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, api).await });
-        let connected = Stripe::connect(stripe::Settings {
-            api_url: format!("http://{address}"),
-            secret_key: "sk_test".to_string(),
-            webhook_secret: "whsec_test".to_string(),
-            monthly_price: "price_mistyped".to_string(),
-            yearly_price: "price_year".to_string(),
-            automatic_tax: false,
-        })
-        .await;
-        let error = connected.err().ok_or("connected")?;
-        assert!(error.contains("price_mistyped"), "{error}");
+        for (price, said) in [
+            ("price_mistyped", "price_mistyped"),
+            ("price_dollars", "should be in euros, not usd"),
+        ] {
+            let connected = Stripe::connect(stripe::Settings {
+                api_url: format!("http://{address}"),
+                secret_key: "sk_test".to_string(),
+                webhook_secret: "whsec_test".to_string(),
+                monthly_price: price.to_string(),
+                yearly_price: "price_year".to_string(),
+                automatic_tax: false,
+            })
+            .await;
+            let error = connected.err().ok_or("connected")?;
+            assert!(error.contains(said), "{error}");
+        }
         Ok(())
     }
 

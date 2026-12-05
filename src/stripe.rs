@@ -331,6 +331,16 @@ impl Stripe {
             .request(reqwest::Method::GET, &format!("/v1/prices/{id}"), &[])
             .await?;
         match (price.unit_amount, price.recurring) {
+            // Prices are shown in euros and cents, see `Price::text`.
+            _ if price.currency != "eur" => Err(StripeError::Refused {
+                status: 400,
+                code: None,
+                param: None,
+                text: format!(
+                    "Stripe price {id} should be in euros, not {}",
+                    price.currency
+                ),
+            }),
             (Some(amount), Some(_)) => Ok(Price {
                 id: price.id,
                 amount,
@@ -517,7 +527,9 @@ impl Stripe {
             }
         }
         let timestamp = timestamp.ok_or("no timestamp in the signature")?;
-        if (now - timestamp).abs() > WEBHOOK_TOLERANCE_SECONDS {
+        // Checked: the timestamp is anyone's to send.
+        let age = now.checked_sub(timestamp).map(i64::unsigned_abs);
+        if age.is_none_or(|age| age > WEBHOOK_TOLERANCE_SECONDS.unsigned_abs()) {
             return Err("the signature is too old".to_string());
         }
         let valid = signatures.iter().any(|signature| {
@@ -666,6 +678,11 @@ mod tests {
             br#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_2"}}}"#;
         assert!(stripe.webhook(changed, &signature, now).is_err());
         assert!(stripe.webhook(payload, "v1=abc", now).is_err());
+        // Timestamps far out of range are refused, not overflowed.
+        for far in [i64::MIN, i64::MAX] {
+            let header = format!("t={far},v1=00ff");
+            assert!(stripe.webhook(payload, &header, now).is_err());
+        }
         Ok(())
     }
 
