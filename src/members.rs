@@ -1810,7 +1810,7 @@ fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
     html! {
         @if !videos.is_empty() {
             details.earlier-videos {
-                summary { (t.earlier_videos) " (" (videos.len()) ")" }
+                summary { (t.earlier_videos) }
                 @for video in videos {
                     (PreEscaped(&video.player))
                 }
@@ -4914,17 +4914,13 @@ mod tests {
         let shown = reply.body.find(third).ok_or("movement 3 not shown")?;
         let toggle = reply
             .body
-            .find(r#"<details class="earlier-videos"><summary>Earlier in the form (1)</summary>"#)
+            .find(r#"<details class="earlier-videos"><summary>Earlier in the form</summary>"#)
             .ok_or("no toggle")?;
         let earlier = reply.body.find(first).ok_or("first place not shown")?;
         assert!(shown < toggle && toggle < earlier, "{}", reply.body);
         assert_eq!(reply.body.matches("video-notice").count(), 1);
         let reply = site.get("/lessons/form/a?lang=fi", Some(&session)).await?;
-        assert!(
-            reply
-                .body
-                .contains("<summary>Aiemmin sarjassa (1)</summary>")
-        );
+        assert!(reply.body.contains("<summary>Aiemmin sarjassa</summary>"));
         assert!(
             reply.body.contains(
                 r#"<figcaption><a href="/lessons/form/r?lang=fi">Toisto</a></figcaption>"#
@@ -4951,7 +4947,12 @@ mod tests {
             "{body}"
         );
         assert!(fifth_at < first_at, "{body}");
-        assert_eq!(body.matches("Earlier in the form (1)").count(), 2, "{body}");
+        assert_eq!(
+            body.matches("<summary>Earlier in the form</summary>")
+                .count(),
+            2,
+            "{body}"
+        );
         assert_eq!(body.matches("<details").count(), 2, "{body}");
         // The way on from a passed lesson to a reiteration, by its title
         let reply = site.get("/lessons/form/c?lang=en", Some(&session)).await?;
