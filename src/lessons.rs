@@ -886,7 +886,6 @@ fn resolve_order(
     Ok(order)
 }
 
-/// The kind of the set in `entry`.
 /// Checks the set of `entry`, coming after `sets`, and gives its kind and
 /// the positions of the sets it requires.
 fn check_set(entry: &SetEntry, sets: &[Set]) -> Result<(Kind, Vec<usize>), String> {
@@ -1357,8 +1356,9 @@ fn after_lessons(
     after
 }
 
-/// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in
-/// Finnish, and the videos they show, warning about the missing ones.
+/// A lesson's texts as HTML, in English and in Finnish; the videos they
+/// show; and in each language, the groups of videos of its movement's
+/// places, see `lesson_texts`.
 type LessonTexts = ([Vec<Section>; 2], HashSet<String>, [Vec<VideoGroup>; 2]);
 
 /// The lesson `key`'s texts in `lesson_dir` as HTML, in English and in

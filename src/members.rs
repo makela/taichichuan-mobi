@@ -1625,7 +1625,6 @@ fn listing_rows<'a>(
     }
 }
 
-/// E.g. "Movement 1" or "Movements 5, 30".
 /// "← After: X, Y": links to the lessons a lesson starts after, at the
 /// movements it starts after, for a text without sections on them.
 fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: Language) -> Markup {
@@ -1640,6 +1639,7 @@ fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: L
     }
 }
 
+/// E.g. "Movement 1" or "Movements 5, 30".
 fn movements_text(t: &Translations, movements: &[u8]) -> String {
     let label = if movements.len() == 1 {
         t.movement
