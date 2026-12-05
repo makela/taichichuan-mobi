@@ -99,6 +99,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let members = members.clone();
         tokio::spawn(async move { members.fetch_missing_prices().await });
     }
+    // Kept to finish the emails being sent when the server stops.
+    let sending = members.clone();
     let app = app(Path::new(&static_dir), dev, &site_url, members);
     // Behind a reverse proxy, set HOST=127.0.0.1 to accept local connections only.
     let bind_addr = if host.contains(':') {
@@ -134,8 +136,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     tracing::info!(address = %local_addr, "HTTP server stopped");
+    if let Some(members) = sending {
+        members.finish_sending(EMAILS_FINISH_WITHIN).await;
+    }
     Ok(())
 }
+
+/// How long a stopping server waits for the emails still being sent.
+const EMAILS_FINISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Completes on Ctrl-C or, on Unix, SIGTERM (sent e.g. by systemd and watchexec).
 async fn shutdown_signal() {

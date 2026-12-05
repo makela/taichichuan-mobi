@@ -1002,6 +1002,24 @@ async fn dev_membership(
     Ok(redirect("/account", visit.language))
 }
 
+impl Members {
+    /// Waits for the login links being emailed in the background, at most
+    /// `within`, e.g. as the server stops.
+    pub async fn finish_sending(&self, within: std::time::Duration) {
+        let pending = || self.sending.load(std::sync::atomic::Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + within;
+        while pending() > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        if pending() > 0 {
+            tracing::error!(
+                pending = pending(),
+                "Stopped with login emails still being sent"
+            );
+        }
+    }
+}
+
 /// How often the prices are fetched again while Stripe can't be reached.
 pub const PRICES_RETRY_EVERY: std::time::Duration = std::time::Duration::from_mins(1);
 
@@ -2859,14 +2877,9 @@ mod tests {
 
         /// Waits for the emails being sent in the background.
         async fn emails_sent(&self) {
-            while self
-                .members
-                .sending
-                .load(std::sync::atomic::Ordering::SeqCst)
-                > 0
-            {
-                tokio::task::yield_now().await;
-            }
+            self.members
+                .finish_sending(std::time::Duration::from_secs(5))
+                .await;
         }
 
         /// The secrets in the links of the emails sent so far.
