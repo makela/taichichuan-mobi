@@ -57,7 +57,8 @@ start-up from the directory in `CONTENT_DIR`: `course.toml` lists its sets,
 which are forms (the slow set, the fast set, weapons) or practices beside them,
 and each set's `<set>/lessons.toml` lists its lessons, with each lesson's text in
 `<set>/<lesson>/en.md` and `fi.md` (Markdown; subheadings with `###`). A set
-can have an intro above its lessons, in `<set>/en.md` and `fi.md`. The format
+can have an intro above its lessons, in `<set>/en.md` and `fi.md`, and a text
+shown once the whole set is passed, in `<set>/done.en.md` and `done.fi.md`. The format
 is described at the top of `src/lessons.rs`, and `tests/lessons` has a made-up
 example. A form's lessons can also include reiterations (`reiteration = true`)
 of movements taught in lessons above them, passed in their place like the

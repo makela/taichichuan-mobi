@@ -1837,6 +1837,7 @@ async fn set_page(
     let missing = progress
         .as_ref()
         .and_then(|progress| members.course.missing_set(position, &progress.completed));
+    let passed_note = set_passed_line(&members.course, position, progress.as_ref(), t);
     let item = |lesson_position: usize, lesson: &Lesson| {
         let id = LessonId {
             set: position,
@@ -1895,6 +1896,7 @@ async fn set_page(
                 @if let Some(required) = missing {
                     p { (members.lock_text(t, language, Access::NeedsSet(required))) }
                 }
+                @if let Some(note) = &passed_note { (note) }
                 @if set.kind == Kind::Form {
                     ol.lessons.by-movement {
                         @for (lesson_position, lesson) in set.lessons.iter().enumerate() {
@@ -1965,6 +1967,12 @@ async fn lesson_page(
     };
     let paused =
         next.is_some() && members.access(next_id, progress.as_ref()) == Access::NeedsTomorrow;
+    // The set's last lesson, passed with every other: the set is passed.
+    let set_passed = id.lesson + 1 == set.lessons.len()
+        && access == Access::Done
+        && progress
+            .as_ref()
+            .is_some_and(|progress| members.course.finished(id.set, &progress.completed));
     let resume = (access == Access::NeedsPrevious)
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
@@ -1988,6 +1996,9 @@ async fn lesson_page(
                     }
                     @if paused {
                         (pause_note(&html! { (t.pause_today) }))
+                    }
+                    @if set_passed {
+                        (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
                     }
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, language, wrong_answer))
@@ -2216,6 +2227,58 @@ fn next_link(
     }
 }
 
+/// On a form's page once the whole set is passed, a line saying so.
+fn set_passed_line(
+    course: &Course,
+    set: usize,
+    progress: Option<&Progress>,
+    t: &Translations,
+) -> Option<Markup> {
+    let form = course.sets()[set].kind == Kind::Form;
+    progress
+        .filter(|progress| form && course.finished(set, &progress.completed))
+        .map(|_| {
+            html! {
+                p.lesson-passed {
+                    span.lesson-status.done { (PreEscaped(ICON_DONE)) }
+                    (t.set_passed_short)
+                }
+            }
+        })
+}
+
+/// On a set's last lesson once the whole set is passed: the set's own text
+/// for it, or a short congratulation, and links to the sets it opened.
+fn set_passed_note(
+    course: &Course,
+    set: usize,
+    progress: Option<&Progress>,
+    t: &Translations,
+    language: Language,
+) -> Markup {
+    let text = course.sets()[set].done_text(language);
+    let opened = progress.map_or_else(Vec::new, |progress| {
+        course.opened_by(set, &progress.completed)
+    });
+    html! {
+        div.set-passed {
+            @if text.is_empty() {
+                p { (t.set_passed) }
+            } @else {
+                div.lesson-text { (PreEscaped(text)) }
+            }
+        }
+        @for opened in opened {
+            @let opened = &course.sets()[opened];
+            p.lesson-nav.lesson-next {
+                (t.next_lesson) ": "
+                a href=(set_href(opened, None, language)) { (opened.title(language)) }
+                " →"
+            }
+        }
+    }
+}
+
 /// A note on a pause between lessons, with a moon.
 fn pause_note(text: &Markup) -> Markup {
     html! {
@@ -2402,10 +2465,12 @@ async fn pass_lesson(
         .accounts
         .complete(user.id, &lesson.key, Utc::now())
         .await?;
-    Ok(match set.lessons.get(id.lesson + 1) {
-        Some(next) => Redirect::to(&set_href(set, Some(next), language)).into_response(),
-        None => redirect("/lessons", language),
-    })
+    if let Some(next) = set.lessons.get(id.lesson + 1) {
+        return Ok(Redirect::to(&set_href(set, Some(next), language)).into_response());
+    }
+    // The last lesson: back to it, where passing the whole set shows.
+    let link = set_href(set, Some(lesson), language);
+    Ok(Redirect::to(&format!("{link}#passed")).into_response())
 }
 
 /// The answers to a quiz: the value of the choice made for each question,
@@ -3663,7 +3728,64 @@ mod tests {
             )
         );
 
-        // Passing the last lesson of a set leads back to the sets.
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn passing_a_whole_set_congratulates() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let accounts = &site.members.accounts;
+        accounts
+            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .await?;
+        for lesson in ["preparation", "opening", "single-whip"] {
+            let day_before = Utc::now() - Duration::days(1);
+            accounts
+                .complete(user.id, &format!("slow-set/{lesson}"), day_before)
+                .await?;
+        }
+        // The last lesson of a passed set shows the set's own text for it,
+        // and links to the set it opened.
+        let reply = site
+            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply.body.contains(r#"<div class="set-passed"><div class="lesson-text"><p>Well done: now <a href="/lessons/slow-set/preparation?lang=en#movement-1">practice it</a> every day.</p>"#),
+            "{}",
+            reply.body
+        );
+        assert!(
+            reply
+                .body
+                .contains(r#"src="/lessons/slow-set/videos/whole.mp4?lang=en""#)
+        );
+        assert!(
+            reply
+                .body
+                .contains(r#"Next: <a href="/lessons/fast-set?lang=en">Fast Set</a> →"#)
+        );
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("You've passed the whole set."));
+        // Its earlier lessons don't.
+        let reply = site
+            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("set-passed"));
+
+        // Passing the last lesson of a set leads back to it, which says so.
+        let reply = site
+            .get("/lessons/fast-set?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("passed the whole set"));
         let reply = site
             .post(
                 "/lessons/fast-set/fast-opening/complete?lang=en",
@@ -3671,7 +3793,19 @@ mod tests {
                 "",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons?lang=en");
+        assert_eq!(
+            reply.location(),
+            "/lessons/fast-set/fast-opening?lang=en#passed"
+        );
+        let reply = site
+            .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply.body.contains(r#"<div class="set-passed"><p>Congratulations, you've passed the whole set!</p></div>"#),
+            "{}",
+            reply.body
+        );
+        assert!(!reply.body.contains("Next: <a"));
         Ok(())
     }
 

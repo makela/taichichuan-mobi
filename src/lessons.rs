@@ -8,7 +8,8 @@
 //! <name>.mp4                    videos the course's intro shows
 //! <set>/lessons.toml            the set's lessons, in order
 //! <set>/en.md, <set>/fi.md      optional: the set's intro, above its lessons
-//! <set>/<name>.mp4              videos the intro shows
+//! <set>/done.en.md, done.fi.md  optional: shown once the whole set is passed
+//! <set>/<name>.mp4              videos the intro and those texts show
 //! <set>/<lesson>/en.md          lesson text in English, Markdown
 //! <set>/<lesson>/fi.md          lesson text in Finnish
 //! <set>/<lesson>/<name>.mp4     videos, shown where a text puts them
@@ -57,6 +58,11 @@
 //! movements, in both languages or neither. Its videos are for those logged
 //! in; others see the text without them. The course's intro is written the
 //! same way, without links to movements, which belong to a set.
+//!
+//! A set's text for passing the whole of it, `done.en.md` and `done.fi.md`,
+//! is written like its intro, in both languages or neither. It is shown on
+//! the set's last lesson once every lesson of the set is passed; without
+//! it, a short congratulation is.
 //!
 //! Each set in `course.toml`:
 //!
@@ -285,6 +291,8 @@ pub struct Set {
     requires: Vec<usize>,
     pub lessons: Vec<Lesson>,
     intro: Intro,
+    /// Shown once the whole set is passed.
+    done: Intro,
 }
 
 impl Set {
@@ -394,9 +402,16 @@ impl Set {
         self.intro.html(language, videos)
     }
 
-    /// The file of the video `name`, if the set's intro shows it.
+    /// The set's text for passing the whole of it as HTML, empty if it has
+    /// none.
+    pub fn done_text(&self, language: Language) -> &str {
+        self.done.html(language, true)
+    }
+
+    /// The file of the video `name`, if the set's intro or its text for
+    /// passing it shows it.
     pub fn video(&self, name: &str) -> Option<PathBuf> {
-        self.intro.video(name)
+        self.intro.video(name).or_else(|| self.done.video(name))
     }
 }
 
@@ -936,7 +951,8 @@ impl Course {
                 return Err(format!("set {set:?} has no lessons"));
             }
             let teaching = teaching_lessons(&lessons_file.lessons);
-            let intro = set_intro(&dir.join(set), set, &teaching)?;
+            let intro = set_intro(&dir.join(set), set, &teaching, "")?;
+            let done = set_intro(&dir.join(set), set, &teaching, "done.")?;
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
             let mut paid_seen = false;
@@ -1015,6 +1031,7 @@ impl Course {
                 requires,
                 lessons,
                 intro,
+                done,
             });
         }
 
@@ -1109,10 +1126,26 @@ impl Course {
         })
     }
 
-    fn finished(&self, set: usize, completed: &HashSet<String>) -> bool {
+    /// Whether every lesson of the set at position `set` is among
+    /// `completed`, keys of the lessons passed.
+    #[must_use]
+    pub fn finished(&self, set: usize, completed: &HashSet<String>) -> bool {
         self.sets
             .get(set)
             .is_some_and(|found| self.passed(set, completed) == found.lessons.len())
+    }
+
+    /// The sets that require the set at position `set` and that
+    /// `completed`, keys of the lessons passed, has opened: every set they
+    /// require finished.
+    #[must_use]
+    pub fn opened_by(&self, set: usize, completed: &HashSet<String>) -> Vec<usize> {
+        (0..self.sets.len())
+            .filter(|&other| {
+                self.sets[other].requires.contains(&set)
+                    && self.missing_set(other, completed).is_none()
+            })
+            .collect()
     }
 
     /// The first set that `set` requires and that isn't finished, if any.
@@ -1421,15 +1454,17 @@ fn course_intro(dir: &Path) -> Result<Intro, String> {
         teaching: &HashMap::new(),
         own: &[],
     };
-    read_intro(dir, "the course", "/lessons/videos/", &links)
+    read_intro(dir, "", "the course", "/lessons/videos/", &links)
 }
 
-/// The set `set`'s intro in `set_dir`; its links to movements go to the
-/// lessons `teaching` them.
+/// The set `set`'s intro in `set_dir`, or with `prefix` "done.", its text
+/// for passing the whole set; its links to movements go to the lessons
+/// `teaching` them.
 fn set_intro(
     set_dir: &Path,
     set: &str,
     teaching: &HashMap<u8, (usize, String)>,
+    prefix: &str,
 ) -> Result<Intro, String> {
     let links = MovementLinks {
         set,
@@ -1438,17 +1473,19 @@ fn set_intro(
     };
     read_intro(
         set_dir,
+        prefix,
         &format!("set {set:?}"),
         &format!("/lessons/{set}/videos/"),
         &links,
     )
 }
 
-/// The intro of `what` in `dir`, written in both languages or neither; its
-/// videos are served under `videos_url`, its links to movements go where
-/// `links` says.
+/// The intro of `what` in `dir`, from `<prefix>en.md` and `<prefix>fi.md`,
+/// written in both languages or neither; its videos are served under
+/// `videos_url`, its links to movements go where `links` says.
 fn read_intro(
     dir: &Path,
+    prefix: &str,
     what: &str,
     videos_url: &str,
     links: &MovementLinks,
@@ -1458,13 +1495,13 @@ fn read_intro(
         ..Intro::default()
     };
     let languages = [Language::En, Language::Fi];
-    let paths = languages.map(|language| dir.join(format!("{}.md", language.code())));
+    let paths = languages.map(|language| dir.join(format!("{prefix}{}.md", language.code())));
     match paths.each_ref().map(|path| path.is_file()) {
         [false, false] => return Ok(intro),
         [true, true] => {}
         _ => {
             return Err(format!(
-                "{what}: write its intro in both en.md and fi.md, or in neither"
+                "{what}: write {prefix}en.md and {prefix}fi.md both, or neither"
             ));
         }
     }
@@ -3055,7 +3092,10 @@ mod tests {
             "Start from [x](movement:1).\n\n![Whole](intro.mp4)\n",
         )?;
         let error = Course::load(&content.0).err().ok_or("loaded")?;
-        assert!(error.contains("both en.md and fi.md"), "{error}");
+        assert!(
+            error.contains("write en.md and fi.md both, or neither"),
+            "{error}"
+        );
 
         std::fs::write(set_dir.join("fi.md"), "Aluksi.\n\n![Koko](intro-fi.mp4)\n")?;
         let loaded = Course::load(&content.0)?;
@@ -3087,6 +3127,24 @@ mod tests {
         assert_eq!(set.video("intro.mp4"), Some(set_dir.join("intro.mp4")));
         assert_eq!(set.video("en.md"), None);
 
+        std::fs::write(
+            set_dir.join("done.en.md"),
+            "Well done.\n\n![Whole](whole.mp4)\n",
+        )?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(
+            error.contains("write done.en.md and done.fi.md both, or neither"),
+            "{error}"
+        );
+        std::fs::write(set_dir.join("done.fi.md"), "Hienoa.\n")?;
+        let loaded = Course::load(&content.0)?;
+        let (_, set) = loaded.find_set("a").ok_or("no set")?;
+        assert!(set.done_text(Language::En).starts_with("<p>Well done.</p>"));
+        assert_eq!(set.done_text(Language::Fi), "<p>Hienoa.</p>\n");
+        assert_eq!(set.video("whole.mp4"), Some(set_dir.join("whole.mp4")));
+        std::fs::remove_file(set_dir.join("done.en.md"))?;
+        std::fs::remove_file(set_dir.join("done.fi.md"))?;
+
         std::fs::write(set_dir.join("fi.md"), "[y](movement:7)")?;
         let error = Course::load(&content.0).err().ok_or("loaded")?;
         assert!(error.contains("fi.md: movement:7"), "{error}");
@@ -3105,7 +3163,7 @@ mod tests {
         std::fs::write(content.0.join("fi.md"), "Tervetuloa.\n")?;
         let error = Course::load(&content.0).err().ok_or("loaded")?;
         assert!(
-            error.contains("the course: write its intro in both en.md and fi.md"),
+            error.contains("the course: write en.md and fi.md both, or neither"),
             "{error}"
         );
 

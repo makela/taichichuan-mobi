@@ -397,6 +397,24 @@ p.lesson-meta {
   color: #86efac;
 }
 
+/* On a set's last lesson once the whole set is passed: the set's text for
+   it, or a congratulation, in a box edged in the passed lessons' green. */
+.set-passed {
+  margin: 0 2.25rem 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgb(134 239 172 / 0.45);
+  border-radius: 0.375rem;
+  background: rgb(134 239 172 / 0.08);
+}
+
+.set-passed > p {
+  color: #86efac;
+}
+
+.set-passed .lesson-text {
+  margin: 0;
+}
+
 /* Under a passed lesson before a pause, practice now, more tomorrow, and
    on the lesson waiting for tomorrow: a note edged in the text's color,
    with a moon. */

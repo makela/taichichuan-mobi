@@ -465,6 +465,11 @@ struct Translations {
     continue_from: &'static str,
     mark_done: &'static str,
     lesson_done: &'static str,
+    /// On a set's last lesson once the whole set is passed, without a text
+    /// of the set's own for it
+    set_passed: &'static str,
+    /// On a set's page once the whole set is passed
+    set_passed_short: &'static str,
     server_error_title: &'static str,
     server_error: &'static str,
     /// Under a lesson's first video, see `lessons::render_lesson_text`
@@ -587,6 +592,8 @@ impl Translations {
                 continue_from: "Continue from {lesson}.",
                 mark_done: "Mark as practiced",
                 lesson_done: "You have passed this lesson.",
+                set_passed: "Congratulations, you've passed the whole set!",
+                set_passed_short: "You've passed the whole set.",
                 server_error_title: "Something went wrong",
                 server_error: "Please try again in a while.",
                 video_notice: "The videos are for your own practice only. Downloading or sharing them is against the terms of use.",
@@ -700,6 +707,8 @@ impl Translations {
                 continue_from: "Jatka oppitunnista {lesson}.",
                 mark_done: "Merkitse harjoitelluksi",
                 lesson_done: "Olet läpäissyt tämän oppitunnin.",
+                set_passed: "Onnittelut, olet läpäissyt koko sarjan!",
+                set_passed_short: "Olet läpäissyt koko sarjan.",
                 server_error_title: "Jokin meni vikaan",
                 server_error: "Yritä hetken päästä uudelleen.",
                 video_notice: "Videot ovat vain omaa harjoitteluasi varten. Niiden lataaminen tai jakaminen on käyttöehtojen vastaista.",
