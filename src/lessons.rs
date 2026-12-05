@@ -408,10 +408,15 @@ impl Set {
         self.done.html(language, true)
     }
 
-    /// The file of the video `name`, if the set's intro or its text for
-    /// passing it shows it.
+    /// The file of the video `name`, if the set's intro shows it.
     pub fn video(&self, name: &str) -> Option<PathBuf> {
-        self.intro.video(name).or_else(|| self.done.video(name))
+        self.intro.video(name)
+    }
+
+    /// The file of the video `name`, if the set's text for passing it
+    /// shows it: for those who have passed the set only.
+    pub fn done_video(&self, name: &str) -> Option<PathBuf> {
+        self.done.video(name)
     }
 }
 
@@ -1459,7 +1464,7 @@ fn course_intro(dir: &Path) -> Result<Intro, String> {
 
 /// The set `set`'s intro in `set_dir`, or with `prefix` "done.", its text
 /// for passing the whole set; its links to movements go to the lessons
-/// `teaching` them.
+/// `teaching` them. Warnings about its missing videos name which it is.
 fn set_intro(
     set_dir: &Path,
     set: &str,
@@ -1471,10 +1476,15 @@ fn set_intro(
         teaching,
         own: &[],
     };
+    let what = if prefix.is_empty() {
+        format!("set {set:?}")
+    } else {
+        format!("set {set:?} {prefix}en.md/fi.md")
+    };
     read_intro(
         set_dir,
         prefix,
-        &format!("set {set:?}"),
+        &what,
         &format!("/lessons/{set}/videos/"),
         &links,
     )
@@ -3141,7 +3151,8 @@ mod tests {
         let (_, set) = loaded.find_set("a").ok_or("no set")?;
         assert!(set.done_text(Language::En).starts_with("<p>Well done.</p>"));
         assert_eq!(set.done_text(Language::Fi), "<p>Hienoa.</p>\n");
-        assert_eq!(set.video("whole.mp4"), Some(set_dir.join("whole.mp4")));
+        assert_eq!(set.video("whole.mp4"), None);
+        assert_eq!(set.done_video("whole.mp4"), Some(set_dir.join("whole.mp4")));
         std::fs::remove_file(set_dir.join("done.en.md"))?;
         std::fs::remove_file(set_dir.join("done.fi.md"))?;
 

@@ -2401,16 +2401,24 @@ async fn set_video(
 ) -> Page {
     let visit = members.visit(query, request.headers()).await?;
     let language = visit.language;
-    let Some((_, set)) = members.course.find_set(&set_slug) else {
+    let Some((position, set)) = members.course.find_set(&set_slug) else {
         return Ok(not_found(language));
     };
     if visit.user.is_none() {
         return Ok(redirect("/login", language));
     }
-    let Some(path) = set.video(&file) else {
-        return Ok(not_found(language));
-    };
-    Ok(serve_video(path, request).await)
+    if let Some(path) = set.video(&file) {
+        return Ok(serve_video(path, request).await);
+    }
+    // The videos of the set's text for passing it, for those who have.
+    let passed = members
+        .progress(&visit)
+        .await?
+        .is_some_and(|progress| members.course.finished(position, &progress.completed));
+    match set.done_video(&file).filter(|_| passed) {
+        Some(path) => Ok(serve_video(path, request).await),
+        None => Ok(not_found(language)),
+    }
 }
 
 /// The video file at `path`, in the parts the browser asks for (Range
@@ -2452,7 +2460,8 @@ async fn complete_lesson(
 }
 
 /// Marks `lesson` passed, and goes on to the next lesson, or after the last
-/// one, to the sets, where the next set may have opened.
+/// one, back to it, which says when the whole set is passed and links to
+/// the sets that opened.
 async fn pass_lesson(
     members: &Members,
     user: &User,
@@ -3771,6 +3780,18 @@ mod tests {
                 .body
                 .contains(r#"Next: <a href="/lessons/fast-set?lang=en">Fast Set</a> →"#)
         );
+        // Its videos are for those who have passed the set only.
+        let video = "/lessons/slow-set/videos/whole.mp4?lang=en";
+        let reply = site.get(video, Some(&session)).await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body, "not a real video: whole\n");
+        let other = site.register("bob@example.fi").await?;
+        let reply = site.get(video, Some(&other)).await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        let reply = site
+            .get("/lessons/slow-set/videos/intro.mp4?lang=en", Some(&other))
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK);
         let reply = site
             .get("/lessons/slow-set?lang=en", Some(&session))
             .await?;
