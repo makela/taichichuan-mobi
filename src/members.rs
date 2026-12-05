@@ -2645,13 +2645,19 @@ async fn set_video(
 }
 
 /// The video file at `path`, in the parts the browser asks for (Range
-/// requests) as it plays and seeks.
+/// requests) as it plays and seeks. The browser may keep it, but asks each
+/// time whether it may still use it, so the access to it is checked anew;
+/// an unchanged file is answered "not modified", without sending it again.
 async fn serve_video(path: PathBuf, request: Request) -> Response {
     let Ok(mut response) = ServeFile::new(path).oneshot(request).await;
     let response_headers = response.headers_mut();
     for (name, value) in page_headers() {
         response_headers.insert(name, value);
     }
+    response_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
     response_headers.insert(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("inline"),
@@ -4402,7 +4408,7 @@ mod tests {
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: opening\n");
         assert_eq!(reply.headers[header::CONTENT_TYPE], "video/mp4");
-        assert_eq!(reply.headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "private, no-cache");
         assert_eq!(reply.headers[header::CONTENT_DISPOSITION], "inline");
 
         let request = Request::builder()
@@ -4479,7 +4485,21 @@ mod tests {
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: intro\n");
         assert_eq!(reply.headers[header::CONTENT_TYPE], "video/mp4");
-        assert_eq!(reply.headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "private, no-cache");
+        // Asked again, an unchanged video isn't sent again.
+        let modified = reply
+            .headers
+            .get(header::LAST_MODIFIED)
+            .ok_or("no Last-Modified")?
+            .to_str()?
+            .to_string();
+        let request = Request::builder()
+            .uri("/lessons/slow-set/videos/intro.mp4?lang=en")
+            .header(header::COOKIE, format!("session={session}"))
+            .header(header::IF_MODIFIED_SINCE, modified)
+            .body(Body::empty())?;
+        let again = site.app.clone().oneshot(request).await?;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         // Only the videos the intro shows, not the set's other files
         for uri in [
             "/lessons/slow-set/videos/en.md?lang=en",
