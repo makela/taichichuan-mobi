@@ -17,6 +17,69 @@ const API_VERSION: &str = "2025-03-31.basil";
 /// How old a webhook's signature may be, against replays.
 const WEBHOOK_TOLERANCE_SECONDS: i64 = 300;
 
+/// A failed request to Stripe.
+#[derive(Debug)]
+pub enum StripeError {
+    /// Stripe couldn't be reached, or failed on its side (5xx): worth
+    /// trying again later.
+    Unreachable(String),
+    /// Stripe refused the request (4xx), saying why.
+    Refused {
+        status: u16,
+        /// Stripe's error code, e.g. `resource_missing`.
+        code: Option<String>,
+        /// The parameter it is about, e.g. `customer`.
+        param: Option<String>,
+        text: String,
+    },
+}
+
+impl StripeError {
+    /// Whether the object asked for, or the one `param` names, doesn't exist
+    /// at Stripe, e.g. a customer deleted in Stripe's dashboard.
+    #[must_use]
+    pub fn is_missing(&self, param: Option<&str>) -> bool {
+        match self {
+            Self::Refused {
+                status,
+                code,
+                param: about,
+                ..
+            } => {
+                let missing = *status == 404 || code.as_deref() == Some("resource_missing");
+                missing && (param.is_none() || about.as_deref() == param)
+            }
+            Self::Unreachable(_) => false,
+        }
+    }
+}
+
+impl std::fmt::Display for StripeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(text) | Self::Refused { text, .. } => f.write_str(text),
+        }
+    }
+}
+
+impl From<StripeError> for String {
+    fn from(error: StripeError) -> Self {
+        error.to_string()
+    }
+}
+
+/// The error object of a refused request's body.
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: ErrorObject,
+}
+
+#[derive(Deserialize)]
+struct ErrorObject {
+    code: Option<String>,
+    param: Option<String>,
+}
+
 /// A recurring price, as set up in Stripe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Price {
@@ -186,7 +249,7 @@ impl Stripe {
         method: reqwest::Method,
         path: &str,
         form: &[(&str, String)],
-    ) -> Result<T, String> {
+    ) -> Result<T, StripeError> {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.api_url))
@@ -195,20 +258,29 @@ impl Stripe {
         if !form.is_empty() {
             request = request.form(form);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("Stripe {path}: {error}"))?;
+        let unreachable =
+            |error: reqwest::Error| StripeError::Unreachable(format!("Stripe {path}: {error}"));
+        let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| format!("Stripe {path}: {error}"))?;
-        if !status.is_success() {
-            // Stripe's errors say what is wrong, without secrets.
-            return Err(format!("Stripe {path}: {status}: {body}"));
+        let body = response.text().await.map_err(unreachable)?;
+        // Stripe's errors say what is wrong, without secrets.
+        let text = format!("Stripe {path}: {status}: {body}");
+        if status.is_server_error() {
+            return Err(StripeError::Unreachable(text));
         }
-        serde_json::from_str(&body).map_err(|error| format!("Stripe {path}: {error}"))
+        if !status.is_success() {
+            let error = serde_json::from_str::<ErrorBody>(&body).ok();
+            let (code, param) =
+                error.map_or((None, None), |body| (body.error.code, body.error.param));
+            return Err(StripeError::Refused {
+                status: status.as_u16(),
+                code,
+                param,
+                text,
+            });
+        }
+        serde_json::from_str(&body)
+            .map_err(|error| StripeError::Unreachable(format!("Stripe {path}: {error}")))
     }
 
     async fn price(&self, id: &str) -> Result<Price, String> {
@@ -292,12 +364,13 @@ impl Stripe {
     }
 
     pub async fn subscription(&self, id: &str) -> Result<Subscription, String> {
-        self.request(
-            reqwest::Method::GET,
-            &format!("/v1/subscriptions/{id}"),
-            &[],
-        )
-        .await
+        Ok(self
+            .request(
+                reqwest::Method::GET,
+                &format!("/v1/subscriptions/{id}"),
+                &[],
+            )
+            .await?)
     }
 
     /// The customer portal, where members change or cancel their membership
@@ -317,15 +390,22 @@ impl Stripe {
     }
 
     /// Deletes the customer, which also ends their subscriptions at once.
+    /// A customer already deleted, e.g. in Stripe's dashboard, is done.
     pub async fn delete_customer(&self, customer: &str) -> Result<(), String> {
-        let _: serde_json::Value = self
+        let deleted: Result<serde_json::Value, _> = self
             .request(
                 reqwest::Method::DELETE,
                 &format!("/v1/customers/{customer}"),
                 &[],
             )
-            .await?;
-        Ok(())
+            .await;
+        match deleted {
+            Err(error) if error.is_missing(None) => {
+                tracing::warn!(customer, "The Stripe customer to delete was already gone");
+                Ok(())
+            }
+            other => other.map(|_| ()).map_err(String::from),
+        }
     }
 
     /// Checks a webhook's `Stripe-Signature` header against its body, and

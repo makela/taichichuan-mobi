@@ -4530,7 +4530,13 @@ mod tests {
             ("DELETE", "/v1/customers/cus_1") => {
                 serde_json::json!({ "id": "cus_1", "deleted": true })
             }
-            _ => return StatusCode::NOT_FOUND.into_response(),
+            // Anything else isn't there, as Stripe says it.
+            _ => {
+                let error = serde_json::json!({
+                    "error": { "code": "resource_missing", "param": "id", "message": "No such object" },
+                });
+                return (StatusCode::NOT_FOUND, axum::Json(error)).into_response();
+            }
         };
         axum::Json(json).into_response()
     }
@@ -4770,6 +4776,49 @@ mod tests {
         // Every members' page links to both.
         let reply = site.get("/lessons?lang=fi", None).await?;
         assert!(reply.body.contains(r#"<p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p>"#));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn accounts_are_deleted_though_their_stripe_customer_is_gone() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let accounts = &site.members.accounts;
+        let mut sessions = Vec::new();
+        for (email, customer) in [
+            ("ann@example.fi", "cus_gone"),
+            ("bob@example.fi", "cus_gone_too"),
+        ] {
+            sessions.push(site.register(email).await?);
+            let user = accounts.user_by_email(email).await?.ok_or("no user")?;
+            // Paid once, its customer since deleted in Stripe's dashboard.
+            let until = Utc::now() - Duration::days(1);
+            accounts
+                .record_subscription(user.id, customer, "sub_old", Some(until))
+                .await?;
+        }
+        let reply = site
+            .post("/account/delete?lang=en", Some(&sessions[0]), "confirm=yes")
+            .await?;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert!(accounts.user_by_email("ann@example.fi").await?.is_none());
+        assert!(
+            fake.requests()
+                .iter()
+                .any(|request| request.starts_with("DELETE /v1/customers/cus_gone"))
+        );
+
+        // The sweep of unused accounts deletes such an account too.
+        let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
+        site.members.sweep_inactive(later).await?;
+        site.members
+            .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
+            .await?;
+        assert!(accounts.user_by_email("bob@example.fi").await?.is_none());
+        assert!(
+            fake.requests()
+                .iter()
+                .any(|request| request.starts_with("DELETE /v1/customers/cus_gone_too"))
+        );
         Ok(())
     }
 
