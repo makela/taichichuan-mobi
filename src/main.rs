@@ -864,14 +864,14 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 }
 
 /// `path` is the page's own path, for the links to it in the other languages.
-/// A `compact` header, on the members' pages, leaves out the front page's
-/// quote, so that the page's own content starts near the top.
+/// Every page has the same one-line header; on the `front_page`, the site's
+/// name is the page's heading, and the quote follows.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
-    (head, compact): (&Markup, bool),
+    (head, front_page): (&Markup, bool),
     content: &Markup,
 ) -> Markup {
     html! {
@@ -902,15 +902,15 @@ fn layout(
                 // One line with the site's name and the logo; the front page
                 // has the name as its heading, and the quote below the line.
                 header.compact {
-                    @if compact {
-                        p.site-name { (site_name(language, t)) }
-                    } @else {
+                    @if front_page {
                         h1.site-name { (site_name(language, t)) }
+                    } @else {
+                        p.site-name { (site_name(language, t)) }
                     }
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
                 }
-                @if !compact {
+                @if front_page {
                     figure.quote {
                         blockquote {
                             span.keep-together { (t.quote_first_line) }
@@ -989,7 +989,7 @@ async fn index(
                     meta property="og:image:height" content="432";
                     meta property="og:image:alt" content=(t.profile_alt);
                 },
-                false,
+                true,
             ),
             &html! {
                 h2 { (t.who) }
@@ -1428,6 +1428,24 @@ mod tests {
         for marker in ["canonical", "hreflang", "og:", r#"name="description""#] {
             assert!(!body.contains(marker), "{marker}");
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_the_front_page_has_the_quote_and_the_name_as_heading() -> TestResult {
+        let (_, _, body) = get("/?lang=en", None).await?;
+        assert!(
+            body.contains(r#"<h1 class="site-name"><a href="/?lang=en">taichichuan.mobi</a>"#),
+            "{body}"
+        );
+        assert!(body.contains(r#"<figure class="quote">"#));
+        let (_, _, body) = get("/does-not-exist?lang=en", None).await?;
+        assert!(
+            body.contains(r#"<p class="site-name"><a href="/?lang=en">taichichuan.mobi</a>"#),
+            "{body}"
+        );
+        assert!(!body.contains("<h1"));
+        assert!(!body.contains(r#"<figure class="quote">"#));
         Ok(())
     }
 

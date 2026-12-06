@@ -439,7 +439,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         t,
         path,
         title,
-        (&html! {}, true),
+        (&html! {}, false),
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
