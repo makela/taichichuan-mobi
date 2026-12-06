@@ -86,6 +86,8 @@
 //! [[lesson]]
 //! slug = "preparation"
 //! title = { en = "Preparation", fi = "Valmistautuminen" }
+//! chinese = "预备式"            # optional, with pinyin: shown by the title
+//! pinyin = "Yùbèi shì"
 //! movements = [1]              # the form's movements, repetitions included
 //! passing = "practice"         # "practice" or "quiz"
 //! free = true                  # optional; free lessons come first
@@ -220,6 +222,9 @@ struct LessonEntry {
     slug: String,
     /// None only for a reiteration, named after its movements.
     title: Option<Titles>,
+    /// The name in Chinese characters, and in pinyin.
+    chinese: Option<String>,
+    pinyin: Option<String>,
     #[serde(default)]
     movements: Vec<u8>,
     passing: Option<Passing>,
@@ -460,6 +465,8 @@ impl Intro {
 
 pub struct Lesson {
     pub slug: String,
+    /// The name in Chinese characters and in pinyin, shown by the title.
+    pub chinese: Option<(String, String)>,
     /// "set/lesson", as passed lessons are stored.
     pub key: String,
     pub movements: Vec<u8>,
@@ -865,6 +872,25 @@ fn resolve_answers(
     Ok(())
 }
 
+/// A lesson's name in Chinese characters and in pinyin, which go together.
+fn chinese_name(
+    key: &str,
+    chinese: Option<String>,
+    pinyin: Option<String>,
+) -> Result<Option<(String, String)>, String> {
+    match (chinese, pinyin) {
+        (Some(chinese), Some(pinyin))
+            if !chinese.trim().is_empty() && !pinyin.trim().is_empty() =>
+        {
+            Ok(Some((chinese, pinyin)))
+        }
+        (None, None) => Ok(None),
+        _ => Err(format!(
+            "lesson {key:?}: chinese and pinyin go together, both written"
+        )),
+    }
+}
+
 /// What a question is known by without an `id` of its own: the first 12
 /// hexadecimal digits of the SHA-256 of its English text.
 fn question_id(text: &str) -> String {
@@ -1040,6 +1066,7 @@ impl Course {
                     after_lessons(&teaching, &lesson.movements, lesson.reiteration, position);
                 questions.push(std::mem::take(&mut lesson.questions));
                 lessons.push(Lesson {
+                    chinese: chinese_name(&key, lesson.chinese, lesson.pinyin)?,
                     slug: lesson.slug,
                     key,
                     movements: lesson.movements,
@@ -2959,6 +2986,19 @@ mod tests {
                     x,
                 )],
                 "the choice \"B\" is there twice",
+            ),
+            (
+                "chinese-alone",
+                form.clone(),
+                vec![(
+                    "a",
+                    lesson(
+                        "x",
+                        "movements = [1]\npassing = \"practice\"\nchinese = \"单鞭\"\n",
+                    ),
+                    x,
+                )],
+                "chinese and pinyin go together",
             ),
             (
                 "question-twice",

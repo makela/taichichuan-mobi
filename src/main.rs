@@ -856,12 +856,14 @@ fn logo_phase(now: std::time::SystemTime) -> String {
 }
 
 /// `path` is the page's own path, for the links to it in the other languages.
+/// A `compact` header, on the members' pages, is a line with the site's name
+/// and the logo, so that the page's own content starts near the top.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
-    head: &Markup,
+    (head, compact): (&Markup, bool),
     content: &Markup,
 ) -> Markup {
     html! {
@@ -889,6 +891,15 @@ fn layout(
                     " · "
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
+                @if compact {
+                    header.compact {
+                        p.site-name {
+                            a href={ "/?lang=" (language.code()) } { (SITE_NAME) }
+                            span.site-tagline { " · " (t.site_title) }
+                        }
+                        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                    }
+                } @else {
                 header {
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
@@ -902,6 +913,7 @@ fn layout(
                         }
                         figcaption { "- " (t.quote_attribution) }
                     }
+                }
                 }
                 main {
                     (content)
@@ -952,25 +964,28 @@ async fn index(
             t.site_title,
             // For search engines and link previews. Each language has its own URL;
             // plain / picks one from the browser's languages.
-            &html! {
-                meta name="description" content=(t.description);
-                link rel="canonical" href=(page_url(language));
-                @for alternate in [Language::En, Language::Fi] {
-                    link rel="alternate" hreflang=(alternate.code()) href=(page_url(alternate));
-                }
-                link rel="alternate" hreflang="x-default" href={ (site_url) "/" };
-                meta property="og:type" content="website";
-                meta property="og:site_name" content=(SITE_NAME);
-                meta property="og:title" content=(t.site_title);
-                meta property="og:description" content=(t.description);
-                meta property="og:url" content=(page_url(language));
-                meta property="og:locale" content=(language.locale());
-                // The largest crop in the repository; previews show larger images better.
-                meta property="og:image" content={ (site_url) (assets::url("img/profile-432.jpg")) };
-                meta property="og:image:width" content="432";
-                meta property="og:image:height" content="432";
-                meta property="og:image:alt" content=(t.profile_alt);
-            },
+            (
+                &html! {
+                    meta name="description" content=(t.description);
+                    link rel="canonical" href=(page_url(language));
+                    @for alternate in [Language::En, Language::Fi] {
+                        link rel="alternate" hreflang=(alternate.code()) href=(page_url(alternate));
+                    }
+                    link rel="alternate" hreflang="x-default" href={ (site_url) "/" };
+                    meta property="og:type" content="website";
+                    meta property="og:site_name" content=(SITE_NAME);
+                    meta property="og:title" content=(t.site_title);
+                    meta property="og:description" content=(t.description);
+                    meta property="og:url" content=(page_url(language));
+                    meta property="og:locale" content=(language.locale());
+                    // The largest crop in the repository; previews show larger images better.
+                    meta property="og:image" content={ (site_url) (assets::url("img/profile-432.jpg")) };
+                    meta property="og:image:width" content="432";
+                    meta property="og:image:height" content="432";
+                    meta property="og:image:alt" content=(t.profile_alt);
+                },
+                false,
+            ),
             &html! {
                 h2 { (t.who) }
                 // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
@@ -1012,7 +1027,7 @@ fn not_found(language: Language) -> Response {
             &t,
             "/",
             t.not_found_title,
-            &html! {},
+            (&html! {}, false),
             &html! {
                 h2 { (t.not_found_title) }
                 p { (linked_markup(t.not_found, &front_page_links)) }

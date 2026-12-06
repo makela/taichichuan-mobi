@@ -1,6 +1,8 @@
 [[lesson]]
 slug = "preparation"
 title = { en = "Preparation", fi = "Valmistautuminen" }
+chinese = "预备式"
+pinyin = "Yùbèi shì"
 movements = [1]
 passing = "practice"
 free = true

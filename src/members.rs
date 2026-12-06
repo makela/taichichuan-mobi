@@ -332,7 +332,7 @@ impl IntoResponse for Failure {
                 &en,
                 "/",
                 en.server_error_title,
-                &html! {},
+                (&html! {}, false),
                 &html! {
                     h2 { (en.server_error_title) }
                     p { (en.server_error) }
@@ -439,7 +439,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         t,
         path,
         title,
-        &html! {},
+        (&html! {}, true),
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
@@ -1838,11 +1838,12 @@ fn with_videos(
     body
 }
 
-/// Videos of earlier places of a movement, behind a toggle.
+/// Videos of earlier places of a movement, behind a toggle, open from the
+/// start: closing it is left to the member.
 fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
     html! {
         @if !videos.is_empty() {
-            details.earlier-videos {
+            details.earlier-videos open {
                 summary { (t.earlier_videos) }
                 @for video in videos {
                     (PreEscaped(&video.player))
@@ -2503,7 +2504,7 @@ async fn lesson_page(
             }
             @if lesson.free { " · " (t.free) }
         }
-        h2 { (lesson.title(language)) }
+        (lesson_heading(lesson, language))
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
@@ -2857,6 +2858,24 @@ fn new_questions<'a>(
             progress.is_some_and(|progress| progress.new_questions.contains(&question.key))
         })
         .collect()
+}
+
+/// A lesson's title, and its name in Chinese characters and pinyin if it
+/// has one.
+fn lesson_heading(lesson: &Lesson, language: Language) -> Markup {
+    html! {
+        h2 {
+            (lesson.title(language))
+            // On a line of its own, kept whole
+            @if let Some((chinese, pinyin)) = &lesson.chinese {
+                " "
+                span.lesson-chinese {
+                    span lang="zh" { (chinese) }
+                    " " em lang="zh-Latn-pinyin" { (pinyin) }
+                }
+            }
+        }
+    }
 }
 
 /// That a lesson is passed, "Right!" first after its quiz was answered
@@ -4024,6 +4043,8 @@ mod tests {
             .get("/lessons/slow-set/preparation?lang=fi", Some(&session))
             .await?;
         assert!(reply.body.contains("<h3>Jalat</h3>"));
+        // The name in Chinese characters and pinyin, by the title
+        assert!(reply.body.contains(r#"<h2>Valmistautuminen <span class="lesson-chinese"><span lang="zh">预备式</span> <em lang="zh-Latn-pinyin">Yùbèi shì</em></span></h2>"#), "{}", reply.body);
         assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/lessons/slow-set/preparation/complete?lang=fi"><button type="submit">Merkitse harjoitelluksi</button></form>"#));
         let reply = site
             .post(
@@ -5364,7 +5385,7 @@ mod tests {
         let shown = reply.body.find(third).ok_or("movement 3 not shown")?;
         let toggle = reply
             .body
-            .find(r#"<details class="earlier-videos"><summary>Earlier in the form</summary>"#)
+            .find(r#"<details class="earlier-videos" open><summary>Earlier in the form</summary>"#)
             .ok_or("no toggle")?;
         let earlier = reply.body.find(first).ok_or("first place not shown")?;
         assert!(shown < toggle && toggle < earlier, "{}", reply.body);
