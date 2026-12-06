@@ -1,4 +1,4 @@
-Updated 5 December 2026
+Updated 6 December 2026
 
 These terms apply to taichichuan.mobi, the online Tai Chi classes of
 Taiji-Timo (business ID 2212553-3, Finland). How personal data is handled is told
@@ -9,8 +9,7 @@ in the [privacy notice](/privacy?lang=en).
 - You register with your email address and log in with links sent to it.
 - An account is for one person. Don't let others use your account.
 - The free classes and practices are open to everyone registered.
-- Guests invited by Taiji-Timo get the members' classes free, without a
-  membership.
+- Invited guests get the members' classes free, without a membership.
 
 ## Membership
 
@@ -31,7 +30,7 @@ in the [privacy notice](/privacy?lang=en).
 
 ## The classes are for you only
 
-- The class texts and videos are copyright of Taiji-Timo, and they are for
+- The class texts and videos are protected by copyright, and they are for
   your own practice only.
 - **Downloading, recording, copying or sharing the videos or texts, or sharing
   your account, is not allowed.** Breaking this may lead to your account being
@@ -54,12 +53,12 @@ delete your account.
 ## Ending
 
 You can delete your account at any time on the account page, which also ends
-your membership. Taiji-Timo may close an account that breaks these terms.
+your membership. An account that breaks these terms may be closed.
 
 ## Law and disputes
 
-These terms follow Finnish law. If something goes wrong, please contact
-Taiji-Timo first. As a consumer you can also take a dispute to the Consumer
+These terms follow Finnish law. If something goes wrong, please contact us
+first. As a consumer you can also take a dispute to the Consumer
 Disputes Board, [kuluttajariita.fi](https://www.kuluttajariita.fi/en), after
 contacting the consumer advisory services. These terms don't limit your rights
 as a consumer.

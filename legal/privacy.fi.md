@@ -1,8 +1,7 @@
 Päivitetty 6.12.2026
 
-Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi-sivuston Taiji-Timon
-oppitunnit käsittelevät, miksi, ja mitkä oikeutesi ovat. Pelkkä etusivu ei kerää
-henkilötietoja.
+Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
+mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
 
 ## Rekisterinpitäjä
 
@@ -26,7 +25,7 @@ Sähköposti: timo@taichichuan.mobi
 - **Jäsenyys:** mihin asti jäsenyytesi on maksettu sekä asiakkuutesi ja
   tilauksesi tunnisteet Stripessä. Peruste: sopimus.
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain
-  Stripelle; Taiji-Timo ei näe niitä. Stripe säilyttää maksutiedot lain
+  Stripelle eivätkä koskaan taichichuan.mobille. Stripe säilyttää maksutiedot lain
   vaatimalla tavalla. Peruste: sopimus ja kirjanpitovelvollisuus.
 - **Kirjautuminen:** yksi eväste pitää sinut kirjautuneena 30 päivää tai
   kunnes kirjaudut ulos. Se on palvelulle välttämätön, joten siihen ei kysytä
@@ -45,7 +44,7 @@ myydä tai käytetä markkinointiin.
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
 
-Sähköpostit lähetetään Taiji-Timon omalta sähköpostipalvelimelta EU:ssa.
+Sähköpostit lähetetään sivuston omalta sähköpostipalvelimelta EU:ssa.
 
 ## Kuinka kauan tietoja säilytetään
 

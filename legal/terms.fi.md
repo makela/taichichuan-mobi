@@ -1,4 +1,4 @@
-Päivitetty 1.12.2026
+Päivitetty 6.12.2026
 
 Nämä ehdot koskevat Taiji-Timon (Y-tunnus 2212553-3) taijin verkko-oppitunteja
 taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
@@ -11,8 +11,7 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 - Tili on yhdelle henkilölle. Älä anna muiden käyttää tiliäsi.
 - Maksuttomat oppitunnit ja harjoitteet ovat avoinna kaikille
   rekisteröityneille.
-- Taiji-Timon kutsumat vieraat saavat jäsenten oppitunnit maksutta ilman
-  jäsenyyttä.
+- Kutsutut vieraat saavat jäsenten oppitunnit maksutta ilman jäsenyyttä.
 
 ## Jäsenyys
 
@@ -33,8 +32,8 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 
 ## Oppitunnit ovat vain sinulle
 
-- Oppituntien tekstien ja videoiden tekijänoikeudet kuuluvat Taiji-Timolle, ja
-  ne ovat vain omaa harjoitteluasi varten.
+- Oppituntien tekstit ja videot ovat tekijänoikeuden suojaamia, ja ne ovat
+  vain omaa harjoitteluasi varten.
 - **Videoiden tai tekstien lataaminen, tallentaminen, kopioiminen tai
   jakaminen sekä tilin jakaminen on kielletty.** Rikkomus voi johtaa tilin
   sulkemiseen ilman hyvitystä.
@@ -56,12 +55,12 @@ peruuttaa jäsenyytesi ja poistaa tilisi.
 ## Päättyminen
 
 Voit poistaa tilisi milloin tahansa tilisivulla, mikä päättää myös
-jäsenyytesi. Taiji-Timo voi sulkea tilin, jolla rikotaan näitä ehtoja.
+jäsenyytesi. Tili, jolla rikotaan näitä ehtoja, voidaan sulkea.
 
 ## Sovellettava laki ja riidat
 
 Näihin ehtoihin sovelletaan Suomen lakia. Jos jokin menee vikaan, ota ensin
-yhteyttä Taiji-Timoon. Kuluttajana voit myös viedä riidan
+yhteyttä meihin. Kuluttajana voit myös viedä riidan
 kuluttajariitalautakuntaan, [kuluttajariita.fi](https://www.kuluttajariita.fi),
 oltuasi ensin yhteydessä kuluttajaneuvontaan. Nämä ehdot eivät rajoita
 oikeuksiasi kuluttajana.

@@ -1,8 +1,7 @@
 Updated 6 December 2026
 
-This notice tells what personal data taichichuan.mobi, the online Tai Chi
-classes of Taiji-Timo, handles, why, and what your rights are. The front page alone
-collects no personal data.
+This notice tells what personal data taichichuan.mobi handles, why, and what
+your rights are. The front page alone collects no personal data.
 
 ## Controller
 
@@ -22,8 +21,8 @@ Email: timo@taichichuan.mobi
   classes in order and to show you the new questions. Basis: contract.
 - **Membership:** until when your membership is paid, and the identifiers of
   your customer and subscription at Stripe. Basis: contract.
-- **Payments:** you pay on Stripe's own page. Card details go to Stripe only;
-  Taiji-Timo never sees them. Stripe keeps payment records as the law
+- **Payments:** you pay on Stripe's own page. Card details go to Stripe only,
+  never to taichichuan.mobi. Stripe keeps payment records as the law
   requires. Basis: contract and the duty to keep accounts.
 - **Logging in:** a single cookie keeps you logged in for 30 days or until you
   log out. It is needed for the service, so no consent is asked for it. Login
@@ -42,7 +41,7 @@ used for marketing.
 - **Stripe** (Stripe Payments Europe, Ltd., Ireland) handles the payments, see
   [Stripe's privacy policy](https://stripe.com/privacy).
 
-The emails are sent from Taiji-Timo's own mail server, in the EU.
+The emails are sent from the site's own mail server, in the EU.
 
 ## How long the data is kept
 
