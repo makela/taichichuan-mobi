@@ -2420,12 +2420,8 @@ async fn set_page(
 }
 
 /// `?quiz=wrong` or `?quiz=right` on a lesson page after an answer to its
-/// quiz.
-#[derive(Deserialize)]
-struct QuizQuery {
-    quiz: Option<String>,
-}
-
+/// quiz; after a wrong one, also the answers to the questions answered
+/// right, as `answer_quiz` takes them, to choose them again in the form.
 const QUIZ_WRONG: &str = "wrong";
 const QUIZ_RIGHT: &str = "right";
 
@@ -2433,12 +2429,12 @@ async fn lesson_page(
     State(members): State<Arc<Members>>,
     UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
-    quiz: Result<Query<QuizQuery>, QueryRejection>,
+    given: Result<Query<Vec<(String, String)>>, QueryRejection>,
     headers: HeaderMap,
 ) -> Page {
-    let quiz = quiz.ok().and_then(|Query(quiz)| quiz.quiz);
-    let wrong_answer = quiz.as_deref() == Some(QUIZ_WRONG);
-    let right_answer = quiz.as_deref() == Some(QUIZ_RIGHT);
+    let given = given.map(|Query(given)| given).unwrap_or_default();
+    let quiz = |outcome: &str| given.contains(&("quiz".to_string(), outcome.to_string()));
+    let (wrong_answer, right_answer) = (quiz(QUIZ_WRONG), quiz(QUIZ_RIGHT));
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
     let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
@@ -2496,7 +2492,7 @@ async fn lesson_page(
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
                     }
                 } @else if passing == Passing::Quiz {
-                    (quiz_form(t, set, lesson, language, wrong_answer))
+                    (quiz_form(t, set, lesson, language, wrong_answer.then_some(given.as_slice())))
                 }
                 @if access != Access::Done && passing == Passing::Practice {
                     form.email-form method="post" action=(href(&format!("/lessons/{}/{}/complete", set.slug, lesson.slug), language)) {
@@ -2807,24 +2803,34 @@ fn pause_note(text: &Markup) -> Markup {
 }
 
 /// A quiz lesson's questions, each with its choices in a random order.
+/// After a wrong answer, `kept` has the answers to choose again: those to
+/// the questions answered right.
 fn quiz_form(
     t: &Translations,
     set: &Set,
     lesson: &Lesson,
     language: Language,
-    wrong: bool,
+    kept: Option<&[(String, String)]>,
 ) -> Markup {
+    let kept_values = |name: &str| -> Vec<&str> {
+        kept.unwrap_or_default()
+            .iter()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    };
     let action = href(
         &format!("/lessons/{}/{}/answer", set.slug, lesson.slug),
         language,
     );
     html! {
         form.quiz #quiz method="post" action=(action) {
-            @if wrong {
+            @if kept.is_some() {
                 p.error role="alert" { (t.quiz_wrong) }
             }
             @for (number, question) in lesson.questions.iter().enumerate() {
                 @let name = format!("q{number}");
+                @let kept = kept_values(&name);
                 @let choices = set.choices(question, QUIZ_OTHER_CHOICES, random_below);
                 fieldset {
                     legend { (question.text(language)) }
@@ -2832,12 +2838,15 @@ fn quiz_form(
                         // One list per place, all of the same name: the
                         // form sends them in order.
                         @for place in 1..=places {
+                                @let chosen = kept.get(place - 1).copied();
                             label.place {
                                 (place) ". "
                                 select name=(name) required {
                                     option value="" { (t.quiz_choose) }
                                     @for choice in &choices {
-                                        option value=(choice.value) { (choice.title(language)) }
+                                        option value=(choice.value) selected[chosen == Some(choice.value)] {
+                                            (choice.title(language))
+                                        }
                                     }
                                 }
                             }
@@ -2845,7 +2854,8 @@ fn quiz_form(
                     } @else {
                         @for choice in &choices {
                             label {
-                                input type="radio" name=(name) value=(choice.value) required;
+                                input type="radio" name=(name) value=(choice.value) required
+                                    checked[kept.first() == Some(&choice.value)];
                                 " " (choice.title(language))
                             }
                         }
@@ -3032,22 +3042,30 @@ async fn answer_quiz(
         // Passed already, locked, or no quiz: back to the lesson.
         return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
     }
-    let right = lesson
-        .questions
-        .iter()
-        .enumerate()
-        .all(|(number, question)| {
-            let name = format!("q{number}");
-            let values: Vec<&str> = answers
-                .iter()
-                .filter(|(key, _)| *key == name)
-                .map(|(_, value)| value.as_str())
-                .collect();
-            set.is_right(question, &values)
-        });
+    // The answers to the questions answered right, kept for the form.
+    let mut kept = Vec::new();
+    let mut right = true;
+    for (number, question) in lesson.questions.iter().enumerate() {
+        let name = format!("q{number}");
+        let values: Vec<&str> = answers
+            .iter()
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+            .collect();
+        if set.is_right(question, &values) {
+            for value in values {
+                kept.push(format!("&{name}={}", urlencoding::encode(value)));
+            }
+        } else {
+            right = false;
+        }
+    }
     if !right {
         let link = set_href(set, Some(lesson), language);
-        return Ok(Redirect::to(&format!("{link}&quiz={QUIZ_WRONG}#quiz")).into_response());
+        return Ok(
+            Redirect::to(&format!("{link}&quiz={QUIZ_WRONG}{}#quiz", kept.concat()))
+                .into_response(),
+        );
     }
     members
         .accounts
@@ -3955,16 +3973,25 @@ mod tests {
                 "q0=preparation&q1=To+shoulder+height",
             )
             .await?;
+        // The question answered right is kept, chosen again in the form.
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+            "/lessons/slow-set/opening?lang=en&quiz=wrong&q1=To%20shoulder%20height#quiz"
         );
         let reply = site
             .get(
-                "/lessons/slow-set/opening?lang=fi&quiz=wrong",
+                "/lessons/slow-set/opening?lang=fi&quiz=wrong&q1=To%20shoulder%20height",
                 Some(&session),
             )
             .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"value="To shoulder height" required checked>"#),
+            "{}",
+            reply.body
+        );
+        assert_eq!(reply.body.matches(" checked>").count(), 1);
         assert!(
             reply
                 .body
@@ -4204,7 +4231,8 @@ mod tests {
                 order,
             )
         };
-        let wrong = "/lessons/slow-set/single-whip?lang=en&quiz=wrong#quiz";
+        // The question answered right is kept for the form.
+        let wrong = "/lessons/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation#quiz";
         assert_eq!(
             answer("q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A")
                 .await?
@@ -4218,6 +4246,23 @@ mod tests {
             wrong
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
+        // An order answered right is kept place by place.
+        let kept = answer("q0=opening&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng")
+            .await?
+            .location()
+            .to_string();
+        assert_eq!(
+            kept,
+            "/lessons/slow-set/single-whip?lang=en&quiz=wrong&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng#quiz"
+        );
+        let reply = site.get(&kept, Some(&session)).await?;
+        let selected = reply.body.matches(" selected>").count();
+        assert_eq!(selected, 3, "{}", reply.body);
+        assert!(
+            !reply
+                .body
+                .contains(r#"value="preparation" required checked"#)
+        );
         assert_eq!(
             answer("q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng")
                 .await?
@@ -4277,7 +4322,7 @@ mod tests {
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+            "/lessons/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         Ok(())
