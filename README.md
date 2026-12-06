@@ -109,6 +109,12 @@ others are answered as usual but get no email, the register page says the
 lessons are for invited guests, and the lessons are shown only to those logged
 in.
 
+Developers, listed the same way in the file `DEVELOPERS_FILE`, have the
+development tools without development mode: a membership by a button, starting
+a form at any lesson, passing quizzes by a button, and skipping or waiting out
+pauses. The tools change only their own account. In development mode (`DEV`)
+everyone logged in has them.
+
 Memberships are Stripe subscriptions, monthly or yearly. The account page sends
 members to Stripe's checkout page to pay, and to Stripe's customer portal to
 change or cancel; the membership lasts until the end of the paid period (plus a

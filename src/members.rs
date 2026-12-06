@@ -42,13 +42,16 @@ pub struct Members {
     from: Mailbox,
     /// Public address of the site without a trailing slash, for links in emails.
     site_url: String,
-    /// Development mode: cookies also over plain HTTP, and a button on the
-    /// account page to start and end a membership.
+    /// Development mode: cookies also over plain HTTP, and the development
+    /// tools for everyone logged in, see `develops`.
     dev: bool,
     /// Payments; without them, memberships can't be bought.
     stripe: Option<Stripe>,
     /// Addresses whose accounts have every lesson open, free, as members.
     guests: HashSet<String>,
+    /// Addresses whose accounts have the development tools, as in
+    /// development mode, without its other changes.
+    developers: HashSet<String>,
     /// Before the launch: only guests may register, and the lessons are
     /// shown only to those logged in.
     preview: bool,
@@ -65,7 +68,7 @@ pub struct Members {
     admin: Option<Mailbox>,
     /// When each note last went out, so that one stuck goes once a day.
     notified: std::sync::Mutex<HashMap<String, std::time::Instant>>,
-    /// Development only: the sets, by user id, in which skipping pauses is
+    /// Developers only, see `Members::develops`: the sets, by user id, in which skipping pauses is
     /// turned the other way than `skip_pauses` has it, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
 }
@@ -136,9 +139,13 @@ impl Members {
         if admin.is_none() {
             tracing::info!("ADMIN_EMAIL isn't set: things to do by hand are only logged");
         }
-        let guests = guests_from(setting("GUESTS_FILE"))?;
+        let guests = addresses_from("GUESTS_FILE", setting("GUESTS_FILE"))?;
         let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
         tracing::info!(guests = guests.len(), preview, "Guests read");
+        let developers = addresses_from("DEVELOPERS_FILE", setting("DEVELOPERS_FILE"))?;
+        if !developers.is_empty() {
+            tracing::info!(developers = developers.len(), "Developers read");
+        }
         Ok(Self {
             skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
@@ -148,6 +155,7 @@ impl Members {
             stripe,
             admin,
             guests,
+            developers,
             preview,
             course,
             accounts: Accounts::new(pool),
@@ -159,20 +167,21 @@ impl Members {
     }
 }
 
-/// The guests in the file `GUESTS_FILE`, if set.
-fn guests_from(file: Option<String>) -> Result<HashSet<String>, String> {
+/// The addresses in `file`, if set, as `read_addresses` reads them; `name`
+/// is its setting, for the error.
+fn addresses_from(name: &str, file: Option<String>) -> Result<HashSet<String>, String> {
     let Some(file) = file else {
         return Ok(HashSet::new());
     };
     std::fs::read_to_string(&file)
         .map_err(|error| error.to_string())
-        .and_then(|text| read_guests(&text))
-        .map_err(|error| format!("GUESTS_FILE {file}: {error}"))
+        .and_then(|text| read_addresses(&text))
+        .map_err(|error| format!("{name} {file}: {error}"))
 }
 
-/// The guests' addresses in `text`, one per line, in lower case as they are
+/// The email addresses in `text`, one per line, in lower case as they are
 /// compared; empty lines and lines starting with # are skipped.
-fn read_guests(text: &str) -> Result<HashSet<String>, String> {
+fn read_addresses(text: &str) -> Result<HashSet<String>, String> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -270,14 +279,11 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/stripe/webhook", post(stripe_webhook))
         .route("/terms", get(terms_page))
         .route("/privacy", get(privacy_page));
-    let router = if members.dev {
-        router
-            .route("/account/dev-membership", post(dev_membership))
-            .route("/lessons/{set}/dev-skip-pauses", post(dev_skip_pauses))
-            .route("/lessons/{set}/{lesson}/dev", post(dev_progress))
-    } else {
-        router
-    };
+    // Each answers only developers, see `Members::develops`.
+    let router = router
+        .route("/account/dev-membership", post(dev_membership))
+        .route("/lessons/{set}/dev-skip-pauses", post(dev_skip_pauses))
+        .route("/lessons/{set}/{lesson}/dev", post(dev_progress));
     router.with_state(members)
 }
 
@@ -834,7 +840,7 @@ async fn account_page(
                         }
                     }
                 }
-                @if members.dev {
+                @if members.develops(Some(user)) {
                     form.email-form method="post" action=(href("/account/dev-membership", language)) {
                         button type="submit" {
                             @if member { "Development: end membership" } @else { "Development: start a month's membership" }
@@ -1017,7 +1023,7 @@ struct DevMembershipForm {
 const DEV_ENDS_TOMORROW: &str = "tomorrow";
 const DEV_ENDED_YESTERDAY: &str = "yesterday";
 
-/// Development only: starts a month's membership, or ends one, to try the
+/// Developers only, see `Members::develops`: starts a month's membership, or ends one, to try the
 /// lessons as a member before payments are made; or sets it to end
 /// tomorrow or to have ended yesterday, to see those states.
 async fn dev_membership(
@@ -1027,8 +1033,12 @@ async fn dev_membership(
     Form(form): Form<DevMembershipForm>,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
-    let Some(user) = &visit.user else {
-        return Ok(redirect("/login", visit.language));
+    let Some(user) = visit
+        .user
+        .as_ref()
+        .filter(|user| members.develops(Some(user)))
+    else {
+        return Ok(not_found(visit.language));
     };
     let now = Utc::now();
     let until = match form.until.as_deref() {
@@ -1971,6 +1981,12 @@ impl Members {
         user.is_member(Utc::now()) || self.is_guest(user)
     }
 
+    /// Whether `user` has the development tools: everyone logged in, in
+    /// development mode, and otherwise the developers.
+    fn develops(&self, user: Option<&User>) -> bool {
+        user.is_some_and(|user| self.dev || self.developers.contains(&user.email.to_lowercase()))
+    }
+
     fn access(&self, id: LessonId, progress: Option<&Progress>) -> Access {
         self.course
             .access(id, progress.map(Progress::learner).as_ref())
@@ -2163,11 +2179,11 @@ impl Members {
         })
     }
 
-    /// Whether a lesson of a form can be passed by marking it practiced.
-    fn can_mark_done(&self, lesson: &Lesson) -> bool {
+    /// Whether `user` can pass a lesson of a form by marking it practiced.
+    fn can_mark_done(&self, lesson: &Lesson, user: &User) -> bool {
         match lesson.passing {
             Some(Passing::Practice) => true,
-            Some(_) => self.dev,
+            Some(_) => self.develops(Some(user)),
             None => false,
         }
     }
@@ -2327,7 +2343,7 @@ async fn set_page(
         let (class, label, icon) = lesson_status(t, access);
         // Locked lessons aren't linked, so that walking past them doesn't
         // look possible, except in development, for their progress tools.
-        let linked = access.is_open() || (members.dev && progress.is_some());
+        let linked = access.is_open() || members.develops(visit.user.as_ref());
         let href = linked.then(|| set_href(set, Some(lesson), language));
         let rows = listing_rows(set, lesson, language);
         html! {
@@ -2391,7 +2407,7 @@ async fn set_page(
                         }
                     }
                 }
-                @if members.dev && set.kind == Kind::Form {
+                @if members.develops(visit.user.as_ref()) && set.kind == Kind::Form {
                     @if let Some(progress) = &progress {
                         (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
                     }
@@ -2504,7 +2520,7 @@ async fn lesson_page(
         @if let Some(next) = next {
             (next_link(t, set, next, paused, language))
         }
-        @if members.dev && progress.is_some() && lesson.passing.is_some() {
+        @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
             (dev_progress_tools(set, lesson, access, language))
         }
     };
@@ -2526,7 +2542,7 @@ async fn lesson_page(
         .into_response())
 }
 
-/// Development only: buttons on a lesson of a form to change the progress
+/// Developers only, see `Members::develops`: buttons on a lesson of a form to change the progress
 /// in its set, see `dev_progress`.
 fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Language) -> Markup {
     let path = format!("/lessons/{}/{}", set.slug, lesson.slug);
@@ -2562,7 +2578,7 @@ struct DevProgressForm {
 const DEV_START_HERE: &str = "start-here";
 const DEV_NEXT_DAY: &str = "next-day";
 
-/// Development only: changes the progress in a lesson's set, to try a far
+/// Developers only, see `Members::develops`: changes the progress in a lesson's set, to try a far
 /// place in the course without passing every lesson before it, and to try
 /// one again. Lessons marked here count as passed yesterday, so that no
 /// pause holds back the next one; "pretend it's tomorrow" moves all the
@@ -2579,8 +2595,12 @@ async fn dev_progress(
     let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
         return Ok(not_found(language));
     };
-    let Some(user) = &visit.user else {
-        return Ok(redirect("/login", language));
+    let Some(user) = visit
+        .user
+        .as_ref()
+        .filter(|user| members.develops(Some(user)))
+    else {
+        return Ok(not_found(language));
     };
     let set = &members.course.sets()[id.set];
     let keys = |lessons: &[Lesson]| -> Vec<String> {
@@ -2610,7 +2630,7 @@ async fn dev_progress(
     Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response())
 }
 
-/// Development only: the button on a form's page for `dev_skip_pauses`.
+/// Developers only, see `Members::develops`: the button on a form's page for `dev_skip_pauses`.
 fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Markup {
     html! {
         form.email-form method="post" action=(href(&format!("/lessons/{}/dev-skip-pauses", set.slug), language)) {
@@ -2625,7 +2645,7 @@ fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Mark
     }
 }
 
-/// Development only: turns skipping a set's pauses on or off for the user,
+/// Developers only, see `Members::develops`: turns skipping a set's pauses on or off for the user,
 /// until a restart, as if `SKIP_PAUSES_FILE` listed them for it or didn't.
 async fn dev_skip_pauses(
     State(members): State<Arc<Members>>,
@@ -2638,8 +2658,12 @@ async fn dev_skip_pauses(
     let Some((_, set)) = members.course.find_set(&set_slug) else {
         return Ok(not_found(language));
     };
-    let Some(user) = &visit.user else {
-        return Ok(redirect("/login", language));
+    let Some(user) = visit
+        .user
+        .as_ref()
+        .filter(|user| members.develops(Some(user)))
+    else {
+        return Ok(not_found(language));
     };
     {
         let mut turned = members
@@ -2933,7 +2957,8 @@ async fn complete_lesson(
     };
     let set = &members.course.sets()[id.set];
     let progress = members.progress(&visit).await?;
-    if members.access(id, progress.as_ref()) != Access::Open || !members.can_mark_done(lesson) {
+    if members.access(id, progress.as_ref()) != Access::Open || !members.can_mark_done(lesson, user)
+    {
         // Passed already, locked, or passed some other way: back to the lesson.
         return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
     }
@@ -3045,6 +3070,7 @@ mod tests {
             dev,
             stripe,
             guests: HashSet::new(),
+            developers: HashSet::new(),
             preview: false,
             skip_pauses: HashMap::new(),
             dev_skip_pauses: std::sync::Mutex::default(),
@@ -3198,7 +3224,7 @@ mod tests {
         let outbox = AsyncStubTransport::new_ok();
         let mut members =
             Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
-        members.guests = read_guests("# Friends\n\nAnn@Example.fi\n")?;
+        members.guests = read_addresses("# Friends\n\nAnn@Example.fi\n")?;
         members.preview = true;
         let members = Arc::new(members);
         let app = crate::app(
@@ -3291,15 +3317,15 @@ mod tests {
     }
 
     #[test]
-    fn guests_are_read_one_address_per_line() {
+    fn addresses_are_read_one_per_line() {
         assert_eq!(
-            read_guests("ann@example.fi\n  # a note\n\n BOB@example.fi \n"),
+            read_addresses("ann@example.fi\n  # a note\n\n BOB@example.fi \n"),
             Ok(HashSet::from([
                 "ann@example.fi".to_string(),
                 "bob@example.fi".to_string()
             ]))
         );
-        assert!(read_guests("ann@example.fi\nnot an address\n").is_err());
+        assert!(read_addresses("ann@example.fi\nnot an address\n").is_err());
     }
 
     #[tokio::test]
@@ -4486,6 +4512,87 @@ mod tests {
         let production = self::site(false).await?;
         let reply = production.post("/account/dev-membership", None, "").await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn developers_have_the_development_tools_outside_development_mode() -> TestResult {
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
+        members.developers = read_addresses("# Helping\nAnn@Example.fi\n")?;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        let site = Site {
+            app,
+            members,
+            outbox,
+        };
+        let developer = site.register("ann@example.fi").await?;
+        let student = site.register("bob@example.fi").await?;
+        for session in [&developer, &student] {
+            site.post(
+                "/lessons/slow-set/preparation/complete?lang=en",
+                Some(session),
+                "",
+            )
+            .await?;
+        }
+
+        // Only the developer sees the tools, and only theirs answer.
+        let opening = "/lessons/slow-set/opening?lang=en";
+        let reply = site.get(opening, Some(&developer)).await?;
+        assert!(reply.body.contains("Development: mark practiced today"));
+        assert!(reply.body.contains("Development: start the set here"));
+        let reply = site.get(opening, Some(&student)).await?;
+        assert!(!reply.body.contains("Development:"), "{}", reply.body);
+        let reply = site.get("/account?lang=en", Some(&developer)).await?;
+        assert!(reply.body.contains("Development: start a month"));
+        let reply = site.get("/account?lang=en", Some(&student)).await?;
+        assert!(!reply.body.contains("Development:"));
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&developer))
+            .await?;
+        assert!(reply.body.contains("Development: skip this set"));
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&student))
+            .await?;
+        assert!(!reply.body.contains("Development:"));
+
+        let tools = [
+            ("/account/dev-membership?lang=en", ""),
+            ("/lessons/slow-set/dev-skip-pauses?lang=en", ""),
+            (
+                "/lessons/slow-set/single-whip/dev?lang=en",
+                "action=start-here",
+            ),
+        ];
+        for (path, form) in tools {
+            for session in [Some(student.as_str()), None] {
+                let reply = site.post(path, session, form).await?;
+                assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+            }
+        }
+        // A quiz isn't passed by marking it, for others.
+        let complete = "/lessons/slow-set/opening/complete?lang=en";
+        let reply = site.post(complete, Some(&student), "").await?;
+        assert_eq!(reply.location(), opening);
+        let reply = site.get(opening, Some(&student)).await?;
+        assert!(!reply.body.contains("lesson-passed"));
+
+        let reply = site.post(complete, Some(&developer), "").await?;
+        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        for (path, form) in tools {
+            let reply = site.post(path, Some(&developer), form).await?;
+            assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
+        }
+        let reply = site.get("/account?lang=en", Some(&developer)).await?;
+        assert!(reply.body.contains("Membership paid until 20"));
         Ok(())
     }
 

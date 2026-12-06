@@ -21,6 +21,7 @@
         contentDir = "/srv/course";
         guestsFile = "${pkgs.writeText "guests" "# Friends\nann@example.fi\n"}";
         skipPausesFile = "${pkgs.writeText "skip-pauses" "ann@example.fi slow-set\n"}";
+        developersFile = "${pkgs.writeText "developers" "# Helping\nann@example.fi\n"}";
         adminEmail = "admin@example.test";
         # The local stand-in below, which logs the emails.
         smtp = {
@@ -113,6 +114,9 @@
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep >/dev/null 'You are a guest'")
+        # Ann helps to develop the school: she has the development tools.
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=start-here' '{members}/lessons/slow-set/opening/dev?lang=en'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.
         machine.fail(f"journalctl -b --no-pager -u taichichuan-mobi-members | grep >/dev/null {token.group(1)}")

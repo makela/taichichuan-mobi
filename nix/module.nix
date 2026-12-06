@@ -115,6 +115,20 @@ let
           '';
         };
 
+        developersFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          example = "/var/lib/secrets/taichichuan-mobi/developers";
+          description = ''
+            File with the email addresses of those helping to develop the
+            school, one per line (# starts a comment). Their accounts have
+            the development tools: a free membership by a button, starting a
+            form at any lesson, passing quizzes by a button, skipping and
+            waiting out pauses. Only their own progress changes. Read when
+            the service starts: restart it after a change.
+          '';
+        };
+
         skipPausesFile = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
@@ -221,6 +235,7 @@ let
       members = instance.contentDir != null;
       smtpPassword = members && instance.smtp.passwordFile != null;
       guests = members && instance.guestsFile != null;
+      developers = members && instance.developersFile != null;
       skipPauses = members && instance.skipPausesFile != null;
       stripe = members && instance.stripe.secretKeyFile != null;
     in
@@ -261,6 +276,9 @@ let
       }
       // lib.optionalAttrs guests {
         GUESTS_FILE = "%d/guests";
+      }
+      // lib.optionalAttrs developers {
+        DEVELOPERS_FILE = "%d/developers";
       }
       // lib.optionalAttrs skipPauses {
         SKIP_PAUSES_FILE = "%d/skip-pauses";
@@ -324,6 +342,7 @@ let
         LoadCredential =
           lib.optional smtpPassword "smtp-password:${instance.smtp.passwordFile}"
           ++ lib.optional guests "guests:${instance.guestsFile}"
+          ++ lib.optional developers "developers:${instance.developersFile}"
           ++ lib.optional skipPauses "skip-pauses:${instance.skipPausesFile}"
           ++ lib.optionals stripe [
             "stripe-secret-key:${instance.stripe.secretKeyFile}"
@@ -362,6 +381,10 @@ let
       {
         assertion = instance.skipPausesFile == null || instance.contentDir != null;
         message = "${option}: skipPausesFile is for the members' pages, which need contentDir.";
+      }
+      {
+        assertion = instance.developersFile == null || instance.contentDir != null;
+        message = "${option}: developersFile is for the members' pages, which need contentDir.";
       }
       {
         assertion = (instance.guestsFile == null && !instance.preview) || instance.contentDir != null;
