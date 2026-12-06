@@ -2334,6 +2334,7 @@ async fn set_page(
         .as_ref()
         .and_then(|progress| members.course.missing_set(position, &progress.completed));
     let passed_note = set_passed_line(&members.course, position, progress.as_ref(), t);
+    let developer = members.develops(visit.user.as_ref());
     let item = |lesson_position: usize, lesson: &Lesson| {
         let id = LessonId {
             set: position,
@@ -2343,7 +2344,7 @@ async fn set_page(
         let (class, label, icon) = lesson_status(t, access);
         // Locked lessons aren't linked, so that walking past them doesn't
         // look possible, except in development, for their progress tools.
-        let linked = access.is_open() || members.develops(visit.user.as_ref());
+        let linked = access.is_open() || developer;
         let href = linked.then(|| set_href(set, Some(lesson), language));
         let rows = listing_rows(set, lesson, language);
         html! {
@@ -2363,11 +2364,8 @@ async fn set_page(
                         } @else {
                             (name)
                         }
-                        @if index == 0 && lesson.free {
-                            span.lesson-meta { " · " (t.free) }
-                        }
-                        @if index == 0 && access == Access::NeedsTomorrow {
-                            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+                        @if index == 0 {
+                            (lesson_meta(t, lesson, access, developer))
                         }
                     }
                 }
@@ -2407,7 +2405,7 @@ async fn set_page(
                         }
                     }
                 }
-                @if members.develops(visit.user.as_ref()) && set.kind == Kind::Form {
+                @if developer && set.kind == Kind::Form {
                     @if let Some(progress) = &progress {
                         (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
                     }
@@ -2628,6 +2626,26 @@ async fn dev_progress(
     let to_unpass: Vec<&str> = to_unpass.iter().map(String::as_str).collect();
     members.accounts.uncomplete(user.id, &to_unpass).await?;
     Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response())
+}
+
+/// What follows a lesson's name in the list of lessons: whether it's free
+/// or opens tomorrow, and for developers, how many questions its quiz has,
+/// to see where quizzes are still missing.
+fn lesson_meta(t: &Translations, lesson: &Lesson, access: Access, developer: bool) -> Markup {
+    let questions = lesson.questions.len();
+    html! {
+        @if lesson.free {
+            span.lesson-meta { " · " (t.free) }
+        }
+        @if access == Access::NeedsTomorrow {
+            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+        }
+        @if developer && questions > 0 {
+            span.lesson-meta {
+                " · " (questions) @if questions == 1 { " question" } @else { " questions" }
+            }
+        }
+    }
 }
 
 /// Developers only, see `Members::develops`: the button on a form's page for `dev_skip_pauses`.
@@ -4559,10 +4577,19 @@ mod tests {
             .get("/lessons/slow-set?lang=en", Some(&developer))
             .await?;
         assert!(reply.body.contains("Development: skip this set"));
+        // How many questions each quiz has, to see where they're missing.
+        assert!(
+            reply
+                .body
+                .contains("<span class=\"lesson-meta\"> · 2 questions</span>"),
+            "{}",
+            reply.body
+        );
         let reply = site
             .get("/lessons/slow-set?lang=en", Some(&student))
             .await?;
         assert!(!reply.body.contains("Development:"));
+        assert!(!reply.body.contains("questions"));
 
         let tools = [
             ("/account/dev-membership?lang=en", ""),
