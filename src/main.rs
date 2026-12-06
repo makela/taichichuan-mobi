@@ -4,6 +4,7 @@ mod db;
 mod lessons;
 mod mail;
 mod members;
+mod names;
 mod stripe;
 
 use axum::{
@@ -454,6 +455,19 @@ struct Translations {
     /// On the course's and a set's page: where the new questions are
     new_question_in: &'static str,
     new_questions_from: &'static str,
+    /// Practicing the names of the movements passed, see names.rs; {name}
+    /// is a movement's name in the form shown
+    names_title: &'static str,
+    names_link: &'static str,
+    names_intro: &'static str,
+    names_too_few: &'static str,
+    names_which: &'static str,
+    names_characters: &'static str,
+    names_pinyin: &'static str,
+    names_right: &'static str,
+    names_wrong: &'static str,
+    names_score: &'static str,
+    names_again: &'static str,
     after_lessons: &'static str,
     next_lesson: &'static str,
     login_title: &'static str,
@@ -586,6 +600,17 @@ impl Translations {
                 new_questions: "New questions",
                 new_question_in: "There's a new question for you in {lesson}.",
                 new_questions_from: "There are {count} new questions for you. Start from {lesson}.",
+                names_title: "Practice the names",
+                names_link: "Practice the names of the movements you've learned",
+                names_intro: "The names of the movements you've passed, in English, in Chinese characters and in pinyin.",
+                names_too_few: "Pass a few more movements first, then practice their names here.",
+                names_which: "Which movement is {name}?",
+                names_characters: "How is {name} written in Chinese characters?",
+                names_pinyin: "How is {name} said in Chinese?",
+                names_right: "Right",
+                names_wrong: "Not quite: {name}",
+                names_score: "{right} of {count} right",
+                names_again: "New round",
                 after_lessons: "After",
                 next_lesson: "Next",
                 login_title: "Log in",
@@ -705,6 +730,17 @@ impl Translations {
                 new_questions: "Uusia kysymyksiä",
                 new_question_in: "Sinulle on uusi kysymys oppitunnilla {lesson}.",
                 new_questions_from: "Sinulle on {count} uutta kysymystä. Aloita oppitunnista {lesson}.",
+                names_title: "Harjoittele nimiä",
+                names_link: "Harjoittele oppimiesi liikkeiden nimiä",
+                names_intro: "Läpäisemiesi liikkeiden nimet suomeksi, kiinalaisin merkein ja pinyinillä.",
+                names_too_few: "Läpäise ensin vielä muutama liike, niin voit harjoitella niiden nimiä täällä.",
+                names_which: "Mikä liike on {name}?",
+                names_characters: "Miten {name} kirjoitetaan kiinalaisin merkein?",
+                names_pinyin: "Miten {name} sanotaan kiinaksi?",
+                names_right: "Oikein",
+                names_wrong: "Ei aivan: {name}",
+                names_score: "{right}/{count} oikein",
+                names_again: "Uusi kierros",
                 after_lessons: "Edeltävä liike",
                 next_lesson: "Seuraava",
                 login_title: "Kirjaudu sisään",

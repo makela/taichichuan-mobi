@@ -27,6 +27,7 @@ use crate::lessons::{
     VideoGroup, day_start, render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
+use crate::names::{self, Direction, Form as NameForm};
 use crate::stripe::{self, Stripe, Webhook};
 use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_found};
 
@@ -292,6 +293,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/lessons/videos/{file}", get(course_video))
         .route("/lessons/{set}", get(set_page))
         .route("/lessons/{set}/videos/{file}", get(set_video))
+        .route("/lessons/{set}/names", get(names_page))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
         .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
         .route("/lessons/{set}/{lesson}/answer", post(answer_quiz))
@@ -2421,6 +2423,7 @@ async fn set_page(
                 }
                 @if let Some(note) = &passed_note { (note) }
                 (new_questions_note(t, std::slice::from_ref(set), progress.as_ref(), language))
+                (names_link(&members, position, progress.as_ref(), language, t))
                 @if set.kind == Kind::Form {
                     ol.lessons.by-movement {
                         @for (lesson_position, lesson) in set.lessons.iter().enumerate() {
@@ -2446,6 +2449,224 @@ async fn set_page(
         ),
     )
         .into_response())
+}
+
+/// The lessons of the form at `position` whose names the visitor can
+/// practice: passed, and with names in Chinese too.
+fn passed_names<'a>(
+    members: &'a Members,
+    position: usize,
+    progress: Option<&Progress>,
+) -> Vec<&'a Lesson> {
+    let set = &members.course.sets()[position];
+    set.lessons
+        .iter()
+        .enumerate()
+        .filter(|&(lesson, entry)| {
+            names::practiced(entry)
+                && members.access(
+                    LessonId {
+                        set: position,
+                        lesson,
+                    },
+                    progress,
+                ) == Access::Done
+        })
+        .map(|(_, lesson)| lesson)
+        .collect()
+}
+
+/// On a form's page, the way to practice the names of its movements, once
+/// there are enough passed to practice.
+fn names_link(
+    members: &Members,
+    position: usize,
+    progress: Option<&Progress>,
+    language: Language,
+    t: &Translations,
+) -> Markup {
+    let set = &members.course.sets()[position];
+    let enough =
+        set.kind == Kind::Form && passed_names(members, position, progress).len() >= names::ENOUGH;
+    html! {
+        @if enough {
+            p.names-link {
+                a href=(href(&format!("/lessons/{}/names", set.slug), language)) { (t.names_link) }
+            }
+        }
+    }
+}
+
+/// A round of practice on the names of the movements passed in a form, or
+/// with a round's answers given (`m0=<lesson>&d0=<direction>&a0=<lesson
+/// chosen>`, and so on), how they went. The form is sent with GET: nothing
+/// is stored.
+async fn names_page(
+    State(members): State<Arc<Members>>,
+    UrlPath(set_slug): UrlPath<String>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    given: Result<Query<Vec<(String, String)>>, QueryRejection>,
+    headers: HeaderMap,
+) -> Page {
+    let visit = members.visit(query, &headers).await?;
+    let language = visit.language;
+    if visit.user.is_none() {
+        return Ok(redirect("/login", language));
+    }
+    let Some((position, set)) = members
+        .course
+        .find_set(&set_slug)
+        .filter(|(_, set)| set.kind == Kind::Form)
+    else {
+        return Ok(not_found(language));
+    };
+    let progress = members.progress(&visit).await?;
+    let passed = passed_names(&members, position, progress.as_ref());
+    let t = &visit.t;
+    let given = given.map(|Query(given)| given).unwrap_or_default();
+    let answered = answered_names(&passed, &given);
+    let path = format!("/lessons/{}/names", set.slug);
+    let content = html! {
+        p.lesson-meta {
+            a href=(set_href(set, None, language)) { (set.title(language)) }
+        }
+        h2 { (t.names_title) }
+        p { (t.names_intro) }
+        @if passed.len() < names::ENOUGH {
+            p { (t.names_too_few) }
+        } @else if !answered.is_empty() {
+            (names_results(t, &answered, language))
+            p.names-again {
+                a.button href=(href(&path, language)) { (t.names_again) }
+            }
+        } @else {
+            (names_form(t, &path, &names::round(&passed, language, random_below), language))
+        }
+    };
+    Ok((page_headers(), page(&visit, &path, t.names_title, &content)).into_response())
+}
+
+/// A round's answers, from `given`: each question's lesson, direction and
+/// the lesson chosen, those among `passed` only.
+fn answered_names<'a>(
+    passed: &[&'a Lesson],
+    given: &[(String, String)],
+) -> Vec<(&'a Lesson, Direction, &'a Lesson)> {
+    let value = |key: String| {
+        given
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    let lesson = |slug: Option<&str>| {
+        passed
+            .iter()
+            .copied()
+            .find(|lesson| Some(lesson.slug.as_str()) == slug)
+    };
+    (0..names::ROUND)
+        .filter_map(|index| {
+            Some((
+                lesson(value(format!("m{index}")))?,
+                Direction::from_code(value(format!("d{index}"))?)?,
+                lesson(value(format!("a{index}")))?,
+            ))
+        })
+        .collect()
+}
+
+/// A movement's name in `form`: Chinese characters and pinyin marked as
+/// such, for screen readers and fonts.
+fn name_markup(lesson: &Lesson, form: NameForm, language: Language) -> Markup {
+    let name = names::name(lesson, form, language).unwrap_or_default();
+    html! {
+        @match form {
+            NameForm::Name => strong { (name) },
+            NameForm::Chinese => span.name-chinese lang="zh" { (name) },
+            NameForm::Pinyin => em lang="zh-Latn-pinyin" { (name) },
+        }
+    }
+}
+
+/// `template` with its `{name}` as `name`.
+fn with_name(template: &str, name: &Markup) -> Markup {
+    let (before, after) = template.split_once("{name}").unwrap_or((template, ""));
+    html! { (before) (name) (after) }
+}
+
+/// What a question on `lesson`'s name asks.
+fn names_prompt(
+    t: &Translations,
+    lesson: &Lesson,
+    direction: Direction,
+    language: Language,
+) -> Markup {
+    let template = match direction.asked() {
+        NameForm::Name => t.names_which,
+        NameForm::Chinese => t.names_characters,
+        NameForm::Pinyin => t.names_pinyin,
+    };
+    with_name(template, &name_markup(lesson, direction.shown(), language))
+}
+
+fn names_form(
+    t: &Translations,
+    path: &str,
+    round: &[names::Question<'_>],
+    language: Language,
+) -> Markup {
+    html! {
+        form.quiz.names method="get" action=(path) {
+            input type="hidden" name="lang" value=(language.code());
+            @for (index, question) in round.iter().enumerate() {
+                input type="hidden" name={ "m" (index) } value=(question.lesson.slug);
+                input type="hidden" name={ "d" (index) } value=(question.direction.code());
+                fieldset {
+                    legend { (names_prompt(t, question.lesson, question.direction, language)) }
+                    @for option in &question.options {
+                        label {
+                            input type="radio" name={ "a" (index) } value=(option.slug) required;
+                            " " (name_markup(option, question.direction.asked(), language))
+                        }
+                    }
+                }
+            }
+            button type="submit" { (t.quiz_answer) }
+        }
+    }
+}
+
+fn names_results(
+    t: &Translations,
+    answered: &[(&Lesson, Direction, &Lesson)],
+    language: Language,
+) -> Markup {
+    let right = answered
+        .iter()
+        .filter(|(lesson, direction, chosen)| names::is_right(lesson, chosen, *direction, language))
+        .count();
+    let score = t
+        .names_score
+        .replace("{right}", &right.to_string())
+        .replace("{count}", &answered.len().to_string());
+    html! {
+        p.names-score role="status" { (score) }
+        ol.names-results {
+            @for &(lesson, direction, chosen) in answered {
+                @let asked = direction.asked();
+                li {
+                    (names_prompt(t, lesson, direction, language))
+                    br;
+                    (name_markup(chosen, asked, language)) " "
+                    @if names::is_right(lesson, chosen, direction, language) {
+                        span.names-right { "✓ " (t.names_right) }
+                    } @else {
+                        span.names-wrong { "✗ " (with_name(t.names_wrong, &name_markup(lesson, asked, language))) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `?quiz=wrong` or `?quiz=right` on a lesson page after an answer to its
@@ -5331,10 +5552,15 @@ mod tests {
     /// A site with the course of `tests/places`, and the session of a
     /// member there.
     async fn places_site() -> Result<(Site, String), Box<dyn std::error::Error>> {
+        course_site("tests/places").await
+    }
+
+    /// A site with the course in `dir`, and a member's session.
+    async fn course_site(dir: &str) -> Result<(Site, String), Box<dyn std::error::Error>> {
         let outbox = AsyncStubTransport::new_ok();
         let mut members =
             Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
-        members.course = Course::load(Path::new("tests/places"))?;
+        members.course = Course::load(Path::new(dir))?;
         let members = Arc::new(members);
         let app = crate::app(
             Path::new("dist"),
@@ -5359,6 +5585,81 @@ mod tests {
             .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
             .await?;
         Ok((site, session))
+    }
+
+    #[tokio::test]
+    async fn names_of_passed_movements_are_practiced_in_rounds() -> TestResult {
+        let (site, session) = course_site("tests/names").await?;
+        let pass = |lesson: &'static str| {
+            let site = &site;
+            let session = &session;
+            async move {
+                let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+                let reply = site.post(&uri, Some(session), "").await?;
+                assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
+                Ok::<_, Box<dyn std::error::Error>>(())
+            }
+        };
+        // Not before a few movements are passed
+        for lesson in ["a", "b"] {
+            pass(lesson).await?;
+        }
+        let reply = site.get("/lessons/form?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("/lessons/form/names"));
+        let reply = site
+            .get("/lessons/form/names?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply.body.contains("Pass a few more movements first"),
+            "{}",
+            reply.body
+        );
+        let reply = site.get("/lessons/form/names?lang=en", None).await?;
+        assert_eq!(reply.location(), "/login?lang=en");
+
+        // The reiteration r is passed along, but has no name of its own.
+        for lesson in ["c", "p", "r"] {
+            pass(lesson).await?;
+        }
+        let reply = site.get("/lessons/form?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(r#"<p class="names-link"><a href="/lessons/form/names?lang=en">Practice the names of the movements you've learned</a></p>"#), "{}", reply.body);
+        let reply = site
+            .get("/lessons/form/names?lang=fi", Some(&session))
+            .await?;
+        let body = &reply.body;
+        assert!(body.contains(r#"<form class="quiz names" method="get" action="/lessons/form/names"><input type="hidden" name="lang" value="fi">"#), "{body}");
+        assert_eq!(body.matches("<fieldset>").count(), 4, "{body}");
+        for slug in ["q", "r", "x", "d", "e"] {
+            assert!(
+                !body.contains(&format!(r#"value="{slug}""#)),
+                "{slug}: {body}"
+            );
+        }
+
+        // The answers: one right, one wrong, and one about a movement not
+        // passed, left out
+        let reply = site
+            .get(
+                "/lessons/form/names?lang=en&m0=a&d0=cn&a0=a&m1=b&d1=nc&a1=c&m2=d&d2=np&a2=d",
+                Some(&session),
+            )
+            .await?;
+        let body = &reply.body;
+        assert!(
+            body.contains(r#"<p class="names-score" role="status">1 of 2 right</p>"#),
+            "{body}"
+        );
+        assert!(body.contains(r#"Which movement is <span class="name-chinese" lang="zh">甲</span>?<br><strong>Alpha</strong> <span class="names-right">✓ Right</span>"#), "{body}");
+        assert!(body.contains(r#"<span class="name-chinese" lang="zh">丙</span> <span class="names-wrong">✗ Not quite: <span class="name-chinese" lang="zh">乙</span></span>"#), "{body}");
+        assert!(!body.contains("Delta"));
+        assert!(
+            body.contains(r#"<a class="button" href="/lessons/form/names?lang=en">New round</a>"#)
+        );
+        let reply = site
+            .get("/lessons/missing/names?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        Ok(())
     }
 
     #[tokio::test]

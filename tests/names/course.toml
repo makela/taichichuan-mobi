@@ -1,0 +1,8 @@
+# A made-up course for practicing the names of movements: the lessons
+# p and q share an English name but not their Chinese one, r goes over
+# movements again, and x has no Chinese name.
+
+[[set]]
+slug = "form"
+title = { en = "Form", fi = "Sarja" }
+movements = 8

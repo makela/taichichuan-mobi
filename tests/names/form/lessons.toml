@@ -1,0 +1,67 @@
+[[lesson]]
+slug = "a"
+title = { en = "Alpha", fi = "Alfa" }
+chinese = "甲"
+pinyin = "Jiǎ"
+movements = [1]
+passing = "practice"
+
+[[lesson]]
+slug = "b"
+title = { en = "Beta", fi = "Beeta" }
+chinese = "乙"
+pinyin = "Yǐ"
+movements = [2]
+passing = "practice"
+
+[[lesson]]
+slug = "c"
+title = { en = "Gamma", fi = "Gamma" }
+chinese = "丙"
+pinyin = "Bǐng"
+movements = [3]
+passing = "practice"
+
+[[lesson]]
+slug = "p"
+title = { en = "Punch", fi = "Lyönti" }
+chinese = "进步搬揽捶"
+pinyin = "Jìn bù bān lǎn chuí"
+movements = [4]
+passing = "practice"
+
+[[lesson]]
+slug = "r"
+movements = [1, 2]
+passing = "practice"
+reiteration = true
+
+[[lesson]]
+slug = "q"
+title = { en = "Punch", fi = "Lyönti" }
+chinese = "上步搬揽捶"
+pinyin = "Shàng bù bān lǎn chuí"
+movements = [5]
+passing = "practice"
+
+[[lesson]]
+slug = "x"
+title = { en = "Plain", fi = "Tavallinen" }
+movements = [6]
+passing = "practice"
+
+[[lesson]]
+slug = "d"
+title = { en = "Delta", fi = "Delta" }
+chinese = "丁"
+pinyin = "Dīng"
+movements = [7]
+passing = "practice"
+
+[[lesson]]
+slug = "e"
+title = { en = "Epsilon", fi = "Epsilon" }
+chinese = "戊"
+pinyin = "Wù"
+movements = [8]
+passing = "practice"
