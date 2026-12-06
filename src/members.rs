@@ -2974,11 +2974,11 @@ fn quiz_form(
                     legend { (question.text(language)) }
                     @if let Some(places) = question.places() {
                         // One list per place, all of the same name: the
-                        // form sends them in order.
+                        // form sends them in order. Numbered for an order.
                         @for place in 1..=places {
                                 @let chosen = kept.get(place - 1).copied();
                             label.place {
-                                (place) ". "
+                                @if question.ordered() { (place) ". " }
                                 select name=(name) required {
                                     option value="" { (t.quiz_choose) }
                                     @for choice in &choices {
