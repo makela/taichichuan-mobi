@@ -75,7 +75,7 @@
 //!
 //! [[set]]
 //! slug = "practices"
-//! title = { en = "Practices", fi = "Harjoitteet" }
+//! title = { en = "Practices", fi = "Harjoitukset" }
 //! practices = true             # practices instead of a form
 //! ```
 //!

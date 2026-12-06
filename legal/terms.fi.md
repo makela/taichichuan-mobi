@@ -9,13 +9,13 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 - Rekisteröidyt sähköpostiosoitteellasi ja kirjaudut siihen lähetetyillä
   linkeillä.
 - Tili on yhdelle henkilölle. Älä anna muiden käyttää tiliäsi.
-- Maksuttomat oppitunnit ja harjoitteet ovat avoinna kaikille
+- Maksuttomat oppitunnit ja harjoitukset ovat avoinna kaikille
   rekisteröityneille.
 - Kutsutut vieraat saavat jäsenten oppitunnit maksutta ilman jäsenyyttä.
 
 ## Jäsenyys
 
-- Jäsenyys avaa jäsenten oppitunnit järjestyksessä, harjoitteet ja seuraavat
+- Jäsenyys avaa jäsenten oppitunnit järjestyksessä, harjoitukset ja seuraavat
   kokonaisuudet, kun suoritat aiemmat.
 - Se maksetaan etukäteen kuukausittain tai vuosittain Stripen kautta, ja se
   uusiutuu automaattisesti, kunnes peruutat sen. Hinta näytetään ennen

@@ -373,6 +373,9 @@ struct Visit {
     session: Option<String>,
     /// Before the launch, see `Members::preview`.
     preview: bool,
+    /// The sets of practices, as links between the classes and the account
+    /// in the navigation: their address and title.
+    practices: Vec<(String, String)>,
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -405,6 +408,18 @@ impl Members {
             user,
             session,
             preview: self.preview,
+            practices: self
+                .course
+                .sets()
+                .iter()
+                .filter(|set| set.kind == Kind::Practices)
+                .map(|set| {
+                    (
+                        set_href(set, None, language),
+                        set.title(language).to_string(),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -446,6 +461,9 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
             p.member-nav {
                 @if visit.user.is_some() {
                     a href=(href("/lessons", language)) { (t.lessons_title) }
+                    @for (practices, title) in &visit.practices {
+                        " · " a href=(practices) { (title) }
+                    }
                     " · "
                     a href=(href("/account", language)) { (t.account_title) }
                 } @else {
@@ -2326,8 +2344,9 @@ async fn course_page(
                     (needs_login(t, language))
                 }
                 (new_questions_note(t, members.course.sets(), progress.as_ref(), language))
+                // The practices are in the navigation.
                 ul.lessons {
-                    @for (position, set) in members.course.sets().iter().enumerate() {
+                    @for (position, set) in members.course.sets().iter().enumerate().filter(|(_, set)| set.kind == Kind::Form) {
                         li {
                             a href=(set_href(set, None, language)) { (set.title(language)) }
                             span.lesson-meta { " · " (status(position, set)) }
@@ -2437,13 +2456,14 @@ async fn set_page(
                         }
                     }
                 }
-                @if developer && set.kind == Kind::Form {
-                    @if let Some(progress) = &progress {
+                // Back to the forms; practices are in the navigation.
+                @if set.kind == Kind::Form {
+                    @if let Some(progress) = progress.as_ref().filter(|_| developer) {
                         (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
                     }
-                }
-                p.lesson-nav {
-                    a href=(href("/lessons", language)) { (t.lessons_title) }
+                    p.lesson-nav {
+                        a href=(href("/lessons", language)) { (t.lessons_title) }
+                    }
                 }
             },
         ),
@@ -4824,6 +4844,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn practices_are_in_the_navigation_not_among_the_classes() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a>"#),
+            "{}",
+            reply.body
+        );
+        assert!(
+            !reply
+                .body
+                .contains(r#"<li><a href="/lessons/practices?lang=en">"#),
+            "{}",
+            reply.body
+        );
+        let nav = r#"<p class="member-nav"><a href="/lessons?lang=fi">Sarjat</a> · <a href="/lessons/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
+        for uri in [
+            "/lessons?lang=fi",
+            "/lessons/practices?lang=fi",
+            "/account?lang=fi",
+        ] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert!(reply.body.contains(nav), "{uri}: {}", reply.body);
+        }
+        // Visitors who aren't logged in see the way to log in instead.
+        let reply = site.get("/lessons?lang=en", None).await?;
+        assert!(
+            !reply
+                .body
+                .contains(r#"<a href="/lessons/practices?lang=en">Practices</a> ·"#)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn finishing_a_set_opens_the_next_and_practices_open_on_their_own() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
@@ -4862,7 +4920,7 @@ mod tests {
         assert!(
             reply_fi
                 .body
-                .contains(">Lue harjoitteesta lisää Tai Chi Wayfarer -blogista (englanniksi)</a>")
+                .contains(">Lue harjoituksesta lisää Tai Chi Wayfarer -blogista (englanniksi)</a>")
         );
         // Practices aren't in an order: no way on, though Standing before it
         // is open, only back to their set above.
@@ -5470,17 +5528,25 @@ mod tests {
         Ok(())
     }
 
-    /// A set's page links back to the lessons, the list of all sets.
+    /// A form's page links back to the forms, the list of them; the
+    /// practices, in the navigation, don't.
     #[tokio::test]
-    async fn set_pages_link_back_to_the_lessons() -> TestResult {
+    async fn form_pages_link_back_to_the_forms() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        for (language, link) in [("en", "Classes"), ("fi", "Oppitunnit")] {
-            let uri = format!("/lessons/practices?lang={language}");
+        for (language, link) in [("en", "Forms"), ("fi", "Sarjat")] {
+            let uri = format!("/lessons/slow-set?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(reply.body.contains(&format!(
                 r#"<p class="lesson-nav"><a href="/lessons?lang={language}">{link}</a></p>"#
             )));
+            let uri = format!("/lessons/practices?lang={language}");
+            let reply = site.get(&uri, Some(&session)).await?;
+            assert!(
+                !reply.body.contains(r#"<p class="lesson-nav">"#),
+                "{}",
+                reply.body
+            );
         }
         Ok(())
     }
@@ -5547,7 +5613,7 @@ mod tests {
         let reply = site.get("/lessons?lang=en", None).await?;
         assert!(
             reply.body.contains(
-                r#"<h2>Classes</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
+                r#"<h2>Forms</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
             ),
             "{}",
             reply.body
