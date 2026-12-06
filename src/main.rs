@@ -468,6 +468,10 @@ struct Translations {
     names_wrong: &'static str,
     names_score: &'static str,
     names_again: &'static str,
+    /// Under a movement's lesson, the way to the blog's posts on it; the
+    /// movement's {name} where the language has a place for it
+    blog_posts: &'static str,
+    blog_posts_exercise: &'static str,
     after_lessons: &'static str,
     next_lesson: &'static str,
     login_title: &'static str,
@@ -611,6 +615,8 @@ impl Translations {
                 names_wrong: "Not quite: {name}",
                 names_score: "{right} of {count} right",
                 names_again: "New round",
+                blog_posts: "Read about {name} in the Tai Chi Wayfarer blog",
+                blog_posts_exercise: "Read about {name} in the Tai Chi Wayfarer blog",
                 after_lessons: "After",
                 next_lesson: "Next",
                 login_title: "Log in",
@@ -741,6 +747,8 @@ impl Translations {
                 names_wrong: "Ei aivan: {name}",
                 names_score: "{right}/{count} oikein",
                 names_again: "Uusi kierros",
+                blog_posts: "Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)",
+                blog_posts_exercise: "Lue harjoitteesta lisää Tai Chi Wayfarer -blogista (englanniksi)",
                 after_lessons: "Edeltävä liike",
                 next_lesson: "Seuraava",
                 login_title: "Kirjaudu sisään",

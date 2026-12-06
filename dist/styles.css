@@ -845,3 +845,8 @@ a.button {
 a.button:hover {
   background: rgb(147 197 253 / 0.35);
 }
+
+/* Under a movement's lesson: what the blog has written about it */
+.blog-link {
+  margin: 0.5rem 2.25rem 1rem;
+}

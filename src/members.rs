@@ -2451,6 +2451,30 @@ async fn set_page(
         .into_response())
 }
 
+/// The blog's search, to which a movement's English name is added.
+const BLOG_SEARCH: &str = "https://www.taichiwayfarer.com/search?q=";
+
+/// Under a movement's own lesson in a form, or an exercise, a link to what
+/// the blog has written about it: a search for its English name, the blog's
+/// language.
+fn blog_link(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -> Markup {
+    let name = lesson.title(Language::En);
+    let text = if set.kind == Kind::Form {
+        t.blog_posts
+    } else {
+        t.blog_posts_exercise
+    };
+    html! {
+        @if !lesson.reiteration {
+            p.blog-link {
+                a href={ (BLOG_SEARCH) (urlencoding::encode(name)) } {
+                    (text.replace("{name}", lesson.title(language)))
+                }
+            }
+        }
+    }
+}
+
 /// The lessons of the form at `position` whose names the visitor can
 /// practice: passed, and with names in Chinese too.
 fn passed_names<'a>(
@@ -2728,6 +2752,7 @@ async fn lesson_page(
         (lesson_heading(lesson, language))
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
+            (blog_link(t, set, lesson, language))
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done {
                     (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
@@ -4268,6 +4293,8 @@ mod tests {
             .get("/lessons/slow-set/preparation?lang=fi", Some(&session))
             .await?;
         assert!(reply.body.contains("<h3>Jalat</h3>"));
+        // What the blog has on the movement, searched by its English name
+        assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Preparation">Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)</a></p>"#), "{}", reply.body);
         // The name in Chinese characters and pinyin, by the title
         assert!(reply.body.contains(r#"<h2>Valmistautuminen <span class="lesson-chinese"><span lang="zh">预备式</span> <em lang="zh-Latn-pinyin">Yùbèi shì</em></span></h2>"#), "{}", reply.body);
         assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/lessons/slow-set/preparation/complete?lang=fi"><button type="submit">Merkitse harjoitelluksi</button></form>"#));
@@ -4827,6 +4854,16 @@ mod tests {
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
+        // An exercise links to the blog too.
+        assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">Read about Silk Reeling in the Tai Chi Wayfarer blog</a></p>"#), "{}", reply.body);
+        let reply_fi = site
+            .get("/lessons/practices/silk-reeling?lang=fi", Some(&session))
+            .await?;
+        assert!(
+            reply_fi
+                .body
+                .contains(">Lue harjoitteesta lisää Tai Chi Wayfarer -blogista (englanniksi)</a>")
+        );
         // Practices aren't in an order: no way on, though Standing before it
         // is open, only back to their set above.
         assert!(!reply.body.contains("lesson-nav"), "{}", reply.body);
@@ -5730,6 +5767,12 @@ mod tests {
             "{body}"
         );
         assert_eq!(body.matches("<details").count(), 2, "{body}");
+        // A reiteration has no blog link of its own; a movement's lesson
+        // has, its name in the search encoded.
+        let reply = site.get("/lessons/form/r?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("blog-link"), "{}", reply.body);
+        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(r#"<a href="https://www.taichiwayfarer.com/search?q=A">Read about A in the Tai Chi Wayfarer blog</a>"#), "{}", reply.body);
         // The way on from a passed lesson to a reiteration, by its title
         let reply = site.get("/lessons/form/c?lang=en", Some(&session)).await?;
         assert!(
