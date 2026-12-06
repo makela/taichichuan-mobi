@@ -855,9 +855,17 @@ fn logo_phase(now: std::time::SystemTime) -> String {
     format!("logo phase-{seconds}")
 }
 
+/// The site's name, leading to the front page, and what it offers.
+fn site_name(language: Language, t: &Translations) -> Markup {
+    html! {
+        a href={ "/?lang=" (language.code()) } { (SITE_NAME) }
+        span.site-tagline { " · " (t.site_title) }
+    }
+}
+
 /// `path` is the page's own path, for the links to it in the other languages.
-/// A `compact` header, on the members' pages, is a line with the site's name
-/// and the logo, so that the page's own content starts near the top.
+/// A `compact` header, on the members' pages, leaves out the front page's
+/// quote, so that the page's own content starts near the top.
 fn layout(
     language: Language,
     t: &Translations,
@@ -891,20 +899,18 @@ fn layout(
                     " · "
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
-                @if compact {
-                    header.compact {
-                        p.site-name {
-                            a href={ "/?lang=" (language.code()) } { (SITE_NAME) }
-                            span.site-tagline { " · " (t.site_title) }
-                        }
-                        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                // One line with the site's name and the logo; the front page
+                // has the name as its heading, and the quote below the line.
+                header.compact {
+                    @if compact {
+                        p.site-name { (site_name(language, t)) }
+                    } @else {
+                        h1.site-name { (site_name(language, t)) }
                     }
-                } @else {
-                header {
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
-                    h1 { (t.site_title) }
-                    p.site-subtitle { a href={ "/?lang=" (language.code()) } { (SITE_NAME) } }
+                }
+                @if !compact {
                     figure.quote {
                         blockquote {
                             span.keep-together { (t.quote_first_line) }
@@ -913,7 +919,6 @@ fn layout(
                         }
                         figcaption { "- " (t.quote_attribution) }
                     }
-                }
                 }
                 main {
                     (content)

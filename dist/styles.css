@@ -721,11 +721,19 @@ header.compact {
   justify-content: space-between;
   gap: 1rem;
   margin-inline: 0.75rem;
+  margin-bottom: 0.5rem;
   padding: 0 0.25rem 0.375rem;
   border-bottom: 2px solid #d1d5db;
 }
 
+/* Its letters, mostly above the line's middle, a little lower to look
+   level with the logo */
 header.compact .site-name {
+  border: 0;
+  padding: 0;
+  font-weight: 400;
+  position: relative;
+  top: 0.1875rem;
   margin: 0;
   font-family: "Electrolize", sans-serif;
   font-size: 1.25rem;
@@ -750,6 +758,12 @@ header.compact .logo {
   flex: none;
   margin-right: 0;
   width: 1.75rem;
+}
+
+/* Without the space under a line of text, the logo's box is the logo:
+   the name centers on the symbol itself. */
+header.compact .logo svg {
+  display: block;
 }
 
 /* On a narrow screen, the name alone */
