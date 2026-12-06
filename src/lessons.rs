@@ -136,12 +136,14 @@
 //! ]
 //! ```
 //!
-//! A later lesson can ask for movements learned before it:
+//! A later lesson can ask for movements learned before it. Each answer has
+//! a list of its own, and the others offered are shared out among them:
 //!
 //! ```toml
 //! [[lesson.question]]
 //! text = { en = "Which two movements does this one combine?", fi = "Mitkä kaksi liikettä tässä yhdistyvät?" }
 //! answers = ["preparation", "opening"]   # instead of answer, in any order
+//! others = ["single-whip"]               # optional; offered always, besides those at random
 //! ```
 //!
 //! In a reiteration, `order = "movements"` asks for the names of its
@@ -264,6 +266,8 @@ struct QuestionEntry {
     order: Option<OrderEntry>,
     /// Or the slugs of the lessons whose names answer it, in any order.
     answers: Option<Vec<String>>,
+    /// With answers, lessons always offered besides them.
+    others: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -340,21 +344,17 @@ impl Set {
     ) -> Vec<Choice<'a>> {
         let mut choices = match &question.answer {
             Answer::Lesson(answer) => self
-                .lesson_choices(&[*answer], self.lessons.len(), others, &mut random)
+                .lesson_choices(&[*answer], &[], self.lessons.len(), others, &mut random)
                 .into_iter()
-                .map(|lesson| Choice {
-                    value: &lesson.slug,
-                    titles: &lesson.titles,
-                })
+                .map(Choice::of)
                 .collect(),
-            Answer::Lessons(answers, before) => self
-                .lesson_choices(answers, *before, others, &mut random)
-                .into_iter()
-                .map(|lesson| Choice {
-                    value: &lesson.slug,
-                    titles: &lesson.titles,
-                })
-                .collect(),
+            Answer::Lessons { .. } => {
+                return self
+                    .place_choices(question, others, random)
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            }
             Answer::Choices(written) => written
                 .iter()
                 .map(|titles| Choice {
@@ -376,17 +376,58 @@ impl Set {
             }
         };
         // Shuffled, so the answer isn't always in the same place.
-        for end in (1..choices.len()).rev() {
-            choices.swap(end, random(end + 1) % (end + 1));
-        }
+        shuffle(&mut choices, &mut random);
         choices
+    }
+
+    /// For a question answered with more than one thing, the answers to
+    /// choose from in each place: for an order, all of them in each; for
+    /// lessons in any order, one of them in each, with its share of the
+    /// others, the question's own and up to `others` chosen at random, so
+    /// that no two lists offer the same.
+    pub fn place_choices<'a>(
+        &'a self,
+        question: &'a Question,
+        others: usize,
+        mut random: impl FnMut(usize) -> usize,
+    ) -> Vec<Vec<Choice<'a>>> {
+        let Answer::Lessons {
+            answers,
+            others: offered,
+            before,
+        } = &question.answer
+        else {
+            let choices = self.choices(question, others, random);
+            return vec![choices; question.places().unwrap_or(1)];
+        };
+        let all = self.lesson_choices(answers, offered, *before, others, &mut random);
+        if all.len() < answers.len() {
+            return Vec::new();
+        }
+        let (answers, extra) = all.split_at(answers.len());
+        let mut answers = answers.to_vec();
+        let mut extra = extra.to_vec();
+        shuffle(&mut answers, &mut random);
+        shuffle(&mut extra, &mut random);
+        let mut places: Vec<Vec<Choice<'a>>> = answers
+            .into_iter()
+            .map(|answer| vec![Choice::of(answer)])
+            .collect();
+        let count = places.len();
+        for (index, lesson) in extra.into_iter().enumerate() {
+            places[index % count].push(Choice::of(lesson));
+        }
+        for place in &mut places {
+            shuffle(place, &mut random);
+        }
+        places
     }
 
     /// Whether `values`, from `Choice`s, answer `question` right: one value,
     /// or for an order, one for each place, or for lessons in any order,
     /// one for each of them.
     pub fn is_right(&self, question: &Question, values: &[&str]) -> bool {
-        if let Answer::Lessons(answers, _) = &question.answer {
+        if let Answer::Lessons { answers, .. } = &question.answer {
             let mut right: Vec<&str> = answers
                 .iter()
                 .filter_map(|&answer| self.lessons.get(answer))
@@ -410,22 +451,25 @@ impl Set {
                 .into_iter()
                 .collect(),
             Answer::Order(order) => order.iter().map(|titles| titles.en.as_str()).collect(),
-            Answer::Lessons(..) => Vec::new(),
+            Answer::Lessons { .. } => Vec::new(),
         };
         !right.is_empty() && right == values
     }
 
-    /// The lessons `answers` and up to `others` more named otherwise, from
-    /// the lessons before the one at position `before`.
+    /// The lessons `answers`, then `offered`, then up to `others` more
+    /// named otherwise, chosen from the lessons before the one at position
+    /// `before`.
     fn lesson_choices(
         &self,
         answers: &[usize],
+        offered: &[usize],
         before: usize,
         others: usize,
         random: &mut impl FnMut(usize) -> usize,
     ) -> Vec<&Lesson> {
         let Some(answers) = answers
             .iter()
+            .chain(offered)
             .map(|&answer| self.lessons.get(answer))
             .collect::<Option<Vec<&Lesson>>>()
         else {
@@ -556,12 +600,18 @@ enum Answer {
     Choices(Vec<Titles>),
     /// By putting these in this order.
     Order(Vec<Titles>),
-    /// With the names of the lessons at these positions, in any order,
-    /// chosen among the lessons before the one at the second position.
-    Lessons(Vec<usize>, usize),
+    /// With the names of the lessons at the positions `answers`, in any
+    /// order, offered with the lessons `others` and more chosen among the
+    /// lessons before the one at `before`.
+    Lessons {
+        answers: Vec<usize>,
+        others: Vec<usize>,
+        before: usize,
+    },
 }
 
 /// One of the answers a question offers.
+#[derive(Clone, Copy)]
 pub struct Choice<'a> {
     /// What the form sends for it.
     pub value: &'a str,
@@ -569,6 +619,13 @@ pub struct Choice<'a> {
 }
 
 impl<'a> Choice<'a> {
+    fn of(lesson: &'a Lesson) -> Self {
+        Choice {
+            value: &lesson.slug,
+            titles: &lesson.titles,
+        }
+    }
+
     pub fn title(&self, language: Language) -> &'a str {
         self.titles.get(language)
     }
@@ -584,7 +641,7 @@ impl Question {
     pub fn places(&self) -> Option<usize> {
         match &self.answer {
             Answer::Order(order) => Some(order.len()),
-            Answer::Lessons(answers, _) => Some(answers.len()),
+            Answer::Lessons { answers, .. } => Some(answers.len()),
             Answer::Lesson(_) | Answer::Choices(_) => None,
         }
     }
@@ -855,6 +912,9 @@ fn resolve_answers(
             if entry.text.any_empty() {
                 return Err(format!("lesson {key:?}: a question has no text"));
             }
+            if entry.others.is_some() && entry.answers.is_none() {
+                return Err(format!("lesson {key:?}: others go with answers"));
+            }
             let answer = match (entry.answer, entry.choices, entry.order, entry.answers) {
                 (Some(slug), None, None, None) => {
                     let answer = lessons
@@ -896,7 +956,14 @@ fn resolve_answers(
                     Answer::Order(resolve_order(key, order, &lessons[position], lessons)?)
                 }
                 (None, None, None, Some(answers)) => {
-                    Answer::Lessons(resolve_lessons(key, &answers, lessons, position)?, position)
+                    let others = entry.others.unwrap_or_default();
+                    let (answers, others) =
+                        resolve_lessons(key, (&answers, &others), lessons, position)?;
+                    Answer::Lessons {
+                        answers,
+                        others,
+                        before: position,
+                    }
                 }
                 _ => {
                     return Err(format!(
@@ -951,20 +1018,21 @@ fn question_id(text: &str) -> String {
     crate::accounts::hex(&Sha256::digest(text.as_bytes())[..6])
 }
 
-/// The positions of the lessons `answers` names: two or more, each with a
-/// name of its own, so that no two look alike in the lists, and each before
-/// the lesson at `position` asking about them, as familiar movements.
+/// The positions of the lessons `answers` and `others` name: two answers
+/// or more, each lesson with a name of its own, so that no two look alike in
+/// the lists, and each before the lesson at `position` asking about them, as
+/// familiar movements.
 fn resolve_lessons(
     key: &str,
-    answers: &[String],
+    (answers, others): (&[String], &[String]),
     lessons: &[Lesson],
     position: usize,
-) -> Result<Vec<usize>, String> {
+) -> Result<(Vec<usize>, Vec<usize>), String> {
     if answers.len() < 2 {
         return Err(format!("lesson {key:?}: answers needs two lessons or more"));
     }
-    let mut resolved: Vec<usize> = Vec::with_capacity(answers.len());
-    for slug in answers {
+    let mut resolved: Vec<usize> = Vec::with_capacity(answers.len() + others.len());
+    for slug in answers.iter().chain(others) {
         let answer = lessons
             .iter()
             .position(|lesson| lesson.slug == *slug)
@@ -991,7 +1059,15 @@ fn resolve_lessons(
         }
         resolved.push(answer);
     }
-    Ok(resolved)
+    let others = resolved.split_off(answers.len());
+    Ok((resolved, others))
+}
+
+/// Puts `items` in a random order, `random(n)` giving a number below n.
+fn shuffle<T>(items: &mut [T], random: &mut impl FnMut(usize) -> usize) {
+    for end in (1..items.len()).rev() {
+        items.swap(end, random(end + 1) % (end + 1));
+    }
 }
 
 /// The things a question has put in order, checked: `lesson` asks it,
@@ -3011,6 +3087,12 @@ mod tests {
                 "answers needs two lessons or more",
             ),
             (
+                "others-alone",
+                form.clone(),
+                vec![("a", quiz_lesson("x", "[1]", "x") + "others = [\"x\"]\n", x)],
+                "others go with answers",
+            ),
+            (
                 "answers-unknown",
                 form.clone(),
                 vec![(
@@ -3194,12 +3276,13 @@ mod tests {
                 + &named("c", 2, "C")
                 + &named("d", 3, "D")
                 + &named("g", 4, "E")
-                + &quiz_lesson("a", "[5]", "c")
+                + &named("h", 5, "H")
+                + &quiz_lesson("a", "[6]", "c")
                     .replace("answer = \"c\"", &format!("answers = {answers}"))
-                + &named("e", 6, "Later")
+                + &named("e", 7, "Later")
         };
         let set_toml = set("s", "movements = 89");
-        let dirs = ["a", "b", "c", "d", "e", "g"];
+        let dirs = ["a", "b", "c", "d", "e", "g", "h"];
         let content = TempContent::new(
             "quiz-answers",
             &set_toml,
@@ -3207,7 +3290,7 @@ mod tests {
         )?;
         let course = Course::load(&content.0)?;
         let set = &course.sets()[0];
-        let question = &set.lessons[4].questions[0];
+        let question = &set.lessons[5].questions[0];
         assert_eq!(question.places(), Some(2));
         assert!(!question.ordered());
         assert!(set.is_right(question, &["c", "d"]));
@@ -3223,13 +3306,52 @@ mod tests {
             .map(|choice| choice.value)
             .collect();
         all.sort_unstable();
-        assert_eq!(all, ["b", "c", "d"]);
+        assert_eq!(all, ["b", "c", "d", "h"]);
         assert_eq!(set.choices(question, 0, |_| 0).len(), 2);
+
+        // A lesson offered always, g sharing its name left out; each list
+        // has one answer and its share of the others, none in two lists.
+        let content = TempContent::new(
+            "quiz-answers-others",
+            &set_toml,
+            &[("s", &lessons("[\"c\", \"d\"]\nothers = [\"b\"]"), &dirs)],
+        )?;
+        let course = Course::load(&content.0)?;
+        let set = &course.sets()[0];
+        let question = &set.lessons[5].questions[0];
+        for seed in 0..6 {
+            let mut next = seed;
+            let places = set.place_choices(question, 3, |n| {
+                next += 1;
+                next % n.max(1)
+            });
+            assert_eq!(places.len(), 2);
+            let mut all: Vec<&str> = Vec::new();
+            for place in &places {
+                let values: Vec<&str> = place.iter().map(|choice| choice.value).collect();
+                assert_eq!(
+                    values
+                        .iter()
+                        .filter(|value| ["c", "d"].contains(value))
+                        .count(),
+                    1,
+                    "{values:?}"
+                );
+                assert_eq!(values.len(), 2, "{values:?}");
+                all.extend(values);
+            }
+            all.sort_unstable();
+            assert_eq!(all, ["b", "c", "d", "h"]);
+        }
 
         // Answers named alike would look the same in the lists, and a later
         // lesson isn't familiar yet.
         for (answers, mistake) in [
             ("[\"b\", \"g\"]", "the same name as another answer"),
+            (
+                "[\"c\", \"d\"]\nothers = [\"g\", \"b\"]",
+                "the same name as another answer",
+            ),
             (
                 "[\"c\", \"e\"]",
                 "the answer \"e\" doesn't come before the lesson",

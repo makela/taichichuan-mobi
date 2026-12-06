@@ -2969,19 +2969,23 @@ fn quiz_form(
             @for &(number, question) in questions {
                 @let name = format!("q{number}");
                 @let kept = kept_values(&name);
-                @let choices = set.choices(question, QUIZ_OTHER_CHOICES, random_below);
                 fieldset {
                     legend { (question.text(language)) }
-                    @if let Some(places) = question.places() {
+                    @if question.places().is_some() {
                         // One list per place, all of the same name: the
-                        // form sends them in order. Numbered for an order.
-                        @for place in 1..=places {
-                                @let chosen = kept.get(place - 1).copied();
+                        // form sends them in order. Numbered for an order;
+                        // otherwise a kept answer goes to the list with it.
+                        @for (index, choices) in set.place_choices(question, QUIZ_OTHER_CHOICES, random_below).iter().enumerate() {
+                            @let chosen = if question.ordered() {
+                                kept.get(index).copied()
+                            } else {
+                                kept.iter().copied().find(|value| choices.iter().any(|choice| choice.value == *value))
+                            };
                             label.place {
-                                @if question.ordered() { (place) ". " }
+                                @if question.ordered() { (index + 1) ". " }
                                 select name=(name) required {
                                     option value="" { (t.quiz_choose) }
-                                    @for choice in &choices {
+                                    @for choice in choices {
                                         option value=(choice.value) selected[chosen == Some(choice.value)] {
                                             (choice.title(language))
                                         }
@@ -2990,7 +2994,7 @@ fn quiz_form(
                             }
                         }
                     } @else {
-                        @for choice in &choices {
+                        @for choice in &set.choices(question, QUIZ_OTHER_CHOICES, random_below) {
                             label {
                                 input type="radio" name=(name) value=(choice.value) required
                                     checked[kept.first() == Some(&choice.value)];
