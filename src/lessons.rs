@@ -135,6 +135,12 @@
 //! In a reiteration, `order = "movements"` asks for the names of its
 //! movements in the form's order.
 //!
+//! A question is known by its English text: one added to a lesson later, or
+//! reworded, is a new question, which members who passed the lesson before
+//! are asked on its page without it holding anything back. To fix a typo
+//! without asking it again, give the question the `id` it had: the first 12
+//! characters of the SHA-256 of its old English text, in hexadecimal.
+//!
 //! A reiteration practices movements taught in earlier lessons of the form,
 //! in the form's order. It takes its place among the lessons and is passed
 //! like them, but its movements stay those of the lessons that teach them.
@@ -231,6 +237,9 @@ struct LessonEntry {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QuestionEntry {
+    /// What the question is known by, see `Question::key`; by default from
+    /// its English text.
+    id: Option<String>,
     text: Titles,
     /// The slug of the lesson whose name answers it.
     answer: Option<String>,
@@ -485,6 +494,9 @@ pub struct Lesson {
 
 /// A question of a quiz.
 pub struct Question {
+    /// What members' answers to it are kept by: the lesson's key and the
+    /// question's id, e.g. "slow-set/opening#0123456789ab".
+    pub key: String,
     text: Titles,
     answer: Answer,
 }
@@ -832,7 +844,18 @@ fn resolve_answers(
                     ));
                 }
             };
+            let id = entry.id.unwrap_or_else(|| question_id(&entry.text.en));
+            let question_key = format!("{key}#{id}");
+            if resolved
+                .iter()
+                .any(|question: &Question| question.key == question_key)
+            {
+                return Err(format!(
+                    "lesson {key:?}: two questions are known as {id:?}, give one an id of its own"
+                ));
+            }
             resolved.push(Question {
+                key: question_key,
                 text: entry.text,
                 answer,
             });
@@ -840,6 +863,13 @@ fn resolve_answers(
         lessons[position].questions = resolved;
     }
     Ok(())
+}
+
+/// What a question is known by without an `id` of its own: the first 12
+/// hexadecimal digits of the SHA-256 of its English text.
+fn question_id(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::accounts::hex(&Sha256::digest(text.as_bytes())[..6])
 }
 
 /// The things a question has put in order, checked: `lesson` asks it,
@@ -2929,6 +2959,19 @@ mod tests {
                     x,
                 )],
                 "the choice \"B\" is there twice",
+            ),
+            (
+                "question-twice",
+                form.clone(),
+                vec![(
+                    "a",
+                    choices_lesson(
+                        "x",
+                        "[{ en = \"A\", fi = \"A\" }, { en = \"B\", fi = \"B\" }]",
+                    ) + &order_question("[{ en = \"A\", fi = \"A\" }, { en = \"B\", fi = \"B\" }]"),
+                    x,
+                )],
+                "two questions are known as",
             ),
         ];
         for (name, course, sets, expected) in &cases {

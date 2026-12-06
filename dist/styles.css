@@ -685,3 +685,25 @@ p.lesson-meta {
 .earlier-videos .lesson-video {
   margin-inline: 0;
 }
+
+/* Questions added to a lesson after the member passed it: amber, apart
+   from the blue of what's open and the green of what's passed. */
+.lesson-meta.new-questions {
+  color: #fcd34d;
+}
+
+p.new-questions {
+  margin: 0.5rem 2.25rem 1rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid rgb(252 211 77 / 0.45);
+  border-radius: 0.375rem;
+  background: rgb(252 211 77 / 0.06);
+}
+
+h3#new {
+  margin: 1rem 2.25rem 0.25rem;
+  font-family: "Electrolize", sans-serif;
+  font-weight: 400;
+  font-size: 1.0625rem;
+  color: #fcd34d;
+}

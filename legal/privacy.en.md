@@ -1,4 +1,4 @@
-Updated 5 December 2026
+Updated 6 December 2026
 
 This notice tells what personal data taichichuan.mobi, the online Tai Chi
 classes of Taiji-Timo, handles, why, and what your rights are. The front page alone
@@ -17,8 +17,9 @@ Email: timo@taichichuan.mobi
 - **Guests:** if you were invited as a guest, your email address is on a list
   of guests, also before you register. It is used to let you register before
   the launch and to give you the classes free. Basis: legitimate interest.
-- **Progress:** which classes you have passed, and when. It is used to open
-  the classes in order. Basis: contract.
+- **Progress:** which classes you have passed, and when, and which questions
+  added to them since you have answered, and when. It is used to open the
+  classes in order and to show you the new questions. Basis: contract.
 - **Membership:** until when your membership is paid, and the identifiers of
   your customer and subscription at Stripe. Basis: contract.
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only;

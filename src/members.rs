@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
@@ -23,8 +23,8 @@ use tower_http::services::ServeFile;
 
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
-    Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Section, Set, VideoGroup,
-    day_start, render_markdown,
+    Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Question, Section, Set,
+    VideoGroup, day_start, render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::stripe::{self, Stripe, Webhook};
@@ -146,7 +146,7 @@ impl Members {
         if !developers.is_empty() {
             tracing::info!(developers = developers.len(), "Developers read");
         }
-        Ok(Self {
+        let members = Self {
             skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
@@ -163,7 +163,30 @@ impl Members {
             from,
             site_url: site_url.trim_end_matches('/').to_string(),
             dev,
-        })
+        };
+        members.note_questions(Utc::now()).await?;
+        Ok(members)
+    }
+
+    /// Records the course's quiz questions, those not known yet as coming
+    /// at `now`, see `Accounts::note_questions`.
+    async fn note_questions(&self, now: DateTime<Utc>) -> Result<(), String> {
+        let questions: Vec<(&str, &str)> = self
+            .course
+            .sets()
+            .iter()
+            .flat_map(|set| &set.lessons)
+            .flat_map(|lesson| {
+                lesson
+                    .questions
+                    .iter()
+                    .map(|question| (question.key.as_str(), lesson.key.as_str()))
+            })
+            .collect();
+        self.accounts
+            .note_questions(&questions, now)
+            .await
+            .map_err(|error| format!("quiz questions: {error}"))
     }
 }
 
@@ -1918,6 +1941,8 @@ struct Progress {
     passed_today: HashSet<String>,
     /// The sets in which pauses don't hold the user back.
     skip_pauses: HashSet<String>,
+    /// The questions new to the user, see `Accounts::new_questions`.
+    new_questions: HashSet<String>,
 }
 
 impl Progress {
@@ -1945,6 +1970,7 @@ impl Members {
                 .completed_since(user.id, day_start(Utc::now()))
                 .await?,
             skip_pauses: self.skips_pauses(user),
+            new_questions: self.accounts.new_questions(user.id).await?,
         }))
     }
 
@@ -2296,6 +2322,7 @@ async fn course_page(
                 @if visit.user.is_none() {
                     (needs_login(t, language))
                 }
+                (new_questions_note(t, members.course.sets(), progress.as_ref(), language))
                 ul.lessons {
                     @for (position, set) in members.course.sets().iter().enumerate() {
                         li {
@@ -2365,7 +2392,7 @@ async fn set_page(
                             (name)
                         }
                         @if index == 0 {
-                            (lesson_meta(t, lesson, access, developer))
+                            (lesson_meta(t, lesson, access, developer, new_questions(lesson, progress.as_ref()).len()))
                         }
                     }
                 }
@@ -2392,6 +2419,7 @@ async fn set_page(
                     p { (members.lock_text(t, language, Access::NeedsSet(required))) }
                 }
                 @if let Some(note) = &passed_note { (note) }
+                (new_questions_note(t, std::slice::from_ref(set), progress.as_ref(), language))
                 @if set.kind == Kind::Form {
                     ol.lessons.by-movement {
                         @for (lesson_position, lesson) in set.lessons.iter().enumerate() {
@@ -2453,8 +2481,8 @@ async fn lesson_page(
     let next = set.lessons.get(id.lesson + 1).filter(|_| in_order);
     // Passed today, before a pause: the next lesson waits for tomorrow.
     let next_id = LessonId {
-        set: id.set,
         lesson: id.lesson + 1,
+        ..id
     };
     let paused =
         next.is_some() && members.access(next_id, progress.as_ref()) == Access::NeedsTomorrow;
@@ -2480,11 +2508,7 @@ async fn lesson_page(
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done {
-                    p.lesson-passed #passed {
-                        span.lesson-status.done { (PreEscaped(ICON_DONE)) }
-                        @if right_answer { (t.quiz_right) " " }
-                        (t.lesson_done)
-                    }
+                    (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     @if paused {
                         (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
                     }
@@ -2492,7 +2516,7 @@ async fn lesson_page(
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
                     }
                 } @else if passing == Passing::Quiz {
-                    (quiz_form(t, set, lesson, language, wrong_answer.then_some(given.as_slice())))
+                    (quiz_form(t, set, lesson, &all_questions(lesson), language, wrong_answer.then_some(given.as_slice())))
                 }
                 @if access != Access::Done && passing == Passing::Practice {
                     form.email-form method="post" action=(href(&format!("/lessons/{}/{}/complete", set.slug, lesson.slug), language)) {
@@ -2624,12 +2648,24 @@ async fn dev_progress(
     Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response())
 }
 
-/// What follows a lesson's name in the list of lessons: whether it's free
-/// or opens tomorrow, and for developers, how many questions its quiz has,
+/// What follows a lesson's name in the list of lessons: whether it has
+/// questions new to the member, whether it's free or opens tomorrow, and
+/// for developers, how many questions its quiz has,
 /// to see where quizzes are still missing.
-fn lesson_meta(t: &Translations, lesson: &Lesson, access: Access, developer: bool) -> Markup {
+fn lesson_meta(
+    t: &Translations,
+    lesson: &Lesson,
+    access: Access,
+    developer: bool,
+    new: usize,
+) -> Markup {
     let questions = lesson.questions.len();
     html! {
+        @if new > 0 {
+            span.lesson-meta.new-questions {
+                " · " @if new == 1 { (t.new_question) } @else { (t.new_questions) }
+            }
+        }
         @if lesson.free {
             span.lesson-meta { " · " (t.free) }
         }
@@ -2802,6 +2838,88 @@ fn pause_note(text: &Markup) -> Markup {
     }
 }
 
+/// All of a quiz lesson's questions, with their numbers in it.
+fn all_questions(lesson: &Lesson) -> Vec<(usize, &Question)> {
+    lesson.questions.iter().enumerate().collect()
+}
+
+/// The questions of `lesson` new to the member, with their numbers in its
+/// quiz.
+fn new_questions<'a>(
+    lesson: &'a Lesson,
+    progress: Option<&Progress>,
+) -> Vec<(usize, &'a Question)> {
+    lesson
+        .questions
+        .iter()
+        .enumerate()
+        .filter(|(_, question)| {
+            progress.is_some_and(|progress| progress.new_questions.contains(&question.key))
+        })
+        .collect()
+}
+
+/// That a lesson is passed, "Right!" first after its quiz was answered
+/// right, then the questions added to it since, to answer: only these are
+/// asked, and they hold nothing back. `(right, wrong)`: whether the last
+/// answers were right, or wrong.
+fn passed_lesson(
+    t: &Translations,
+    set: &Set,
+    lesson: &Lesson,
+    progress: Option<&Progress>,
+    language: Language,
+    (right, wrong): (bool, bool),
+) -> Markup {
+    let new = new_questions(lesson, progress);
+    html! {
+        p.lesson-passed #passed {
+            span.lesson-status.done { (PreEscaped(ICON_DONE)) }
+            @if right { (t.quiz_right) " " }
+            (t.lesson_done)
+        }
+        @if !new.is_empty() {
+            h3 #new { @if new.len() == 1 { (t.new_question) } @else { (t.new_questions) } }
+            (quiz_form(t, set, lesson, &new, language, wrong.then_some(&[])))
+        }
+    }
+}
+
+/// Where the member's new questions are among the lessons of `sets`, with
+/// a link to the first lesson with one; nothing without them.
+fn new_questions_note(
+    t: &Translations,
+    sets: &[Set],
+    progress: Option<&Progress>,
+    language: Language,
+) -> Markup {
+    let mut count = 0;
+    let mut first = None;
+    for set in sets {
+        for lesson in &set.lessons {
+            let new = new_questions(lesson, progress).len();
+            if new > 0 && first.is_none() {
+                first = Some((set, lesson));
+            }
+            count += new;
+        }
+    }
+    let Some((set, lesson)) = first else {
+        return html! {};
+    };
+    let link = format!("{}#new", set_href(set, Some(lesson), language));
+    let text = if count == 1 {
+        t.new_question_in.to_string()
+    } else {
+        t.new_questions_from.replace("{count}", &count.to_string())
+    };
+    html! {
+        p.new-questions {
+            (linked_markup(&text, &[("lesson", link.as_str(), lesson.title(language))]))
+        }
+    }
+}
+
 /// A quiz lesson's questions, each with its choices in a random order.
 /// After a wrong answer, `kept` has the answers to choose again: those to
 /// the questions answered right.
@@ -2809,6 +2927,7 @@ fn quiz_form(
     t: &Translations,
     set: &Set,
     lesson: &Lesson,
+    questions: &[(usize, &Question)],
     language: Language,
     kept: Option<&[(String, String)]>,
 ) -> Markup {
@@ -2828,7 +2947,7 @@ fn quiz_form(
             @if kept.is_some() {
                 p.error role="alert" { (t.quiz_wrong) }
             }
-            @for (number, question) in lesson.questions.iter().enumerate() {
+            @for &(number, question) in questions {
                 @let name = format!("q{number}");
                 @let kept = kept_values(&name);
                 @let choices = set.choices(question, QUIZ_OTHER_CHOICES, random_below);
@@ -3018,7 +3137,9 @@ async fn pass_lesson(
 
 /// The answers to a quiz: the value of the choice made for each question,
 /// as q0, q1 and so on, a question putting things in order sending its
-/// name once for each place.
+/// name once for each place. On a lesson passed already, the answers to
+/// its new questions: each answered right is recorded, the lesson staying
+/// passed whatever the answers.
 async fn answer_quiz(
     State(members): State<Arc<Members>>,
     UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
@@ -3036,16 +3157,21 @@ async fn answer_quiz(
     };
     let set = &members.course.sets()[id.set];
     let progress = members.progress(&visit).await?;
-    if members.access(id, progress.as_ref()) != Access::Open
-        || lesson.passing != Some(Passing::Quiz)
-    {
-        // Passed already, locked, or no quiz: back to the lesson.
+    let access = members.access(id, progress.as_ref());
+    let review = access == Access::Done;
+    let asked = if review {
+        new_questions(lesson, progress.as_ref())
+    } else {
+        all_questions(lesson)
+    };
+    if !(access == Access::Open || review) || asked.is_empty() {
+        // Locked, no quiz, or passed with nothing new: back to the lesson.
         return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
     }
     // The answers to the questions answered right, kept for the form.
     let mut kept = Vec::new();
     let mut right = true;
-    for (number, question) in lesson.questions.iter().enumerate() {
+    for (number, question) in asked {
         let name = format!("q{number}");
         let values: Vec<&str> = answers
             .iter()
@@ -3053,6 +3179,12 @@ async fn answer_quiz(
             .map(|(_, value)| value.as_str())
             .collect();
         if set.is_right(question, &values) {
+            if review {
+                members
+                    .accounts
+                    .answer_question(user.id, &question.key, Utc::now())
+                    .await?;
+            }
             for value in values {
                 kept.push(format!("&{name}={}", urlencoding::encode(value)));
             }
@@ -3067,10 +3199,12 @@ async fn answer_quiz(
                 .into_response(),
         );
     }
-    members
-        .accounts
-        .complete(user.id, &lesson.key, Utc::now())
-        .await?;
+    if !review {
+        members
+            .accounts
+            .complete(user.id, &lesson.key, Utc::now())
+            .await?;
+    }
     // Back to the lesson, which says so and links to the next.
     let link = set_href(set, Some(lesson), language);
     Ok(Redirect::to(&format!("{link}&quiz={QUIZ_RIGHT}#passed")).into_response())
@@ -4270,6 +4404,94 @@ mod tests {
             "/lessons/slow-set/single-whip?lang=en&quiz=right#passed"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn questions_added_to_passed_lessons_are_asked_on_their_own() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let accounts = &site.members.accounts;
+        let earlier = Utc::now() - Duration::hours(1);
+        for lesson in ["slow-set/preparation", "slow-set/opening"] {
+            accounts.complete(user.id, lesson, earlier).await?;
+        }
+        // The site has known other questions; Opening's two come now.
+        accounts
+            .note_questions(&[("slow-set/gone#0", "slow-set/gone")], earlier)
+            .await?;
+        site.members.note_questions(Utc::now()).await?;
+
+        let note = r#"There are 2 new questions for you. Start from <a href="/lessons/slow-set/opening?lang=en#new">Opening</a>."#;
+        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(note), "{}", reply.body);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains(note));
+        assert!(
+            reply
+                .body
+                .contains(r#"<span class="lesson-meta new-questions"> · New questions</span>"#)
+        );
+        let opening = "/lessons/slow-set/opening?lang=en";
+        let reply = site.get(opening, Some(&session)).await?;
+        assert!(
+            reply.body.contains("You have passed this class"),
+            "{}",
+            reply.body
+        );
+        assert!(reply.body.contains(r#"<h3 id="new">New questions</h3>"#));
+        assert!(reply.body.contains("What's the name of the next movement?"));
+        assert!(reply.body.contains("How high do you raise your hands?"));
+
+        // One answered right is kept, the lesson staying passed either way.
+        let answer = |answers: &'static str| {
+            site.post(
+                "/lessons/slow-set/opening/answer?lang=en",
+                Some(&session),
+                answers,
+            )
+        };
+        let reply = answer("q0=single-whip&q1=Above+the+head").await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
+        );
+        let reply = site.get(reply.location(), Some(&session)).await?;
+        assert!(reply.body.contains(r#"<h3 id="new">New question</h3>"#));
+        assert!(reply.body.contains("Not quite"));
+        assert!(!reply.body.contains("What's the name of the next movement?"));
+        assert!(reply.body.contains("How high do you raise your hands?"));
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains(
+            r#"There's a new question for you in <a href="/lessons/slow-set/opening?lang=en#new">Opening</a>."#
+        ));
+
+        let reply = answer("q1=To+shoulder+height").await?;
+        assert_eq!(
+            reply.location(),
+            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+        );
+        let reply = site.get(opening, Some(&session)).await?;
+        assert!(!reply.body.contains("New question"));
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("new question"));
+        assert!(!reply.body.contains("New question"));
+        // Nothing more to answer: back to the lesson.
+        let reply = answer("q1=To+shoulder+height").await?;
+        assert_eq!(reply.location(), opening);
+        assert_eq!(accounts.completed(user.id).await?.len(), 2);
         Ok(())
     }
 

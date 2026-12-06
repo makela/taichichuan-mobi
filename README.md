@@ -103,6 +103,12 @@ that requires another opens when that one is finished. Practices are open to
 members at once, or once a given lesson is passed. `/account` has logging out
 and deleting the account.
 
+Quiz questions added to a lesson later (or reworded: a question is known by its
+English text, unless given an `id`) are new to the members who passed the
+lesson before. The course page, the set's page and its list of lessons point to
+them, and the lesson asks only those, without holding anything back. The site
+records the questions when it starts; the first time, none are new.
+
 Guests, listed by email address in the file `GUESTS_FILE`, have every lesson
 open, free, as members. Before the launch, `PREVIEW` lets only them register:
 others are answered as usual but get no email, the register page says the

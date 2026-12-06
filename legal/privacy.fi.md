@@ -1,4 +1,4 @@
-Päivitetty 1.12.2026
+Päivitetty 6.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi-sivuston Taiji-Timon
 oppitunnit käsittelevät, miksi, ja mitkä oikeutesi ovat. Pelkkä etusivu ei kerää
@@ -19,8 +19,10 @@ Sähköposti: timo@taichichuan.mobi
   vieraiden luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään, jotta
   voit rekisteröityä ennen avaamista ja saat oppitunnit maksutta. Peruste:
   oikeutettu etu.
-- **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin. Sitä käytetään
-  oppituntien avaamiseen järjestyksessä. Peruste: sopimus.
+- **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin sekä mihin
+  niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin. Sitä
+  käytetään oppituntien avaamiseen järjestyksessä ja uusien kysymysten
+  näyttämiseen. Peruste: sopimus.
 - **Jäsenyys:** mihin asti jäsenyytesi on maksettu sekä asiakkuutesi ja
   tilauksesi tunnisteet Stripessä. Peruste: sopimus.
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain

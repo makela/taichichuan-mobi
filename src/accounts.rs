@@ -48,7 +48,8 @@ fn new_token() -> Result<String> {
     Ok(hex(&bytes))
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// `bytes` in lowercase hexadecimal.
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
@@ -586,6 +587,13 @@ impl Accounts {
         .bind(user_id)
         .fetch_all(&self.pool)
         .await?;
+        let questions: Vec<(String, String)> = sqlx::query_as(
+            "SELECT question, answered_at FROM answered_questions WHERE user_id = ?
+             ORDER BY answered_at, question",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
         let logins: Vec<(String, String)> = sqlx::query_as(
             "SELECT created_at, expires_at FROM sessions WHERE user_id = ? ORDER BY created_at",
         )
@@ -609,6 +617,10 @@ impl Accounts {
             "lessons_passed": lessons
                 .into_iter()
                 .map(|(lesson, passed)| serde_json::json!({ "lesson": lesson, "passed": passed }))
+                .collect::<Vec<_>>(),
+            "new_questions_answered": questions
+                .into_iter()
+                .map(|(question, answered)| serde_json::json!({ "question": question, "answered": answered }))
                 .collect::<Vec<_>>(),
             "logged_in_browsers": logins
                 .into_iter()
@@ -650,6 +662,76 @@ impl Accounts {
         )
         .bind(user_id)
         .bind(slug)
+        .bind(timestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Records the quiz questions the course has, as `(question, lesson)`
+    /// keys, those not known yet as coming at `now`; the first time, as
+    /// coming at the time 0, so that none of them are new to anyone.
+    pub async fn note_questions(
+        &self,
+        questions: &[(&str, &str)],
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM known_questions")
+            .fetch_one(&mut *transaction)
+            .await?;
+        let added_at = if known == 0 {
+            timestamp(DateTime::UNIX_EPOCH)
+        } else {
+            timestamp(now)
+        };
+        for (question, lesson) in questions {
+            sqlx::query(
+                "INSERT INTO known_questions (question, lesson, added_at) VALUES (?, ?, ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(question)
+            .bind(lesson)
+            .bind(&added_at)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// The questions new to `user_id`: those that came after they passed
+    /// their lesson and that they haven't answered since.
+    pub async fn new_questions(&self, user_id: i64) -> Result<HashSet<String>> {
+        let questions: Vec<String> = sqlx::query_scalar(
+            "SELECT known.question FROM known_questions AS known
+             JOIN completed_lessons AS passed
+               ON passed.user_id = ? AND passed.slug = known.lesson
+             WHERE known.added_at > passed.completed_at
+               AND NOT EXISTS (
+                 SELECT 1 FROM answered_questions AS answered
+                 WHERE answered.user_id = passed.user_id AND answered.question = known.question
+               )",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(questions.into_iter().collect())
+    }
+
+    /// Records that `user_id` answered the new `question` right.
+    pub async fn answer_question(
+        &self,
+        user_id: i64,
+        question: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO answered_questions (user_id, question, answered_at) VALUES (?, ?, ?)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user_id)
+        .bind(question)
         .bind(timestamp(now))
         .execute(&self.pool)
         .await?;
@@ -1051,6 +1133,48 @@ mod tests {
         );
         assert!(accounts.completed(user.id).await?.is_empty());
         assert_eq!(accounts.completed(other.id).await?.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn questions_that_come_after_a_lesson_is_passed_are_new_until_answered() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let other = new_user(&accounts, "c@d.fi").await?;
+        accounts.complete(user.id, "opening", time(12, 0)).await?;
+        // The questions there are the first time aren't new to anyone.
+        accounts
+            .note_questions(&[("opening#a", "opening")], time(13, 0))
+            .await?;
+        assert!(accounts.new_questions(user.id).await?.is_empty());
+
+        // One that comes later is new to those who passed its lesson before.
+        let questions = [
+            ("opening#a", "opening"),
+            ("opening#b", "opening"),
+            ("single-whip#c", "single-whip"),
+        ];
+        accounts.note_questions(&questions, time(14, 0)).await?;
+        accounts.note_questions(&questions, time(16, 0)).await?;
+        accounts.complete(other.id, "opening", time(15, 0)).await?;
+        assert_eq!(
+            accounts.new_questions(user.id).await?,
+            HashSet::from(["opening#b".to_string()])
+        );
+        assert!(accounts.new_questions(other.id).await?.is_empty());
+
+        accounts
+            .answer_question(user.id, "opening#b", time(17, 0))
+            .await?;
+        assert!(accounts.new_questions(user.id).await?.is_empty());
+        let data = accounts.personal_data(user.id).await?.ok_or("no data")?;
+        assert_eq!(data["new_questions_answered"][0]["question"], "opening#b");
+
+        accounts.delete_user(user.id).await?;
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM answered_questions")
+            .fetch_one(&accounts.pool)
+            .await?;
+        assert_eq!(left, 0);
         Ok(())
     }
 
