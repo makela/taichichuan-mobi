@@ -2,7 +2,8 @@
 # the page with their own addresses, the test one through nginx behind a
 # password but for Stripe's webhook, and the sandbox holds. A third has the
 # test course: a developer registers, logs in with the emailed link and opens a
-# lesson and its video. Run with
+# lesson and its video. A fourth has a misspelled credential file, which
+# switching to the configuration warns about. Run with
 # `nix flake check` or `nix build .#checks.x86_64-linux.module -L`.
 { pkgs, self }:
 (pkgs.testers.runNixOSTest {
@@ -23,6 +24,18 @@
         developersFile = "${pkgs.writeText "developers" "# Helping\nann@example.fi\n"}";
         adminEmail = "admin@example.test";
         # The local stand-in below, which logs the emails.
+        smtp = {
+          host = "127.0.0.1";
+          port = 2525;
+          encryption = "none";
+        };
+      };
+      # Its developers file is misspelled: the service won't start.
+      typo = {
+        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        port = 3104;
+        contentDir = "/srv/course";
+        developersFile = "/var/lib/secrets/taichichuan-mobi/develoeprs";
         smtp = {
           host = "127.0.0.1";
           port = 2525;
@@ -69,6 +82,11 @@
     machine.wait_for_unit("taichichuan-mobi-test.service")
     machine.wait_for_open_port(3100)
     machine.wait_for_open_port(3101)
+
+    with subtest("switching warns of a missing credential file"):
+        output = machine.succeed("/run/current-system/activate 2>&1")
+        assert "services.taichichuan-mobi.instances.typo.developersFile: /var/lib/secrets/taichichuan-mobi/develoeprs doesn't exist; taichichuan-mobi-typo won't start" in output, output
+        assert "instances.members" not in output, output
 
     with subtest("site serves the page in both languages"):
         # grep reads the pages whole: with -q, it could stop at the match while

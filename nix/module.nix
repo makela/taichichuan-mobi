@@ -61,6 +61,55 @@
 let
   instances = lib.filterAttrs (_: instance: instance.enable) config.services.taichichuan-mobi.instances;
 
+  # A file outside the Nix store, such as a secret: an absolute path as a
+  # string. A path literal is refused, as Nix would copy the file into the
+  # store, where everyone can read it.
+  absoluteFile = lib.types.nullOr (lib.types.strMatching "/.*");
+
+  # The files an instance's service loads as credentials, by their names and
+  # options. A missing one stops the service from starting.
+  credentialsOf =
+    instance:
+    let
+      members = instance.contentDir != null;
+    in
+    lib.optional (members && instance.smtp.passwordFile != null) {
+      name = "smtp-password";
+      option = "smtp.passwordFile";
+      file = instance.smtp.passwordFile;
+    }
+    ++ lib.optional (members && instance.developersFile != null) {
+      name = "developers";
+      option = "developersFile";
+      file = instance.developersFile;
+    }
+    ++ lib.optionals (members && instance.stripe.secretKeyFile != null) [
+      {
+        name = "stripe-secret-key";
+        option = "stripe.secretKeyFile";
+        file = instance.stripe.secretKeyFile;
+      }
+      {
+        name = "stripe-webhook-secret";
+        option = "stripe.webhookSecretFile";
+        file = instance.stripe.webhookSecretFile;
+      }
+    ];
+
+  # Warns while switching to the configuration of each credential file that
+  # isn't there, rather than leaving only systemd's "Failed at step
+  # CREDENTIALS" in the service's log.
+  checkCredentials = lib.concatStrings (
+    lib.mapAttrsToList (
+      name: instance:
+      lib.concatMapStrings (credential: ''
+        if [ ! -e ${lib.escapeShellArg credential.file} ]; then
+          echo ${lib.escapeShellArg "warning: services.taichichuan-mobi.instances.${name}.${credential.option}: ${credential.file} doesn't exist; taichichuan-mobi-${name} won't start"} >&2
+        fi
+      '') (credentialsOf instance)
+    ) instances
+  );
+
   listenAddressOf =
     host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
 
@@ -160,7 +209,7 @@ let
         };
 
         developersFile = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
+          type = absoluteFile;
           default = null;
           example = "/var/lib/secrets/taichichuan-mobi/developers";
           description = ''
@@ -223,7 +272,7 @@ let
             description = "SMTP login, or null for a server that needs none.";
           };
           passwordFile = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
+            type = absoluteFile;
             default = null;
             example = "/var/lib/secrets/taichichuan-mobi/smtp-password";
             description = "File with the SMTP password. Needed with a user.";
@@ -232,13 +281,13 @@ let
 
         stripe = {
           secretKeyFile = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
+            type = absoluteFile;
             default = null;
             example = "/var/lib/secrets/taichichuan-mobi/stripe-secret-key";
             description = "File with the Stripe secret key (sk_live_...), or null for no payments: courses can't then be bought.";
           };
           webhookSecretFile = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
+            type = absoluteFile;
             default = null;
             description = "File with the signing secret (whsec_...) of the Stripe webhook endpoint at <siteUrl>/stripe/webhook.";
           };
@@ -375,13 +424,9 @@ let
       // lib.optionalAttrs members {
         StateDirectory = "taichichuan-mobi-${name}";
         SupplementaryGroups = [ "taichichuan-mobi" ];
-        LoadCredential =
-          lib.optional smtpPassword "smtp-password:${instance.smtp.passwordFile}"
-          ++ lib.optional developers "developers:${instance.developersFile}"
-          ++ lib.optionals stripe [
-            "stripe-secret-key:${instance.stripe.secretKeyFile}"
-            "stripe-webhook-secret:${instance.stripe.webhookSecretFile}"
-          ];
+        LoadCredential = map (credential: "${credential.name}:${credential.file}") (
+          credentialsOf instance
+        );
       };
     };
 
@@ -454,5 +499,7 @@ in
     )) { };
 
     systemd.services = lib.mapAttrs' service instances;
+
+    system.activationScripts.taichichuan-mobi-credentials = checkCredentials;
   };
 }
