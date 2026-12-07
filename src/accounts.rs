@@ -608,8 +608,9 @@ impl Accounts {
         Ok(inserted.rows_affected() > 0)
     }
 
-    /// Gives `user_id` the course `set` without a payment, unless they own
-    /// it: for development, and the same as an `INSERT` by hand.
+    /// For tests: gives `user_id` the course `set` without a payment, unless
+    /// they own it, the same as an `INSERT` by hand.
+    #[cfg(test)]
     pub async fn give_course(&self, user_id: i64, set: &str, now: DateTime<Utc>) -> Result<()> {
         if !self.courses(user_id).await?.contains(set) {
             sqlx::query("INSERT INTO purchases (user_id, set_slug, purchased_at) VALUES (?, ?, ?)")
@@ -622,8 +623,8 @@ impl Accounts {
         Ok(())
     }
 
-    /// Takes the course `set` from `user_id`, every purchase of it: for
-    /// development.
+    /// For tests: takes the course `set` from `user_id`, every purchase of it.
+    #[cfg(test)]
     pub async fn take_course(&self, user_id: i64, set: &str) -> Result<()> {
         sqlx::query("DELETE FROM purchases WHERE user_id = ? AND set_slug = ?")
             .bind(user_id)

@@ -69,6 +69,9 @@ pub struct Members {
     /// Developers only, see `Members::develops`: the sets, by user id, in
     /// which pauses don't hold them back, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
+    /// Developers only: the forms, by user id, whose courses they act as
+    /// not owning, until a restart; they own the others, see `courses`.
+    dev_not_owned: std::sync::Mutex<HashSet<(i64, String)>>,
 }
 
 impl Members {
@@ -148,6 +151,7 @@ impl Members {
         }
         let members = Self {
             dev_skip_pauses: std::sync::Mutex::default(),
+            dev_not_owned: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: tokio::sync::Mutex::new(()),
             notified: std::sync::Mutex::default(),
@@ -862,19 +866,12 @@ async fn account_page(
     };
     let (language, t) = (visit.language, &visit.t);
     let purchases = members.accounts.purchases(user.id).await?;
-    let owned = members.courses(user).await?;
     let title = |slug: &str| {
         members
             .course
             .find_set(slug)
             .map_or(slug.to_string(), |(_, set)| set.title(language).to_string())
     };
-    let forms: Vec<&Set> = members
-        .course
-        .sets()
-        .iter()
-        .filter(|set| set.kind == Kind::Form)
-        .collect();
     Ok((
         page_headers(),
         page(
@@ -898,16 +895,6 @@ async fn account_page(
                                 (text
                                     .replace("{set}", &title(&purchase.set))
                                     .replace("{date}", &date(&purchase.purchased_at, language)))
-                            }
-                        }
-                    }
-                }
-                @if members.develops(Some(user)) {
-                    @for set in &forms {
-                        form.email-form method="post" action=(href(&format!("{}/dev-course", set.path()), language)) {
-                            button type="submit" {
-                                @if owned.contains(&set.slug) { "Development: give back " } @else { "Development: own " }
-                                (set.title(language))
                             }
                         }
                     }
@@ -1048,9 +1035,9 @@ async fn delete_account(
         .into_response())
 }
 
-/// Developers only, see `Members::develops`: gives the user the form's
-/// course, or takes it back, to try the lessons as a buyer before payments
-/// are made.
+/// Developers only, see `Members::develops`: turns acting as not owning a
+/// form's course on or off for the user, until a restart, to see the form
+/// as those who haven't bought it do, and to try buying it.
 async fn dev_course(
     State(members): State<Arc<Members>>,
     UrlPath(set_slug): UrlPath<String>,
@@ -1072,15 +1059,17 @@ async fn dev_course(
     else {
         return Ok(not_found(visit.language));
     };
-    if members.accounts.courses(user.id).await?.contains(&set.slug) {
-        members.accounts.take_course(user.id, &set.slug).await?;
-    } else {
-        members
-            .accounts
-            .give_course(user.id, &set.slug, Utc::now())
-            .await?;
+    {
+        let mut not_owned = members
+            .dev_not_owned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = (user.id, set.slug.clone());
+        if !not_owned.remove(&entry) {
+            not_owned.insert(entry);
+        }
     }
-    Ok(redirect("/account", visit.language))
+    Ok(Redirect::to(&set_href(set, None, visit.language)).into_response())
 }
 
 impl Members {
@@ -1418,7 +1407,7 @@ impl Members {
             if paid.user_id.is_some_and(|id| id != user.id) {
                 tracing::warn!(checkout = %paid.id, user = user.id, "A checkout's customer and user id differ");
             }
-            let owned = self.courses(&user).await?.contains(&paid.set);
+            let owned = self.accounts.courses(user.id).await?.contains(&paid.set);
             let payment = accounts::Payment {
                 session: &paid.id,
                 intent: paid.payment_intent.as_deref(),
@@ -2129,9 +2118,26 @@ impl Members {
             .collect()
     }
 
-    /// The slugs of the forms `user` owns as courses: those bought.
+    /// The slugs of the forms `user` owns as courses: those bought, and for
+    /// developers every form but those they act as not owning, so that they
+    /// can try every lesson without buying.
     async fn courses(&self, user: &User) -> Result<HashSet<String>, Failure> {
-        Ok(self.accounts.courses(user.id).await?)
+        let mut courses = self.accounts.courses(user.id).await?;
+        if self.develops(Some(user)) {
+            let not_owned = self
+                .dev_not_owned
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            courses.extend(
+                self.course
+                    .sets()
+                    .iter()
+                    .filter(|set| set.kind == Kind::Form)
+                    .filter(|set| !not_owned.contains(&(user.id, set.slug.clone())))
+                    .map(|set| set.slug.clone()),
+            );
+        }
+        Ok(courses)
     }
 
     /// Whether `user` has the development tools: everyone logged in, in
@@ -2614,7 +2620,7 @@ async fn set_page(
                 // Back to the forms; practices are in the navigation.
                 @if set.kind == Kind::Form {
                     @if let Some(progress) = progress.as_ref().filter(|_| developer) {
-                        (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
+                        (dev_set_tools(set, progress, language))
                     }
                     p.lesson-nav {
                         a href=(href("/courses", language)) { (t.lessons_title) }
@@ -3103,6 +3109,14 @@ fn lesson_meta(
     }
 }
 
+/// Developers only, see `Members::develops`: the buttons on a form's page.
+fn dev_set_tools(set: &Set, progress: &Progress, language: Language) -> Markup {
+    html! {
+        (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
+        (dev_course_button(set, progress.courses.contains(&set.slug), language))
+    }
+}
+
 /// Developers only, see `Members::develops`: the button on a form's page for `dev_skip_pauses`.
 fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Markup {
     html! {
@@ -3112,6 +3126,21 @@ fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Mark
                     "Development: stop skipping this set's pauses"
                 } @else {
                     "Development: skip this set's pauses"
+                }
+            }
+        }
+    }
+}
+
+/// Developers only, see `Members::develops`: the button on a form's page for `dev_course`.
+fn dev_course_button(set: &Set, owned: bool, language: Language) -> Markup {
+    html! {
+        form.email-form method="post" action=(href(&format!("{}/dev-course", set.path()), language)) {
+            button type="submit" {
+                @if owned {
+                    "Development: act as if I don't own this course"
+                } @else {
+                    "Development: own this course again"
                 }
             }
         }
@@ -3684,6 +3713,7 @@ mod tests {
             developers: HashSet::new(),
             preview: false,
             dev_skip_pauses: std::sync::Mutex::default(),
+            dev_not_owned: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: tokio::sync::Mutex::new(()),
             admin: Some("admin@example.test".parse()?),
@@ -3902,8 +3932,8 @@ mod tests {
         );
         assert_eq!(site.sent_tokens().await.len(), 0);
 
-        // A developer registers, owns no course, and has the development
-        // tools.
+        // A developer registers, has bought no course but owns them all,
+        // and has the development tools.
         let session = site.register("ann@example.fi").await?;
         let user = site
             .members
@@ -3912,13 +3942,21 @@ mod tests {
             .await?
             .ok_or("no user")?;
         assert_eq!(site.members.accounts.courses(user.id).await?.len(), 0);
+        assert_eq!(
+            site.members
+                .courses(&user)
+                .await
+                .map_err(|Failure(error)| error)?
+                .len(),
+            2
+        );
         let reply = site
-            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
-        assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply.body.contains("Development: own Slow Set"),
+            reply
+                .body
+                .contains("Development: act as if I don't own this course"),
             "{}",
             reply.body
         );
@@ -5239,21 +5277,64 @@ mod tests {
             .await?;
         assert!(!reply.body.contains("mark practiced today"));
 
+        // Developers own every course without buying it, until they act
+        // as if they didn't, to see a form as the others do. (Past the
+        // pause after the opening.)
+        site.post(
+            "/courses/slow-set/dev-skip-pauses?lang=en",
+            Some(&session),
+            "",
+        )
+        .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("Development: own Slow Set"));
-        assert!(reply.body.contains("Development: own Fast Set"));
         assert!(reply.body.contains("No courses yet"));
-        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
-            .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Slow Set: bought on 20"),
-            "{}",
-            reply.body
+        let single_whip = "/courses/slow-set/single-whip?lang=en";
+        assert_eq!(
+            site.get(single_whip, Some(&session)).await?.status,
+            StatusCode::OK
         );
-        assert!(reply.body.contains("Development: give back Slow Set"));
+        let reply = site
+            .post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.location(), "/courses/slow-set?lang=en");
+        let reply = site
+            .get("/courses/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("Development: own this course again"));
+        assert_eq!(
+            site.get(single_whip, Some(&session)).await?.status,
+            StatusCode::FORBIDDEN
+        );
+        // Only for them, and for that form.
+        site.register("bob@example.fi").await?;
+        let bob = site
+            .members
+            .accounts
+            .user_by_email("bob@example.fi")
+            .await?
+            .ok_or("no user")?;
+        assert_eq!(
+            site.members
+                .courses(&bob)
+                .await
+                .map_err(|Failure(error)| error)?
+                .len(),
+            2
+        );
+        let reply = site
+            .get("/courses/fast-set?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains("Development: act as if I don't own this course")
+        );
         site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
+        assert_eq!(
+            site.get(single_whip, Some(&session)).await?.status,
+            StatusCode::OK
+        );
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(reply.body.contains("No courses yet"));
         // Only forms are courses.
@@ -5306,10 +5387,6 @@ mod tests {
         assert!(reply.body.contains("Development: start the set here"));
         let reply = site.get(opening, Some(&student)).await?;
         assert!(!reply.body.contains("Development:"), "{}", reply.body);
-        let reply = site.get("/account?lang=en", Some(&developer)).await?;
-        assert!(reply.body.contains("Development: own Slow Set"));
-        let reply = site.get("/account?lang=en", Some(&student)).await?;
-        assert!(!reply.body.contains("Development:"));
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&developer))
             .await?;
@@ -5355,8 +5432,10 @@ mod tests {
             let reply = site.post(path, Some(&developer), form).await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
         }
-        let reply = site.get("/account?lang=en", Some(&developer)).await?;
-        assert!(reply.body.contains("Slow Set: bought on 20"));
+        let reply = site
+            .get("/courses/slow-set?lang=en", Some(&developer))
+            .await?;
+        assert!(reply.body.contains("Development: own this course again"));
         Ok(())
     }
 
@@ -5370,8 +5449,6 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
-            .await?;
         let status = |uri: &'static str| {
             let site = &site;
             let session = &session;
@@ -5477,8 +5554,6 @@ mod tests {
     async fn development_skips_pauses_and_waits_a_day() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
-        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
-            .await?;
         let status = |uri: &'static str| {
             let site = &site;
             let session = &session;

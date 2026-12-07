@@ -136,11 +136,10 @@
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/preparation?lang=en' | grep >/dev/null 'Stand still'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/courses/slow-set/opening/answer?lang=en'")
-        # Single Whip needs the course, and Opening pauses; Ann helps to
-        # develop the school, and owns the course and skips the pauses by the
-        # development tools.
+        # Opening pauses before Single Whip, which needs the course; Ann helps
+        # to develop the school, so she owns the course without buying it,
+        # and skips the pauses by the development tools.
         machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/courses/slow-set/dev-course?lang=en'")
         machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/courses/slow-set/dev-skip-pauses?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
