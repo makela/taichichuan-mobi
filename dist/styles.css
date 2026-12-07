@@ -797,19 +797,25 @@ header.compact .site-tagline {
   text-align: left;
 }
 
-/* The members' links, level with the logo and lined up with the text
+/* The members' links, level with the logo and lined up with the heading
    below on the left */
 .masthead .member-nav {
-  margin: 0 0 0 1.5rem;
+  margin: 0 0 0 1rem;
   padding: 0;
   text-align: left;
+  opacity: 1;
+  color: rgb(227 230 232 / 0.8);
 }
 
-/* The link to the page or section being read, in the text's color and
-   underlined */
+.masthead .member-nav a:not([aria-current]) {
+  opacity: 0.8;
+}
+
+/* The link to the page or section being read, in the text's color and as
+   big as the page's heading */
 .member-nav a[aria-current] {
-  text-decoration: underline 2px;
-  text-underline-offset: 0.3em;
+  font-family: "Electrolize", sans-serif;
+  font-size: 1.25rem;
 }
 
 /* On a narrow screen, the name alone */
