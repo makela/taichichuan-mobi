@@ -1,0 +1,12 @@
+[[lesson]]
+slug = "a"
+title = { en = "A", fi = "Aa" }
+movements = [1]
+passing = "practice"
+pause = true
+
+[[lesson]]
+slug = "b"
+title = { en = "B", fi = "Bee" }
+movements = [2]
+passing = "practice"

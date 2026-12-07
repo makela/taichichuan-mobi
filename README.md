@@ -98,10 +98,11 @@ With `CONTENT_DIR` set, visitors can register and log in at `/register` and
 the courses bought and the lessons each member has passed are in an SQLite database
 (`DATABASE_URL`, tables in `migrations/`). Free lessons and practices are open
 to everyone logged in. Members take the lessons of each form in order, each
-opening when the one before it is passed, and passed lessons stay open. A form
-that requires another opens when that one is finished. Practices are open to
-those who own a course at once, or once a given lesson is passed. `/account` has logging out
-and deleting the account.
+opening when the one before it is passed, and passed lessons stay open; a lesson
+passed by practice is passed once opened, and one passed by a quiz once its
+questions are answered right. A form that requires another opens when that one
+is finished. Practices open at once, or once a given lesson is passed.
+`/account` has logging out and deleting the account.
 
 Quiz questions added to a lesson later (or reworded: a question is known by its
 English text, unless given an `id`) are new to the members who passed the

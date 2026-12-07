@@ -2282,6 +2282,31 @@ impl Members {
         })
     }
 
+    /// The visitor's progress and access to the lesson `id` as its page
+    /// opens. A lesson passed by practice is passed once opened: the way on
+    /// shows at once, or after a pause, tomorrow.
+    async fn open_lesson_page(
+        &self,
+        visit: &Visit,
+        id: LessonId,
+        lesson: &Lesson,
+    ) -> Result<(Option<Progress>, Access), Failure> {
+        let progress = self.progress(visit).await?;
+        let access = self.access(id, progress.as_ref());
+        let Some(user) = &visit.user else {
+            return Ok((progress, access));
+        };
+        if access != Access::Open || lesson.passing != Some(Passing::Practice) {
+            return Ok((progress, access));
+        }
+        self.accounts
+            .complete(user.id, &lesson.key, Utc::now())
+            .await?;
+        let progress = self.progress(visit).await?;
+        let access = self.access(id, progress.as_ref());
+        Ok((progress, access))
+    }
+
     /// Whether `user` can pass a lesson of a form by marking it practiced.
     fn can_mark_done(&self, lesson: &Lesson, user: &User) -> bool {
         match lesson.passing {
@@ -2806,8 +2831,7 @@ async fn lesson_page(
         return Ok(not_found(language));
     };
     let set = &members.course.sets()[id.set];
-    let progress = members.progress(&visit).await?;
-    let access = members.access(id, progress.as_ref());
+    let (progress, access) = members.open_lesson_page(&visit, id, lesson).await?;
     if access == Access::NeedsLogin {
         return Ok(redirect("/login", language));
     }
@@ -2845,7 +2869,14 @@ async fn lesson_page(
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             (blog_link(t, set, lesson, language))
             @if let Some(passing) = lesson.passing {
-                @if access == Access::Done {
+                @if access == Access::Done && passing == Passing::Practice {
+                    @if paused {
+                        (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
+                    }
+                    @if set_passed {
+                        (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
+                    }
+                } @else if access == Access::Done {
                     (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     @if paused {
                         (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
@@ -2855,11 +2886,6 @@ async fn lesson_page(
                     }
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, &all_questions(lesson), language, wrong_answer.then_some(given.as_slice())))
-                }
-                @if access != Access::Done && passing == Passing::Practice {
-                    form.email-form method="post" action=(href(&format!("/lessons/{}/{}/complete", set.slug, lesson.slug), language)) {
-                        button type="submit" { (t.mark_done) }
-                    }
                 }
             }
         } @else {
@@ -4307,19 +4333,21 @@ mod tests {
         assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Preparation">Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)</a></p>"#), "{}", reply.body);
         // The name in Chinese characters and pinyin, by the title
         assert!(reply.body.contains(r#"<h2>Valmistautuminen <span class="lesson-chinese"><span lang="zh">预备式</span> <em lang="zh-Latn-pinyin">Yùbèi shì</em></span></h2>"#), "{}", reply.body);
-        assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/lessons/slow-set/preparation/complete?lang=fi"><button type="submit">Merkitse harjoitelluksi</button></form>"#));
-        let reply = site
-            .post(
-                "/lessons/slow-set/preparation/complete?lang=fi",
-                Some(&session),
-                "",
-            )
-            .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=fi");
+        // Passed by practice, it is passed once opened: no button, and the
+        // way on at once.
+        assert!(!reply.body.contains("/complete"), "{}", reply.body);
+        assert!(
+            reply
+                .body
+                .contains(r#"<a href="/lessons/slow-set/opening?lang=fi" rel="next">"#),
+            "{}",
+            reply.body
+        );
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         let reply = site
             .get("/lessons/slow-set/preparation?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("You have passed this class."));
+        assert!(!reply.body.contains("You have passed this class."));
         assert!(
             reply
                 .body
@@ -5067,18 +5095,13 @@ mod tests {
     async fn development_lets_any_lesson_be_marked_and_courses_toggled() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
-        // A lesson passed by practicing is marked as members do it.
+        // A lesson passed by practicing is passed once opened, as for
+        // members, with no button to mark it.
         let reply = site
             .get("/lessons/slow-set/preparation?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains("Mark as practiced"));
         assert!(!reply.body.contains("mark practiced today"));
-        site.post(
-            "/lessons/slow-set/preparation/complete?lang=en",
-            Some(&session),
-            "",
-        )
-        .await?;
+        assert!(reply.body.contains(r#"rel="next""#), "{}", reply.body);
         // A quiz, in development, can be marked too.
         let reply = site
             .get("/lessons/slow-set/opening?lang=en", Some(&session))
@@ -5757,6 +5780,20 @@ mod tests {
         // Without videos, nothing
         let text = notice_under_first_video(&t, PreEscaped("<p>Text</p>".into()));
         assert_eq!(text.into_string(), "<p>Text</p>");
+    }
+
+    /// A lesson passed by practice that pauses is passed once opened, and
+    /// the next one waits for tomorrow.
+    #[tokio::test]
+    async fn opening_a_practiced_lesson_passes_it_and_pauses() -> TestResult {
+        let (site, session) = course_site("tests/practice-pause").await?;
+        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let body = &reply.body;
+        assert!(body.contains("That's all for today."), "{body}");
+        assert!(!body.contains(r#"rel="next""#), "{body}");
+        let reply = site.get("/lessons/form/b?lang=en", Some(&session)).await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        Ok(())
     }
 
     #[tokio::test]

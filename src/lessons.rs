@@ -201,7 +201,7 @@ use crate::Language;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Passing {
-    /// The member marks the lesson practiced.
+    /// Passed once the member opens it.
     Practice,
     /// The member answers a quiz.
     Quiz,

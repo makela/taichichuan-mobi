@@ -1,0 +1,7 @@
+# A made-up course for a lesson passed by practice that pauses: opening a
+# passes it, and b opens the next day.
+
+[[set]]
+slug = "form"
+title = { en = "Form", fi = "Sarja" }
+movements = 2

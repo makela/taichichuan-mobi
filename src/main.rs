@@ -525,7 +525,6 @@ struct Translations {
     opens_tomorrow: &'static str,
     pause_today: &'static str,
     continue_from: &'static str,
-    mark_done: &'static str,
     lesson_done: &'static str,
     /// On a set's last lesson once the whole set is passed, without a text
     /// of the set's own for it
@@ -674,7 +673,6 @@ impl Translations {
                 opens_tomorrow: "Opens tomorrow",
                 pause_today: "That's all for today. Practice these movements; the next class opens tomorrow.",
                 continue_from: "Continue from {lesson}.",
-                mark_done: "Mark as practiced",
                 lesson_done: "You have passed this class.",
                 set_passed: "Congratulations, you've passed the whole set!",
                 set_passed_short: "You've passed the whole set.",
@@ -807,7 +805,6 @@ impl Translations {
                 opens_tomorrow: "Avautuu huomenna",
                 pause_today: "Tämä riittää tälle päivälle. Harjoittele näitä liikkeitä; seuraava oppitunti avautuu huomenna.",
                 continue_from: "Jatka oppitunnista {lesson}.",
-                mark_done: "Merkitse harjoitelluksi",
                 lesson_done: "Olet läpäissyt tämän oppitunnin.",
                 set_passed: "Onnittelut, olet läpäissyt koko sarjan!",
                 set_passed_short: "Olet läpäissyt koko sarjan.",
