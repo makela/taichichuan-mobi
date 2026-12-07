@@ -2906,6 +2906,35 @@ fn names_results(
 const QUIZ_WRONG: &str = "wrong";
 const QUIZ_RIGHT: &str = "right";
 
+/// The line above a lesson's name: its set, its movements and whether it is
+/// free. A practice's set is linked big in the navigation just above for
+/// those `logged_in`, so the line leaves it out, and is left out if empty.
+fn lesson_page_meta(
+    t: &Translations,
+    set: &Set,
+    lesson: &Lesson,
+    logged_in: bool,
+    language: Language,
+) -> Markup {
+    let set_link = set.kind == Kind::Form || !logged_in;
+    html! {
+        @if set_link || lesson.free {
+            p.lesson-meta {
+                @if set_link {
+                    a href=(set_href(set, None, language)) { (set.title(language)) }
+                }
+                @if set.kind == Kind::Form {
+                    " · " (movements_text(t, &lesson.movements))
+                }
+                @if lesson.free {
+                    @if set_link { " · " }
+                    (t.free)
+                }
+            }
+        }
+    }
+}
+
 async fn lesson_page(
     State(members): State<Arc<Members>>,
     UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
@@ -2948,13 +2977,7 @@ async fn lesson_page(
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
     let content = html! {
-        p.lesson-meta {
-            a href=(set_href(set, None, language)) { (set.title(language)) }
-            @if set.kind == Kind::Form {
-                " · " (movements_text(t, &lesson.movements))
-            }
-            @if lesson.free { " · " (t.free) }
-        }
+        (lesson_page_meta(t, set, lesson, visit.user.is_some(), language))
         (lesson_heading(lesson, language))
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
@@ -5214,15 +5237,17 @@ mod tests {
                 .contains(">Lue harjoituksesta lisää Tai Chi Wayfarer -blogista (englanniksi)</a>")
         );
         // Practices aren't in an order: no way on, though Standing before it
-        // is open, only back to their set above.
+        // is open, only back to their set by the navigation above, which a
+        // line under it doesn't repeat.
         assert!(!reply.body.contains("lesson-nav"), "{}", reply.body);
         assert!(
-            reply.body.contains(
-                r#"<p class="lesson-meta"><a href="/practices?lang=en">Practices</a></p>"#
-            ),
+            reply
+                .body
+                .contains(r#"<a href="/practices?lang=en" aria-current="true">"#),
             "{}",
             reply.body
         );
+        assert!(!reply.body.contains("lesson-meta"), "{}", reply.body);
         let reply = site
             .get("/practices/push-hands?lang=en", Some(&session))
             .await?;
