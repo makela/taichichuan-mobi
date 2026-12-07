@@ -20,15 +20,11 @@ pub const LINK_LIFETIME: Duration = Duration::minutes(30);
 const LINK_INTERVAL: Duration = Duration::minutes(1);
 /// How long a browser stays logged in.
 pub const SESSION_LIFETIME: Duration = Duration::days(30);
-/// An account nobody has used for this long is deleted, unless a membership
-/// is paid: no need to keep the data any longer (the privacy notice says so).
+/// An account nobody has used for this long is deleted, unless it owns a
+/// course: no need to keep the data any longer (the privacy notice says so).
 pub const INACTIVE_AFTER: Duration = Duration::days(730);
 /// The warning email goes this long before.
 pub const WARNING_AHEAD: Duration = Duration::days(30);
-/// The lessons stay open this long after the paid time, so that a renewal
-/// arriving late doesn't lock them. The paid time itself is stored and
-/// shown.
-pub const MEMBERSHIP_GRACE: Duration = Duration::days(1);
 /// When the site was last used is written at most this often, not on every
 /// page.
 const SEEN_EVERY: Duration = Duration::days(1);
@@ -72,28 +68,8 @@ pub struct User {
     pub id: i64,
     pub email: String,
     pub language: Language,
-    /// Until when the membership is paid, as stored.
-    pub member_until: Option<String>,
-    /// The Stripe customer of their membership payments, if they have paid.
+    /// The Stripe customer of their payments, if they have bought a course.
     pub stripe_customer_id: Option<String>,
-}
-
-impl User {
-    /// Whether the membership is paid, or ended less than
-    /// [`MEMBERSHIP_GRACE`] ago.
-    #[must_use]
-    pub fn is_member(&self, now: DateTime<Utc>) -> bool {
-        self.is_paid(now - MEMBERSHIP_GRACE)
-    }
-
-    /// Whether the membership is paid at `now`, without the grace: what the
-    /// account page shows, and whether joining again is offered.
-    #[must_use]
-    pub fn is_paid(&self, now: DateTime<Utc>) -> bool {
-        self.member_until
-            .as_ref()
-            .is_some_and(|until| *until > timestamp(now))
-    }
 }
 
 fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<User> {
@@ -102,7 +78,6 @@ fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<User> {
         id: row.try_get("id")?,
         email: row.try_get("email")?,
         language: Language::from_code(&language).unwrap_or(Language::En),
-        member_until: row.try_get("member_until")?,
         stripe_customer_id: row.try_get("stripe_customer_id")?,
     })
 }
@@ -114,8 +89,32 @@ macro_rules! due {
         "last_seen_at < ?
          AND (inactivity_warned_at <= ?
              OR (inactivity_warned_at IS NULL AND inactivity_warning_tried_at <= ?))
-         AND (member_until IS NULL OR member_until <= ?)"
+         AND NOT EXISTS (SELECT 1 FROM purchases
+             WHERE purchases.user_id = users.id AND refunded_at IS NULL)"
     };
+}
+
+/// A course bought, or given by hand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Purchase {
+    /// The slug of the form set.
+    pub set: String,
+    /// When, as stored.
+    pub purchased_at: String,
+    /// The price paid in the currency's smallest unit, and the currency
+    /// (lowercase, as Stripe gives it); None for one given by hand.
+    pub paid: Option<(i64, String)>,
+    /// When it was refunded, as stored; a refunded course isn't owned.
+    pub refunded_at: Option<String>,
+}
+
+/// A paid checkout, as [`Accounts::record_purchase`] records it.
+pub struct Payment<'a> {
+    pub session: &'a str,
+    /// Stripe's payment intent, by which a refund is found.
+    pub intent: Option<&'a str>,
+    pub amount: i64,
+    pub currency: &'a str,
 }
 
 /// What an emailed link is for.
@@ -314,14 +313,15 @@ impl Accounts {
     }
 
     /// The accounts to warn now that they'll be deleted: unused for nearly
-    /// [`INACTIVE_AFTER`], not warned yet, and without a paid membership.
+    /// [`INACTIVE_AFTER`], not warned yet, and without a course: the
+    /// courses are bought for good.
     pub async fn to_warn(&self, now: DateTime<Utc>) -> Result<Vec<User>> {
         sqlx::query(
             "SELECT * FROM users WHERE last_seen_at < ? AND inactivity_warned_at IS NULL
-             AND (member_until IS NULL OR member_until <= ?)",
+             AND NOT EXISTS (SELECT 1 FROM purchases
+                 WHERE purchases.user_id = users.id AND refunded_at IS NULL)",
         )
         .bind(timestamp(now - INACTIVE_AFTER + WARNING_AHEAD))
-        .bind(timestamp(now - MEMBERSHIP_GRACE))
         .fetch_all(&self.pool)
         .await?
         .iter()
@@ -374,7 +374,7 @@ impl Accounts {
     /// The accounts to delete now: unused for [`INACTIVE_AFTER`], warned at
     /// least [`WARNING_AHEAD`] ago (so a warning sent late still gives its
     /// full month), or if the warning couldn't be sent, first tried that
-    /// long ago, and without a paid membership.
+    /// long ago, and without a course.
     pub async fn to_delete(&self, now: DateTime<Utc>) -> Result<Vec<User>> {
         Self::bind_due(
             sqlx::query(concat!("SELECT * FROM users WHERE ", due!())),
@@ -427,7 +427,6 @@ impl Accounts {
             .bind(timestamp(now - INACTIVE_AFTER))
             .bind(timestamp(now - WARNING_AHEAD))
             .bind(timestamp(now - WARNING_AHEAD))
-            .bind(timestamp(now - MEMBERSHIP_GRACE))
     }
 
     /// For tests: as if `user_id` was last seen at `time`.
@@ -449,7 +448,7 @@ impl Accounts {
         Ok(())
     }
 
-    /// Deletes the account, with its sessions and progress, and the links
+    /// Deletes the account, with its sessions, progress and courses, and the links
     /// emailed to its address and not used yet.
     pub async fn delete_user(&self, user_id: i64) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
@@ -507,61 +506,7 @@ impl Accounts {
 
     /// Forgets the user's Stripe customer, e.g. one deleted at Stripe.
     pub async fn forget_stripe_customer(&self, user_id: i64) -> Result<()> {
-        sqlx::query(
-            "UPDATE users SET stripe_customer_id = NULL, stripe_subscription_id = NULL WHERE id = ?",
-        )
-        .bind(user_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// Records the user's Stripe subscription: an active one makes them a
-    /// member `until`, and an ended one ends the membership if it was the
-    /// subscription that paid for it.
-    pub async fn record_subscription(
-        &self,
-        user_id: i64,
-        customer: &str,
-        subscription: &str,
-        until: Option<DateTime<Utc>>,
-        now: DateTime<Utc>,
-    ) -> Result<()> {
-        match until {
-            Some(until) => {
-                sqlx::query(
-                    "UPDATE users SET member_until = ?, stripe_customer_id = ?,
-                     stripe_subscription_id = ? WHERE id = ?",
-                )
-                .bind(timestamp(until))
-                .bind(customer)
-                .bind(subscription)
-                .bind(user_id)
-                .execute(&self.pool)
-                .await?;
-            }
-            None => {
-                // Ended now at the latest, the date kept, so the account
-                // page can say when.
-                sqlx::query(
-                    "UPDATE users SET member_until = MIN(member_until, ?),
-                     stripe_subscription_id = NULL
-                     WHERE id = ? AND stripe_subscription_id = ?",
-                )
-                .bind(timestamp(now))
-                .bind(user_id)
-                .bind(subscription)
-                .execute(&self.pool)
-                .await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Sets until when the membership is paid, or None to end it.
-    pub async fn set_member_until(&self, user_id: i64, until: Option<DateTime<Utc>>) -> Result<()> {
-        sqlx::query("UPDATE users SET member_until = ? WHERE id = ?")
-            .bind(until.map(timestamp))
+        sqlx::query("UPDATE users SET stripe_customer_id = NULL WHERE id = ?")
             .bind(user_id)
             .execute(&self.pool)
             .await?;
@@ -569,8 +514,8 @@ impl Accounts {
     }
 
     /// Everything stored about `user_id`, for them to download (their right
-    /// of access and to data portability): the account, the membership,
-    /// the lessons passed and the browsers logged in. None if there's no
+    /// of access and to data portability): the account, the courses
+    /// bought, the lessons passed and the browsers logged in. None if there's no
     /// such account. Times are UTC, as stored.
     pub async fn personal_data(&self, user_id: i64) -> Result<Option<serde_json::Value>> {
         let Some(user) = sqlx::query("SELECT * FROM users WHERE id = ?")
@@ -594,6 +539,7 @@ impl Accounts {
         .bind(user_id)
         .fetch_all(&self.pool)
         .await?;
+        let purchases = self.purchases(user_id).await?;
         let logins: Vec<(String, String)> = sqlx::query_as(
             "SELECT created_at, expires_at FROM sessions WHERE user_id = ? ORDER BY created_at",
         )
@@ -609,11 +555,17 @@ impl Accounts {
                 "warned_of_deletion": user.try_get::<Option<String>, _>("inactivity_warned_at")?,
                 "warning_of_deletion_first_tried": user.try_get::<Option<String>, _>("inactivity_warning_tried_at")?,
             },
-            "membership": {
-                "paid_until": user.try_get::<Option<String>, _>("member_until")?,
-                "stripe_customer": user.try_get::<Option<String>, _>("stripe_customer_id")?,
-                "stripe_subscription": user.try_get::<Option<String>, _>("stripe_subscription_id")?,
-            },
+            "stripe_customer": user.try_get::<Option<String>, _>("stripe_customer_id")?,
+            "courses": purchases
+                .into_iter()
+                .map(|purchase| serde_json::json!({
+                    "course": purchase.set,
+                    "bought": purchase.purchased_at,
+                    "amount": purchase.paid.as_ref().map(|(amount, _)| amount),
+                    "currency": purchase.paid.as_ref().map(|(_, currency)| currency),
+                    "refunded": purchase.refunded_at,
+                }))
+                .collect::<Vec<_>>(),
             "lessons_passed": lessons
                 .into_iter()
                 .map(|(lesson, passed)| serde_json::json!({ "lesson": lesson, "passed": passed }))
@@ -627,6 +579,120 @@ impl Accounts {
                 .map(|(since, until)| serde_json::json!({ "since": since, "until": until }))
                 .collect::<Vec<_>>(),
         })))
+    }
+
+    /// Records a paid checkout of the course `set` for `user_id`, once: one
+    /// recorded already, by both the return from the checkout and Stripe's
+    /// webhook, isn't recorded again. Whether it was new.
+    pub async fn record_purchase(
+        &self,
+        user_id: i64,
+        set: &str,
+        payment: &Payment<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<bool> {
+        let inserted = sqlx::query(
+            "INSERT INTO purchases (user_id, set_slug, stripe_session_id, stripe_payment_intent,
+             amount, currency, purchased_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (stripe_session_id) DO NOTHING",
+        )
+        .bind(user_id)
+        .bind(set)
+        .bind(payment.session)
+        .bind(payment.intent)
+        .bind(payment.amount)
+        .bind(payment.currency)
+        .bind(timestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(inserted.rows_affected() > 0)
+    }
+
+    /// Gives `user_id` the course `set` without a payment, unless they own
+    /// it: for development, and the same as an `INSERT` by hand.
+    pub async fn give_course(&self, user_id: i64, set: &str, now: DateTime<Utc>) -> Result<()> {
+        if !self.courses(user_id).await?.contains(set) {
+            sqlx::query("INSERT INTO purchases (user_id, set_slug, purchased_at) VALUES (?, ?, ?)")
+                .bind(user_id)
+                .bind(set)
+                .bind(timestamp(now))
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Takes the course `set` from `user_id`, every purchase of it: for
+    /// development.
+    pub async fn take_course(&self, user_id: i64, set: &str) -> Result<()> {
+        sqlx::query("DELETE FROM purchases WHERE user_id = ? AND set_slug = ?")
+            .bind(user_id)
+            .bind(set)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Marks the purchases paid by `payment_intent` refunded, so their
+    /// course isn't owned any more. The users and courses refunded now.
+    pub async fn refund(
+        &self,
+        payment_intent: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<(i64, String)>> {
+        sqlx::query_as(
+            "UPDATE purchases SET refunded_at = ?
+             WHERE stripe_payment_intent = ? AND refunded_at IS NULL
+             RETURNING user_id, set_slug",
+        )
+        .bind(timestamp(now))
+        .bind(payment_intent)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// For tests: gives `user_id` the courses of the forms in
+    /// `tests/lessons`, as a buyer of them all.
+    #[cfg(test)]
+    pub async fn give_courses(&self, user_id: i64) -> Result<()> {
+        for set in ["slow-set", "fast-set"] {
+            self.give_course(user_id, set, Utc::now()).await?;
+        }
+        Ok(())
+    }
+
+    /// The slugs of the courses `user_id` owns: bought and not refunded.
+    pub async fn courses(&self, user_id: i64) -> Result<HashSet<String>> {
+        let slugs: Vec<String> = sqlx::query_scalar(
+            "SELECT set_slug FROM purchases WHERE user_id = ? AND refunded_at IS NULL",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(slugs.into_iter().collect())
+    }
+
+    /// The courses `user_id` has bought, refunded ones too, oldest first.
+    pub async fn purchases(&self, user_id: i64) -> Result<Vec<Purchase>> {
+        sqlx::query(
+            "SELECT set_slug, purchased_at, amount, currency, refunded_at FROM purchases
+             WHERE user_id = ? ORDER BY purchased_at, id",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            let amount: Option<i64> = row.try_get("amount")?;
+            let currency: Option<String> = row.try_get("currency")?;
+            Ok(Purchase {
+                set: row.try_get("set_slug")?,
+                purchased_at: row.try_get("purchased_at")?,
+                paid: amount.zip(currency),
+                refunded_at: row.try_get("refunded_at")?,
+            })
+        })
+        .collect()
     }
 
     /// The slugs of the lessons `user_id` has passed.
@@ -807,7 +873,6 @@ mod tests {
             .ok_or("link refused")?;
         assert_eq!(user.email, "Ann@Example.fi");
         assert_eq!(user.language, Language::Fi);
-        assert!(!user.is_member(now));
         // Each link works once.
         assert!(accounts.use_link(&token, now).await?.is_none());
         // The same address in other case is the same account.
@@ -924,58 +989,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn membership_lasts_until_its_end() -> TestResult {
-        let accounts = accounts().await?;
-        let user = new_user(&accounts, "a@b.fi").await?;
-        accounts
-            .set_member_until(user.id, Some(time(18, 0)))
-            .await?;
-        let user = accounts.user_by_email("a@b.fi").await?.ok_or("gone")?;
-        assert!(user.is_member(time(17, 59)));
-        // A day's grace after the paid time.
-        assert!(user.is_member(time(17, 59) + MEMBERSHIP_GRACE));
-        assert!(!user.is_member(time(18, 0) + MEMBERSHIP_GRACE));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn subscriptions_set_the_membership_until_they_end() -> TestResult {
-        let accounts = accounts().await?;
-        let user = new_user(&accounts, "a@b.fi").await?;
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(time(18, 0)), time(12, 0))
-            .await?;
-        let found = accounts
-            .user_by_stripe_customer("cus_1")
-            .await?
-            .ok_or("no customer")?;
-        assert_eq!(found.id, user.id);
-        assert!(found.is_member(time(17, 0)));
-
-        // An old subscription ending leaves the current one alone.
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_0", None, time(13, 0))
-            .await?;
-        assert!(
-            accounts
-                .user_by_id(user.id)
-                .await?
-                .ok_or("gone")?
-                .is_member(time(17, 0))
-        );
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_1", None, time(14, 0))
-            .await?;
-        let ended = accounts.user_by_id(user.id).await?.ok_or("gone")?;
-        // Ended when Stripe said so, the date kept.
-        assert_eq!(ended.member_until.as_deref(), Some("2026-11-24T14:00:00Z"));
-        assert!(!ended.is_member(time(14, 0) + MEMBERSHIP_GRACE));
-        // The customer is kept, for receipts and joining again.
-        assert_eq!(ended.stripe_customer_id.as_deref(), Some("cus_1"));
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn links_dont_bring_back_a_deleted_account() -> TestResult {
         let accounts = accounts().await?;
         let user = new_user(&accounts, "a@b.fi").await?;
@@ -1087,6 +1100,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn purchases_are_recorded_once_and_refunds_take_the_course_back() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        let payment = Payment {
+            session: "cs_1",
+            intent: Some("pi_1"),
+            amount: 8900,
+            currency: "eur",
+        };
+        assert!(accounts.courses(user.id).await?.is_empty());
+        assert!(
+            accounts
+                .record_purchase(user.id, "slow-set", &payment, time(12, 0))
+                .await?
+        );
+        // The webhook after the return from the checkout records nothing.
+        assert!(
+            !accounts
+                .record_purchase(user.id, "slow-set", &payment, time(12, 1))
+                .await?
+        );
+        assert_eq!(
+            accounts.courses(user.id).await?,
+            HashSet::from(["slow-set".to_string()])
+        );
+        assert_eq!(
+            accounts.purchases(user.id).await?,
+            [Purchase {
+                set: "slow-set".to_string(),
+                purchased_at: timestamp(time(12, 0)),
+                paid: Some((8900, "eur".to_string())),
+                refunded_at: None,
+            }]
+        );
+        let data = accounts.personal_data(user.id).await?.ok_or("no user")?;
+        assert_eq!(data["courses"][0]["course"], "slow-set");
+        assert_eq!(data["courses"][0]["amount"], 8900);
+
+        assert_eq!(accounts.refund("pi_other", time(13, 0)).await?.len(), 0);
+        assert_eq!(
+            accounts.refund("pi_1", time(13, 0)).await?,
+            [(user.id, "slow-set".to_string())]
+        );
+        assert_eq!(accounts.refund("pi_1", time(13, 1)).await?.len(), 0);
+        assert!(accounts.courses(user.id).await?.is_empty());
+        let refunded = accounts.purchases(user.id).await?;
+        assert_eq!(refunded[0].refunded_at, Some(timestamp(time(13, 0))));
+
+        // Given by hand once, however often asked, and taken back.
+        accounts
+            .give_course(user.id, "slow-set", time(14, 0))
+            .await?;
+        accounts
+            .give_course(user.id, "slow-set", time(14, 1))
+            .await?;
+        assert_eq!(accounts.purchases(user.id).await?.len(), 2);
+        assert_eq!(accounts.purchases(user.id).await?[1].paid, None);
+        assert_eq!(accounts.courses(user.id).await?.len(), 1);
+        accounts.take_course(user.id, "slow-set").await?;
+        assert_eq!(accounts.purchases(user.id).await?.len(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unused_account_with_a_course_is_kept() -> TestResult {
+        let accounts = accounts().await?;
+        let user = new_user(&accounts, "a@b.fi").await?;
+        accounts
+            .give_course(user.id, "slow-set", time(12, 0))
+            .await?;
+        accounts.set_last_seen(user.id, time(12, 0)).await?;
+        let now = time(12, 0) + INACTIVE_AFTER;
+        assert_eq!(accounts.to_warn(now).await?.len(), 0);
+        // Even if it was warned before the course was bought.
+        accounts.mark_warned(user.id, now).await?;
+        let later = now + WARNING_AHEAD;
+        assert_eq!(accounts.to_delete(later).await?.len(), 0);
+        assert!(!accounts.delete_unused(user.id, later).await?);
+        // Without the course, it goes.
+        accounts.take_course(user.id, "slow-set").await?;
+        assert_eq!(accounts.to_delete(later).await?.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn links_asked_at_the_same_moment_go_out_once() -> TestResult {
         let pool = crate::db::in_memory().await?;
         let now = time(12, 0);
@@ -1122,6 +1220,9 @@ mod tests {
             HashSet::from(["opening".to_string()])
         );
         let session = accounts.new_session(user.id, time(12, 0)).await?;
+        accounts
+            .give_course(user.id, "slow-set", time(12, 0))
+            .await?;
 
         accounts.delete_user(user.id).await?;
         assert!(accounts.user_by_email("a@b.fi").await?.is_none());
@@ -1132,6 +1233,7 @@ mod tests {
                 .is_none()
         );
         assert!(accounts.completed(user.id).await?.is_empty());
+        assert_eq!(accounts.purchases(user.id).await?.len(), 0);
         assert_eq!(accounts.completed(other.id).await?.len(), 1);
         Ok(())
     }

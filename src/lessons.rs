@@ -808,9 +808,13 @@ fn joined_names(names: &[Titles]) -> Titles {
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
     // /lessons/videos/ has the course intro's videos, /lessons/<set>/videos/
-    // the set intro's, and in development /lessons/<set>/dev-skip-pauses
-    // turns skipping the set's pauses on and off
-    if matches!(slug, "videos" | "dev-skip-pauses") {
+    // the set intro's, /lessons/<set>/buy and /welcome buy the set's course,
+    // and in development /lessons/<set>/dev-skip-pauses and /dev-course turn
+    // skipping the set's pauses and owning its course on and off
+    if matches!(
+        slug,
+        "videos" | "dev-skip-pauses" | "buy" | "welcome" | "dev-course"
+    ) {
         return Err(format!(
             "{what} \"{slug}\": \"{slug}\" is taken, name the {what} otherwise"
         ));
@@ -2984,6 +2988,12 @@ mod tests {
                     &["dev-skip-pauses"],
                 )],
                 "\"dev-skip-pauses\" is taken",
+            ),
+            (
+                "welcome-slug",
+                form.clone(),
+                vec![("a", form_lesson("welcome", "[1]", ""), &["welcome"])],
+                "\"welcome\" is taken",
             ),
             (
                 "missing-text",

@@ -95,12 +95,12 @@ so that a member who followed a link from it to a movement can go on with it.
 
 With `CONTENT_DIR` set, visitors can register and log in at `/register` and
 `/login` with a link sent by email; there are no passwords. Accounts, sessions
-and the lessons each member has passed are in an SQLite database
+the courses bought and the lessons each member has passed are in an SQLite database
 (`DATABASE_URL`, tables in `migrations/`). Free lessons and practices are open
 to everyone logged in. Members take the lessons of each form in order, each
 opening when the one before it is passed, and passed lessons stay open. A form
 that requires another opens when that one is finished. Practices are open to
-members at once, or once a given lesson is passed. `/account` has logging out
+those who own a course at once, or once a given lesson is passed. `/account` has logging out
 and deleting the account.
 
 Quiz questions added to a lesson later (or reworded: a question is known by its
@@ -109,31 +109,37 @@ lesson before. The course page, the set's page and its list of lessons point to
 them, and the lesson asks only those, without holding anything back. The site
 records the questions when it starts; the first time, none are new.
 
-Guests, listed by email address in the file `GUESTS_FILE`, have every lesson
-open, free, as members. Before the launch, `PREVIEW` lets only them register:
+Guests, listed by email address in the file `GUESTS_FILE`, own every course,
+free. Before the launch, `PREVIEW` lets only them register:
 others are answered as usual but get no email, the register page says the
 lessons are for invited guests, and the lessons are shown only to those logged
 in.
 
 Developers, listed the same way in the file `DEVELOPERS_FILE`, have the
-development tools without development mode: a membership by a button, starting
+development tools without development mode: owning a course by a button, starting
 a form at any lesson, passing quizzes by a button, and skipping or waiting out
 pauses. The tools change only their own account. In development mode (`DEV`)
 everyone logged in has them.
 
-Memberships are Stripe subscriptions, monthly or yearly. The account page sends
-members to Stripe's checkout page to pay, and to Stripe's customer portal to
-change or cancel; the membership lasts until the end of the paid period (plus a
-day's grace). Stripe tells the site about changes by webhooks to
-`/stripe/webhook`, and the site then asks Stripe for the subscription's state.
-Deleting an account deletes its Stripe customer, ending the payments. Stripe
-settings are listed in `.env.example`. In the Stripe dashboard:
+Each form is a course, bought once for good at its own one-time price: the
+course's classes open in order, and the practices come with any course. The
+first (free) classes are open to everyone logged in. A form's page offers its
+course and sends the buyer to Stripe's checkout page to pay; coming back
+records the purchase at once, and Stripe's webhook to `/stripe/webhook` records
+it too, once. A full refund in Stripe's dashboard takes the course back. A
+course paid twice, or by a customer of no account, is told to `ADMIN_EMAIL` to
+refund. The buyer gets an email confirming the course and the right of
+withdrawal given up. Accounts that own a course aren't deleted for being
+unused. Deleting an account deletes its Stripe customer; Stripe keeps the
+payments. Purchases are stored by the form's slug: renaming a form's slug
+loses them. Stripe settings are listed in `.env.example`. In the Stripe
+dashboard:
 
-- a product with a monthly and a yearly recurring price;
+- a product for each course, with a one-time price;
 - a webhook endpoint at `<site>/stripe/webhook` for the events
-  `checkout.session.completed` and `customer.subscription.created`, `.updated`
-  and `.deleted`;
-- the customer portal, allowing cancelling and switching between the prices.
+  `checkout.session.completed`, `checkout.session.async_payment_succeeded`
+  and `charge.refunded`;
+- emails to customers about successful payments, for the receipts.
 
 To try payments in development, with test mode keys and the dev shell's Stripe
 CLI: `stripe listen --forward-to localhost:3000/stripe/webhook` prints the
@@ -141,13 +147,13 @@ webhook secret to use, and test cards such as 4242 4242 4242 4242 pay.
 
 The terms of use and the privacy notice are in `legal/`, as Markdown in both
 languages, at `/terms` and `/privacy`; every members' page links to them.
-Registering needs the terms accepted, and joining needs the member to ask for
-the membership to start at once, giving up the 14-day right of withdrawal.
+Registering needs the terms accepted, and buying a course needs the buyer to ask
+for it to open at once, giving up the 14-day right of withdrawal.
 Request logs leave out query strings, which can hold login link tokens.
 
 Outside development mode the server needs `SMTP_HOST`. In development mode,
 without it the emails aren't sent and the link is logged instead, and the
-account page has a button to start or end a membership for trying out.
+account page has buttons to own or give back each course for trying out.
 Lessons passed by a quiz can be marked practiced there too until quizzes are
 made.
 

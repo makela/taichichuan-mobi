@@ -507,6 +507,19 @@ p.lesson-meta {
   color: #fca5a5;
 }
 
+/* A form's course offer on its page, in the blue box of a quiz. */
+.course-offer {
+  margin: 0.5rem 0 1.5rem;
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid rgb(147 197 253 / 0.45);
+  border-radius: 0.375rem;
+  background: rgb(147 197 253 / 0.06);
+}
+
+.course-offer h3 {
+  margin-top: 0;
+}
+
 /* A quiz in a box like .lesson-passed, in the blue of the buttons, which
    gives way to the green one once the quiz is passed. */
 .quiz {

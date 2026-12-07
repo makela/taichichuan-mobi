@@ -1,4 +1,4 @@
-//! The login emails, and how they are sent: by SMTP, e.g. through the server's own mail server, or,
+//! The emails: login links, purchase confirmations and warnings; and how they are sent: by SMTP, e.g. through the server's own mail server, or,
 //! without `SMTP_HOST`, only logged.
 
 use lettre::message::header::ContentType;
@@ -198,6 +198,64 @@ pub fn inactivity_warning(
     )
 }
 
+/// The confirmation of the course `set` bought on `date` for `price` (None
+/// if there was nothing to pay), as written in `language`, with a link to
+/// it. It also confirms, on a durable medium as consumer law asks, that the
+/// buyer asked the course to open at once and gave up the right of
+/// withdrawal.
+pub fn course_bought(
+    from: &Mailbox,
+    to: &str,
+    language: Language,
+    set: &str,
+    price: Option<&str>,
+    date: &str,
+    link: &str,
+) -> Result<Message, String> {
+    let site = site_of(link);
+    let (subject, greeting, intro, paid, button, outro) = match language {
+        Language::En => (
+            format!("Your course at {site}: {set}"),
+            "Hi!",
+            format!(
+                "Thank you for buying the {set} course. It's yours for good: all its classes, \
+                 and the exercises with them."
+            ),
+            price.map(|price| {
+                format!("Paid: {price}, on {date}. Stripe sends the receipt separately.")
+            }),
+            "Go to the course",
+            "You asked the course to open right away, and agreed that you then lose your right \
+             of withdrawal from this purchase.",
+        ),
+        Language::Fi => (
+            format!("Kurssisi osoitteessa {site}: {set}"),
+            "Hei!",
+            format!(
+                "Kiitos, että ostit kurssin {set}. Se on sinun pysyvästi: kaikki sen oppitunnit \
+                 ja niiden lisäksi harjoitukset."
+            ),
+            price.map(|price| {
+                format!("Maksettu: {price}, {date}. Stripe lähettää kuitin erikseen.")
+            }),
+            "Siirry kurssille",
+            "Pyysit kurssin avautuvan heti ja hyväksyit, että menetät silloin tämän oston \
+             peruuttamisoikeuden.",
+        ),
+    };
+    let mut before = vec![greeting, intro.as_str()];
+    before.extend(paid.as_deref());
+    email(
+        from,
+        to,
+        language,
+        &subject,
+        &before,
+        (button, link),
+        &[outro],
+    )
+}
+
 /// The site's host name in `link`, e.g. taichichuan.mobi, which tells the
 /// reader where the email comes from.
 fn site_of(link: &str) -> &str {
@@ -291,6 +349,41 @@ mod tests {
             "localhost:3000"
         );
         assert_eq!(site_of("example.test"), "example.test");
+    }
+
+    #[test]
+    fn course_email_confirms_the_withdrawal_right_given_up() -> Result<(), String> {
+        let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
+        let link = "https://taichichuan.mobi/lessons/slow-set?lang=en";
+        let message = course_bought(
+            &from,
+            "ann@example.fi",
+            Language::En,
+            "Slow Set",
+            Some("89 €"),
+            "2026-12-07",
+            link,
+        )?;
+        let raw = String::from_utf8_lossy(&message.formatted()).replace("=\r\n", "");
+        assert!(
+            raw.contains("Subject: Your course at taichichuan.mobi: Slow Set"),
+            "{raw}"
+        );
+        assert!(raw.contains("lose your right of withdrawal"), "{raw}");
+        assert!(raw.contains("Paid: 89 =E2=82=AC, on 2026-12-07"), "{raw}");
+        let free = course_bought(
+            &from,
+            "ann@example.fi",
+            Language::Fi,
+            "Hidas sarja",
+            None,
+            "7.12.2026",
+            link,
+        )?;
+        let raw = String::from_utf8_lossy(&free.formatted()).replace("=\r\n", "");
+        assert!(!raw.contains("Maksettu"), "{raw}");
+        assert!(raw.contains("peruuttamisoikeuden"), "{raw}");
+        Ok(())
     }
 
     #[test]

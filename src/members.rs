@@ -28,7 +28,7 @@ use crate::lessons::{
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::names::{self, Direction, Form as NameForm};
-use crate::stripe::{self, Stripe, Webhook};
+use crate::stripe::{self, PaidCheckout, Stripe, Webhook};
 use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_found};
 
 const SESSION_COOKIE: &str = "session";
@@ -46,9 +46,9 @@ pub struct Members {
     /// Development mode: cookies also over plain HTTP, and the development
     /// tools for everyone logged in, see `develops`.
     dev: bool,
-    /// Payments; without them, memberships can't be bought.
+    /// Payments; without them, courses can't be bought.
     stripe: Option<Stripe>,
-    /// Addresses whose accounts have every lesson open, free, as members.
+    /// Addresses whose accounts own every course, free.
     guests: HashSet<String>,
     /// Addresses whose accounts have the development tools, as in
     /// development mode, without its other changes.
@@ -60,10 +60,10 @@ pub struct Members {
     skip_pauses: HashMap<String, HashSet<String>>,
     /// Login links being emailed in the background, see `send_link`.
     sending: std::sync::atomic::AtomicUsize,
-    /// Held while joining or recording a subscription, so that two at once
-    /// can't both start a checkout page to pay, nor write Stripe's older
-    /// state over its newer.
-    subscribing: tokio::sync::Mutex<()>,
+    /// Held while starting a checkout or recording a purchase, so that two
+    /// at once can't both start a checkout page to pay, nor both find a
+    /// course not owned yet and record it twice.
+    buying: tokio::sync::Mutex<()>,
     /// Where notes about things to do by hand go, by `ADMIN_EMAIL`; none
     /// without it.
     admin: Option<Mailbox>,
@@ -97,7 +97,7 @@ impl Members {
         let mailer = mailer_from(&setting, dev)?;
         let stripe = match setting("STRIPE_SECRET_KEY_FILE") {
             None => {
-                tracing::info!("STRIPE_SECRET_KEY_FILE isn't set: memberships can't be bought");
+                tracing::info!("STRIPE_SECRET_KEY_FILE isn't set: courses can't be bought");
                 None
             }
             Some(key_file) => {
@@ -115,17 +115,21 @@ impl Members {
                         "STRIPE_WEBHOOK_SECRET_FILE",
                         &required("STRIPE_WEBHOOK_SECRET_FILE")?,
                     )?,
-                    monthly_price: required("STRIPE_PRICE_MONTHLY")?,
-                    yearly_price: required("STRIPE_PRICE_YEARLY")?,
+                    course_prices: course_prices(&required("STRIPE_COURSE_PRICES")?, &course)?,
                     automatic_tax: crate::flag_enabled(setting("STRIPE_AUTOMATIC_TAX").as_deref()),
                 };
                 let stripe = Stripe::connect(settings).await?;
                 if let Some(prices) = stripe.prices() {
-                    tracing::info!(
-                        monthly = %prices.monthly.text(Language::En),
-                        yearly = %prices.yearly.text(Language::En),
-                        "Memberships are paid by Stripe"
-                    );
+                    for set in course.sets().iter().filter(|set| set.kind == Kind::Form) {
+                        match prices.of(&set.slug) {
+                            Some(price) => {
+                                tracing::info!(set = %set.slug, price = %price.text(Language::En), "A course on sale");
+                            }
+                            None => {
+                                tracing::warn!(set = %set.slug, "A course without a price in STRIPE_COURSE_PRICES isn't on sale");
+                            }
+                        }
+                    }
                 }
                 Some(stripe)
             }
@@ -151,7 +155,7 @@ impl Members {
             skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
-            subscribing: tokio::sync::Mutex::new(()),
+            buying: tokio::sync::Mutex::new(()),
             notified: std::sync::Mutex::default(),
             stripe,
             admin,
@@ -189,6 +193,29 @@ impl Members {
             .await
             .map_err(|error| format!("quiz questions: {error}"))
     }
+}
+
+/// The courses' Stripe prices in `text`, `STRIPE_COURSE_PRICES`: each the
+/// price of a form in `course`.
+fn course_prices(text: &str, course: &Course) -> Result<Vec<(String, String)>, String> {
+    let prices = stripe::parse_course_prices(text)
+        .map_err(|error| format!("STRIPE_COURSE_PRICES: {error}"))?;
+    for (set, _) in &prices {
+        match course.find_set(set) {
+            Some((_, found)) if found.kind == Kind::Form => {}
+            Some(_) => {
+                return Err(format!(
+                    "STRIPE_COURSE_PRICES: {set:?} is practices, which come with any course"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "STRIPE_COURSE_PRICES: no set {set:?} in the course"
+                ));
+            }
+        }
+    }
+    Ok(prices)
 }
 
 /// The addresses in `file`, if set, as `read_addresses` reads them; `name`
@@ -294,19 +321,18 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/lessons/{set}", get(set_page))
         .route("/lessons/{set}/videos/{file}", get(set_video))
         .route("/lessons/{set}/names", get(names_page))
+        .route("/lessons/{set}/buy", post(buy_course))
+        .route("/lessons/{set}/welcome", get(course_welcome))
         .route("/lessons/{set}/{lesson}", get(lesson_page))
         .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
         .route("/lessons/{set}/{lesson}/answer", post(answer_quiz))
         .route("/lessons/{set}/{lesson}/videos/{file}", get(lesson_video))
-        .route("/membership/checkout", post(checkout))
-        .route("/membership/welcome", get(welcome))
-        .route("/membership/manage", post(manage_membership))
         .route("/stripe/webhook", post(stripe_webhook))
         .route("/terms", get(terms_page))
         .route("/privacy", get(privacy_page));
     // Each answers only developers, see `Members::develops`.
     let router = router
-        .route("/account/dev-membership", post(dev_membership))
+        .route("/lessons/{set}/dev-course", post(dev_course))
         .route("/lessons/{set}/dev-skip-pauses", post(dev_skip_pauses))
         .route("/lessons/{set}/{lesson}/dev", post(dev_progress));
     router.with_state(members)
@@ -834,14 +860,21 @@ async fn account_page(
         return Ok(redirect("/login", visit.language));
     };
     let (language, t) = (visit.language, &visit.t);
-    let member = user.is_paid(Utc::now());
     let guest = members.is_guest(user);
-    let membership = match (&user.member_until, member) {
-        (Some(until), true) => t.member_until.replace("{date}", &date(until, language)),
-        _ if guest => t.guest_member.to_string(),
-        (Some(until), false) => t.member_ended_on.replace("{date}", &date(until, language)),
-        (None, _) => t.not_member.to_string(),
+    let purchases = members.accounts.purchases(user.id).await?;
+    let owned = members.courses(user).await?;
+    let title = |slug: &str| {
+        members
+            .course
+            .find_set(slug)
+            .map_or(slug.to_string(), |(_, set)| set.title(language).to_string())
     };
+    let forms: Vec<&Set> = members
+        .course
+        .sets()
+        .iter()
+        .filter(|set| set.kind == Kind::Form)
+        .collect();
     Ok((
         page_headers(),
         page(
@@ -854,45 +887,30 @@ async fn account_page(
                 form.email-form method="post" action=(href("/logout", language)) {
                     button type="submit" { (t.logout) }
                 }
-                h2 #membership { (t.membership_title) }
-                p { (membership) }
-                @if let Some(stripe) = &members.stripe {
-                    // Also after the membership ended, for its receipts.
-                    @if user.stripe_customer_id.is_some() && user.member_until.is_some() {
-                        form.email-form method="post" action=(href("/membership/manage", language)) {
-                            button type="submit" { (t.manage_membership) }
-                        }
-                    }
-                    @if !member && !guest {
-                        p { (t.membership_intro) }
-                        @if let Some(prices) = stripe.prices() {
-                        form.email-form method="post" action=(href("/membership/checkout", language)) {
-                            label.checkbox {
-                                input type="checkbox" name="withdrawal" value="yes" required;
-                                " " span { (t.withdrawal_consent) }
+                h2 #courses { (t.courses_title) }
+                @if guest {
+                    p { (t.guest_member) }
+                } @else if purchases.is_empty() {
+                    p { (linked_markup(t.no_courses, &[("forms", &href("/lessons", language), t.forms_link)])) }
+                } @else {
+                    ul.courses {
+                        @for purchase in &purchases {
+                            @let text = if purchase.refunded_at.is_some() { t.course_refunded } else { t.course_bought };
+                            li {
+                                (text
+                                    .replace("{set}", &title(&purchase.set))
+                                    .replace("{date}", &date(&purchase.purchased_at, language)))
                             }
-                            button type="submit" name="plan" value="monthly" {
-                                (t.join_monthly.replace("{price}", &prices.monthly.text(language)))
-                            }
-                            button type="submit" name="plan" value="yearly" {
-                                (t.join_yearly.replace("{price}", &prices.yearly.text(language)))
-                            }
-                        }
-                        } @else {
-                            p.error role="alert" { (t.payment_unavailable) }
                         }
                     }
                 }
                 @if members.develops(Some(user)) {
-                    form.email-form method="post" action=(href("/account/dev-membership", language)) {
-                        button type="submit" {
-                            @if member { "Development: end membership" } @else { "Development: start a month's membership" }
-                        }
-                        button type="submit" name="until" value=(DEV_ENDS_TOMORROW) {
-                            "Development: membership ends tomorrow"
-                        }
-                        button type="submit" name="until" value=(DEV_ENDED_YESTERDAY) {
-                            "Development: membership ended yesterday"
+                    @for set in &forms {
+                        form.email-form method="post" action=(href(&format!("/lessons/{}/dev-course", set.slug), language)) {
+                            button type="submit" {
+                                @if owned.contains(&set.slug) { "Development: give back " } @else { "Development: own " }
+                                (set.title(language))
+                            }
                         }
                     }
                 }
@@ -983,7 +1001,7 @@ async fn delete_account(
     if form.confirm.as_deref() != Some("yes") {
         return Ok(redirect("/account", visit.language));
     }
-    // Deleting the Stripe customer ends the membership's payments too.
+    // The Stripe customer goes too; Stripe keeps its payments.
     match (&user.stripe_customer_id, &members.stripe) {
         (Some(customer), Some(stripe)) => {
             if let Err(error) = stripe.delete_customer(customer).await {
@@ -991,31 +1009,7 @@ async fn delete_account(
                 return Ok(Members::payment_unavailable(&visit));
             }
         }
-        // Without Stripe set up, a paid membership's account waits, lest
-        // the payments go on with no account; the admin is told. So does
-        // one in its grace days, while Stripe may still be retrying.
-        (Some(customer), None) if user.is_member(Utc::now()) => {
-            tracing::error!(
-                user = user.id,
-                customer,
-                "Can't delete a paying member's account without Stripe set up"
-            );
-            members
-                .notify_admin(
-                    &format!("paying {customer}"),
-                    "a paying member asks to delete their account",
-                    &format!(
-                        "The member {} asked to delete their account, but Stripe isn't set up \
-                         on the site, so their subscription can't be ended. Cancel it and \
-                         delete the customer {customer} in Stripe's dashboard; the account can \
-                         be deleted then.",
-                        user.id
-                    ),
-                )
-                .await;
-            return Ok(Members::payment_unavailable(&visit));
-        }
-        // An ended membership's goes, its customer left to delete by hand.
+        // Without Stripe set up, the customer is left to delete by hand.
         (Some(customer), None) => {
             tracing::warn!(
                 user = user.id,
@@ -1027,7 +1021,7 @@ async fn delete_account(
                     &format!("customer {customer}"),
                     "a Stripe customer to delete by hand",
                     &format!(
-                        "The account {} was deleted at its member's request, but Stripe isn't \
+                        "The account {} was deleted at its owner's request, but Stripe isn't \
                          set up on the site, so its Stripe customer {customer} is left. Delete \
                          it in Stripe's dashboard.",
                         user.id
@@ -1056,24 +1050,14 @@ async fn delete_account(
         .into_response())
 }
 
-/// `until` on the development membership buttons: [`DEV_ENDS_TOMORROW`] or
-/// [`DEV_ENDED_YESTERDAY`]; without it, the membership is toggled.
-#[derive(Deserialize)]
-struct DevMembershipForm {
-    until: Option<String>,
-}
-
-const DEV_ENDS_TOMORROW: &str = "tomorrow";
-const DEV_ENDED_YESTERDAY: &str = "yesterday";
-
-/// Developers only, see `Members::develops`: starts a month's membership, or ends one, to try the
-/// lessons as a member before payments are made; or sets it to end
-/// tomorrow or to have ended yesterday, to see those states.
-async fn dev_membership(
+/// Developers only, see `Members::develops`: gives the user the form's
+/// course, or takes it back, to try the lessons as a buyer before payments
+/// are made.
+async fn dev_course(
     State(members): State<Arc<Members>>,
+    UrlPath(set_slug): UrlPath<String>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
-    Form(form): Form<DevMembershipForm>,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let Some(user) = visit
@@ -1083,13 +1067,21 @@ async fn dev_membership(
     else {
         return Ok(not_found(visit.language));
     };
-    let now = Utc::now();
-    let until = match form.until.as_deref() {
-        Some(DEV_ENDS_TOMORROW) => Some(now + Duration::days(1)),
-        Some(DEV_ENDED_YESTERDAY) => Some(now - Duration::days(1)),
-        _ => (!user.is_paid(now)).then(|| now + Duration::days(30)),
+    let Some((_, set)) = members
+        .course
+        .find_set(&set_slug)
+        .filter(|(_, set)| set.kind == Kind::Form)
+    else {
+        return Ok(not_found(visit.language));
     };
-    members.accounts.set_member_until(user.id, until).await?;
+    if members.accounts.courses(user.id).await?.contains(&set.slug) {
+        members.accounts.take_course(user.id, &set.slug).await?;
+    } else {
+        members
+            .accounts
+            .give_course(user.id, &set.slug, Utc::now())
+            .await?;
+    }
     Ok(redirect("/account", visit.language))
 }
 
@@ -1115,7 +1107,7 @@ impl Members {
 pub const PRICES_RETRY_EVERY: std::time::Duration = std::time::Duration::from_mins(1);
 
 impl Members {
-    /// Fetches the memberships' prices from Stripe until it can be reached,
+    /// Fetches the courses' prices from Stripe until it can be reached,
     /// if it couldn't be when the server started.
     pub async fn fetch_missing_prices(&self) {
         let Some(stripe) = &self.stripe else {
@@ -1127,17 +1119,17 @@ impl Members {
         while stripe.prices().is_none() {
             tokio::time::sleep(PRICES_RETRY_EVERY).await;
             match stripe.fetch_prices().await {
-                Ok(_) => tracing::info!("Stripe reached: memberships can be bought"),
+                Ok(_) => tracing::info!("Stripe reached: courses can be bought"),
                 Err(error @ stripe::StripeError::Refused { .. }) => {
                     if !refused {
-                        tracing::error!(%error, "Stripe refused the prices: check STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY and the secret key");
+                        tracing::error!(%error, "Stripe refused the prices: check STRIPE_COURSE_PRICES and the secret key");
                         self.notify_admin(
                             "prices refused",
-                            "memberships can't be bought",
+                            "courses can't be bought",
                             &format!(
-                                "Stripe refused the membership prices: {error}. Check the \
+                                "Stripe refused the courses' prices: {error}. Check the \
                                  prices in Stripe's dashboard, and the site's settings \
-                                 monthlyPrice, yearlyPrice and the secret key."
+                                 coursePrices and the secret key."
                             ),
                         )
                         .await;
@@ -1244,8 +1236,8 @@ impl Members {
 
     /// Warns the members whose accounts nobody has used for nearly
     /// [`accounts::INACTIVE_AFTER`], and deletes those warned a month ago
-    /// who haven't been back, as deleting on the account page does. Paid
-    /// memberships are left alone. Run every [`SWEEP_EVERY`]; an email or
+    /// who haven't been back, as deleting on the account page does.
+    /// Accounts with a course are left alone: it's theirs for good. Run every [`SWEEP_EVERY`]; an email or
     /// a deletion that fails is logged and tried again the next time, and
     /// the others go on.
     pub async fn sweep_inactive(&self, now: chrono::DateTime<Utc>) -> Result<(), String> {
@@ -1395,70 +1387,135 @@ impl Members {
         }
     }
 
-    /// Fetches the subscription `id` from Stripe and updates its member. An
-    /// ended one ends the membership only if its customer has no other
-    /// active subscription, e.g. one paid in another tab.
-    async fn sync_subscription(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
-        let _one_at_a_time = self.subscribing.lock().await;
-        self.sync_subscription_held(stripe, id).await
+    /// Records the course bought in the checkout `paid`, once, for the
+    /// account of its Stripe customer, and emails the buyer. The account
+    /// recorded, if any: a payment of no account, or of a course owned
+    /// already, is told to the admin to refund.
+    async fn record_paid(&self, paid: &PaidCheckout) -> Result<Option<i64>, Failure> {
+        let now = Utc::now();
+        let (user, owned, new) = {
+            let _one_at_a_time = self.buying.lock().await;
+            // By the customer, stored before its checkout: the user id in
+            // the metadata could be a deleted account's, given to someone
+            // since.
+            let Some(user) = self
+                .accounts
+                .user_by_stripe_customer(&paid.customer)
+                .await?
+            else {
+                tracing::error!(checkout = %paid.id, customer = %paid.customer, "A course paid by no account");
+                self.notify_admin(
+                    &format!("paid {}", paid.id),
+                    "a course paid by no account",
+                    &format!(
+                        "The checkout {} of the Stripe customer {} paid for the course {}, but \
+                         no account has that customer, e.g. it was deleted while paying. \
+                         Refund the payment in Stripe's dashboard.",
+                        paid.id, paid.customer, paid.set
+                    ),
+                )
+                .await;
+                return Ok(None);
+            };
+            if paid.user_id.is_some_and(|id| id != user.id) {
+                tracing::warn!(checkout = %paid.id, user = user.id, "A checkout's customer and user id differ");
+            }
+            let owned = self.courses(&user).await?.contains(&paid.set);
+            let payment = accounts::Payment {
+                session: &paid.id,
+                intent: paid.payment_intent.as_deref(),
+                amount: paid.amount,
+                currency: &paid.currency,
+            };
+            let new = self
+                .accounts
+                .record_purchase(user.id, &paid.set, &payment, now)
+                .await?;
+            (user, owned, new)
+        };
+        if !new {
+            return Ok(Some(user.id));
+        }
+        tracing::info!(user = user.id, set = %paid.set, checkout = %paid.id, "A course bought");
+        let set = self
+            .course
+            .find_set(&paid.set)
+            .map(|(_, set)| set)
+            .filter(|set| set.kind == Kind::Form);
+        let Some(set) = set.filter(|_| !owned) else {
+            self.notify_admin(
+                &format!("refund {}", paid.id),
+                "a course to refund",
+                &format!(
+                    "The account {} paid for the course {} in the checkout {} (payment {}), \
+                     but {}. Refund the payment in Stripe's dashboard; the refund takes the \
+                     purchase back on the site too.",
+                    user.id,
+                    paid.set,
+                    paid.id,
+                    paid.payment_intent.as_deref().unwrap_or("none"),
+                    if owned {
+                        "they owned it already"
+                    } else {
+                        "the site has no such course"
+                    }
+                ),
+            )
+            .await;
+            return Ok(Some(user.id));
+        };
+        self.confirm_purchase(&user, set, paid, now).await;
+        Ok(Some(user.id))
     }
 
-    /// `sync_subscription`, with `subscribing` already held.
-    async fn sync_subscription_held(&self, stripe: &Stripe, id: &str) -> Result<(), Failure> {
-        let mut subscription = stripe.subscription(id).await.map_err(Failure)?;
-        // By the customer, stored before its checkout: the user id in the
-        // metadata could be a deleted account's, given to someone since.
-        let user = self
-            .accounts
-            .user_by_stripe_customer(&subscription.customer)
-            .await?;
-        let Some(user) = user else {
-            tracing::warn!(subscription = %subscription.id, "Subscription of no account");
-            return Ok(());
+    /// Emails `user` the confirmation of the course `set` bought in `paid`,
+    /// or tells the admin to send it by hand.
+    async fn confirm_purchase(
+        &self,
+        user: &User,
+        set: &Set,
+        paid: &PaidCheckout,
+        now: DateTime<Utc>,
+    ) {
+        let price = stripe::Price {
+            id: String::new(),
+            amount: paid.amount,
+            currency: paid.currency.clone(),
         };
-        if subscription.user_id().is_some_and(|id| id != user.id) {
-            tracing::warn!(subscription = %subscription.id, user = user.id, "A subscription's customer and user id differ");
-        }
-        // The membership is the customer's subscription paid furthest, which
-        // may be another than the one told about, e.g. one paid in another
-        // tab. A customer Stripe no longer has, e.g. deleted with its
-        // account, has no other.
-        let furthest = match stripe.active_subscription(&subscription.customer).await {
-            Ok(furthest) => furthest,
-            Err(error) if error.is_missing(Some("customer")) => None,
-            Err(error) => return Err(Failure(error.to_string())),
+        let link = format!("{}{}", self.site_url, set_href(set, None, user.language));
+        let mailed = match mail::course_bought(
+            &self.from,
+            &user.email,
+            user.language,
+            set.title(user.language),
+            (paid.amount > 0)
+                .then(|| price.text(user.language))
+                .as_deref(),
+            &date(&accounts::timestamp(now), user.language),
+            &link,
+        ) {
+            Ok(message) => self.mailer.send(message).await,
+            Err(error) => Err(error),
         };
-        if let Some(other) = furthest.filter(|other| {
-            other.id != subscription.id
-                && (!subscription.is_active() || other.period_end() > subscription.period_end())
-        }) {
-            tracing::warn!(told = %subscription.id, recorded = %other.id, "A customer has another active subscription, paid further");
-            subscription = other;
-        }
-        let until = subscription
-            .period_end()
-            .filter(|_| subscription.is_active())
-            .and_then(|end| chrono::DateTime::from_timestamp(end, 0));
-        self.accounts
-            .record_subscription(
-                user.id,
-                &subscription.customer,
-                &subscription.id,
-                until,
-                Utc::now(),
+        if let Err(error) = mailed {
+            tracing::error!(user = user.id, %error, "Failed to send a purchase's confirmation");
+            self.notify_admin(
+                &format!("confirmation {}", paid.id),
+                "a purchase's confirmation wasn't sent",
+                &format!(
+                    "The confirmation of the account {}'s purchase of {} couldn't be emailed: \
+                     {error}. It confirms giving up the right of withdrawal: send it by hand.",
+                    user.id, paid.set
+                ),
             )
-            .await?;
-        tracing::info!(user = user.id, subscription = %subscription.id, status = %subscription.status, "Updated a membership");
-        Ok(())
+            .await;
+        }
     }
 
     /// The user's Stripe customer, made now if they have none, or if theirs
-    /// is gone at Stripe; with its active subscription, if any.
-    async fn checkout_customer(
-        &self,
-        stripe: &Stripe,
-        user: &User,
-    ) -> Result<(String, Option<stripe::Subscription>), String> {
+    /// is gone at Stripe; with the checkout pages it has open expired, so
+    /// that only the one made next can be paid.
+    async fn checkout_customer(&self, stripe: &Stripe, user: &User) -> Result<String, String> {
         let mut known = user.stripe_customer_id.clone();
         loop {
             let customer = if let Some(customer) = known.take() {
@@ -1467,8 +1524,8 @@ impl Members {
                 let created = stripe.create_customer(&user.email, user.id).await?;
                 self.keep_customer(stripe, user, created).await?
             };
-            match stripe.active_subscription(&customer).await {
-                Ok(active) => return Ok((customer, active)),
+            match stripe.expire_open_checkouts(&customer).await {
+                Ok(()) => return Ok(customer),
                 Err(error)
                     if error.is_missing(Some("customer"))
                         && user.stripe_customer_id.as_deref() == Some(customer.as_str()) =>
@@ -1516,82 +1573,132 @@ impl Members {
             page_headers(),
             page(
                 visit,
-                "/account",
-                t.membership_title,
+                "/lessons",
+                t.courses_title,
                 &html! {
-                    h2 { (t.membership_title) }
+                    h2 { (t.courses_title) }
                     p.error role="alert" { (t.payment_unavailable) }
-                    p.lesson-nav { a href=(href("/account", visit.language)) { (t.account_title) } }
+                    p.lesson-nav { a href=(href("/lessons", visit.language)) { (t.lessons_title) } }
                 },
             ),
         )
             .into_response()
     }
+
+    /// For a form whose course the visitor doesn't own: its price, and for
+    /// those logged in, the form to buy it. Nothing while the course isn't
+    /// on sale.
+    fn course_offer(&self, visit: &Visit, set: &Set, progress: Option<&Progress>) -> Markup {
+        let owned = progress.is_some_and(|progress| progress.courses.contains(&set.slug));
+        let Some(stripe) = self
+            .stripe
+            .as_ref()
+            .filter(|_| set.kind == Kind::Form && !owned)
+        else {
+            return html! {};
+        };
+        let (language, t) = (visit.language, &visit.t);
+        let Some(prices) = stripe.prices() else {
+            return html! {
+                @if visit.user.is_some() { p.error role="alert" { (t.payment_unavailable) } }
+            };
+        };
+        let Some(price) = prices.of(&set.slug) else {
+            return html! {};
+        };
+        let price = price.text(language);
+        html! {
+            section.course-offer #buy {
+                h3 { (t.course_price.replace("{price}", &price)) }
+                p { (t.course_offer.replace("{set}", set.title(language))) }
+                @if visit.user.is_some() {
+                    form.email-form method="post" action=(href(&format!("/lessons/{}/buy", set.slug), language)) {
+                        label.checkbox {
+                            input type="checkbox" name="withdrawal" value="yes" required;
+                            " " span { (t.withdrawal_consent) }
+                        }
+                        button type="submit" { (t.buy_course.replace("{price}", &price)) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The price of a form whose course the visitor doesn't own, if it is
+    /// on sale, for the list of forms.
+    fn price_of(
+        &self,
+        set: &Set,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Option<String> {
+        let owned = progress.is_some_and(|progress| progress.courses.contains(&set.slug));
+        if set.kind != Kind::Form || owned {
+            return None;
+        }
+        let prices = self.stripe.as_ref()?.prices()?;
+        Some(prices.of(&set.slug)?.text(language))
+    }
 }
 
 #[derive(Deserialize)]
-struct PlanForm {
-    plan: String,
-    /// "yes" when the member asks the membership to start at once, giving up
-    /// the right of withdrawal.
+struct BuyForm {
+    /// "yes" when the buyer asks the course to open at once, giving up the
+    /// right of withdrawal.
     withdrawal: Option<String>,
 }
 
-/// Starts buying a membership on Stripe's checkout page.
-async fn checkout(
+/// Starts buying a form's course on Stripe's checkout page.
+async fn buy_course(
     State(members): State<Arc<Members>>,
+    UrlPath(set_slug): UrlPath<String>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
-    Form(form): Form<PlanForm>,
+    Form(form): Form<BuyForm>,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
     let Some(user) = &visit.user else {
         return Ok(redirect("/login", language));
     };
-    let Some(stripe) = &members.stripe else {
+    let set = members
+        .course
+        .find_set(&set_slug)
+        .map(|(_, set)| set)
+        .filter(|set| set.kind == Kind::Form);
+    let (Some(set), Some(stripe)) = (set, &members.stripe) else {
         return Ok(not_found(language));
     };
+    let set_page = format!("/lessons/{}", set.slug);
     let Some(prices) = stripe.prices() else {
         return Ok(Members::payment_unavailable(&visit));
     };
-    let price = match form.plan.as_str() {
-        "monthly" => &prices.monthly,
-        "yearly" => &prices.yearly,
-        _ => return Ok(redirect("/account", language)),
+    let Some(price) = prices.of(&set.slug) else {
+        return Ok(redirect(&set_page, language));
     };
-    // One subscription per member: an active one is recorded instead of
-    // buying another, and a checkout page left open in another tab can't
-    // be paid once this one is made. One join at a time, so that two
-    // can't both find nothing open; the member is read again after waiting,
-    // as one before may have changed them, e.g. given them a customer.
-    let _one_at_a_time = members.subscribing.lock().await;
+    // One at a time, so that two can't both find the course not owned and
+    // pay for it; the user is read again after waiting, as one before may
+    // have changed them, e.g. given them a customer.
+    let _one_at_a_time = members.buying.lock().await;
     let Some(user) = &members.accounts.user_by_id(user.id).await? else {
         return Ok(redirect("/login", language));
     };
-    // Paid, without the grace: one whose membership just ended may join.
-    if user.is_paid(Utc::now())
-        || members.is_guest(user)
-        || form.withdrawal.as_deref() != Some("yes")
+    if form.withdrawal.as_deref() != Some("yes") || members.courses(user).await?.contains(&set.slug)
     {
-        return Ok(redirect("/account", language));
+        return Ok(redirect(&set_page, language));
     }
     let started = match members.checkout_customer(stripe, user).await {
-        Ok((_, Some(active))) => {
-            if let Err(Failure(error)) = members.sync_subscription_held(stripe, &active.id).await {
-                tracing::error!(%error, "Failed to record an active subscription");
-                return Ok(Members::payment_unavailable(&visit));
-            }
-            return Ok(redirect("/account", language));
-        }
-        Ok((customer, None)) => match stripe.expire_open_checkouts(&customer).await {
-            Ok(()) => {
-                stripe
-                    .checkout(price, user.id, &customer, language, &members.site_url)
-                    .await
-            }
-            Err(error) => Err(error.into()),
-        },
+        Ok(customer) => stripe
+            .checkout(
+                price,
+                user.id,
+                &set.slug,
+                &customer,
+                language,
+                &members.site_url,
+            )
+            .await
+            .map_err(String::from),
         Err(error) => Err(error),
     };
     match started {
@@ -1608,10 +1715,11 @@ struct WelcomeQuery {
     session: Option<String>,
 }
 
-/// Where Stripe's checkout returns after paying. The membership is updated
+/// Where Stripe's checkout returns after paying. The course is recorded
 /// from the checkout at once, without waiting for Stripe's webhook.
-async fn welcome(
+async fn course_welcome(
     State(members): State<Arc<Members>>,
+    UrlPath(set_slug): UrlPath<String>,
     welcome: Result<Query<WelcomeQuery>, QueryRejection>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
@@ -1621,76 +1729,49 @@ async fn welcome(
     let Some(user) = &visit.user else {
         return Ok(redirect("/login", language));
     };
+    let Some((_, set)) = members.course.find_set(&set_slug) else {
+        return Ok(not_found(language));
+    };
     let session = welcome.ok().and_then(|Query(welcome)| welcome.session);
     if let (Some(stripe), Some(session)) = (&members.stripe, session) {
         // On failure the page says the payment is being processed, and the
-        // webhook still updates the membership.
-        match stripe.checkout_subscription(&session).await {
-            Ok(Some(subscription)) => {
-                if let Err(Failure(error)) = members.sync_subscription(stripe, &subscription).await
-                {
-                    tracing::error!(%error, "Failed to update a membership after checkout");
+        // webhook still records the course.
+        match stripe.paid_checkout(&session).await {
+            Ok(Some(paid)) => {
+                if let Err(Failure(error)) = members.record_paid(&paid).await {
+                    tracing::error!(%error, "Failed to record a course after checkout");
                 }
             }
             Ok(None) => {}
             Err(error) => tracing::error!(%error, "Failed to look up a checkout"),
         }
     }
-    let member = members
-        .accounts
-        .user_by_id(user.id)
-        .await?
-        .is_some_and(|user| user.is_member(Utc::now()));
+    let owned = members.courses(user).await?.contains(&set.slug);
     let t = &visit.t;
     Ok((
         page_headers(),
         page(
             &visit,
-            "/account",
+            &format!("/lessons/{}", set.slug),
             t.welcome_title,
             &html! {
                 h2 { (t.welcome_title) }
-                p { (if member { t.membership_active } else { t.membership_pending }) }
-                p.lesson-nav { a href=(href("/lessons", language)) { (t.to_lessons) } }
+                p {
+                    @if owned {
+                        (t.course_owned.replace("{set}", set.title(language)))
+                    } @else {
+                        (t.course_pending)
+                    }
+                }
+                p.lesson-nav { a href=(set_href(set, None, language)) { (set.title(language)) } }
             },
         ),
     )
         .into_response())
 }
 
-/// Opens Stripe's customer portal, to change or cancel the membership.
-async fn manage_membership(
-    State(members): State<Arc<Members>>,
-    query: Result<Query<LanguageQuery>, QueryRejection>,
-    headers: HeaderMap,
-) -> Page {
-    let visit = members.visit(query, &headers).await?;
-    let language = visit.language;
-    let Some(user) = &visit.user else {
-        return Ok(redirect("/login", language));
-    };
-    let (Some(stripe), Some(customer)) = (&members.stripe, &user.stripe_customer_id) else {
-        return Ok(redirect("/account", language));
-    };
-    let return_url = format!("{}{}", members.site_url, href("/account", language));
-    match stripe.portal(customer, &return_url).await {
-        Ok(url) => Ok(Redirect::to(&url).into_response()),
-        // Deleted at Stripe, e.g. in its dashboard: there's nothing to
-        // manage, and the account can join again with a new customer.
-        Err(error) if error.is_missing(Some("customer")) => {
-            tracing::warn!(user = user.id, "The Stripe customer to manage was gone");
-            members.accounts.forget_stripe_customer(user.id).await?;
-            Ok(redirect("/account", language))
-        }
-        Err(error) => {
-            tracing::error!(%error, "Failed to open the customer portal");
-            Ok(Members::payment_unavailable(&visit))
-        }
-    }
-}
-
-/// Stripe telling about a change in a subscription. A failure answers with
-/// an error, so that Stripe tries again later.
+/// Stripe telling about a course paid for, or refunded. A failure answers
+/// with an error, so that Stripe tries again later.
 async fn stripe_webhook(
     State(members): State<Arc<Members>>,
     headers: HeaderMap,
@@ -1712,9 +1793,18 @@ async fn stripe_webhook(
             tracing::debug!(%kind, "Ignored a Stripe webhook");
             StatusCode::OK.into_response()
         }
-        Ok(Webhook::Subscription(id)) => match members.sync_subscription(stripe, &id).await {
-            Ok(()) => StatusCode::OK.into_response(),
+        Ok(Webhook::Paid(paid)) => match members.record_paid(&paid).await {
+            Ok(_) => StatusCode::OK.into_response(),
             Err(failure) => failure.into_response(),
+        },
+        Ok(Webhook::Refunded(intent)) => match members.accounts.refund(&intent, Utc::now()).await {
+            Ok(refunded) => {
+                for (user, set) in refunded {
+                    tracing::info!(user, %set, payment = %intent, "A course refunded");
+                }
+                StatusCode::OK.into_response()
+            }
+            Err(error) => Failure::from(error).into_response(),
         },
     }
 }
@@ -1986,7 +2076,7 @@ impl Members {
             return Ok(None);
         };
         Ok(Some(Progress {
-            courses: self.courses(user),
+            courses: self.courses(user).await?,
             completed: self.accounts.completed(user.id).await?,
             passed_today: self
                 .accounts
@@ -2024,24 +2114,19 @@ impl Members {
         self.guests.contains(&email.to_lowercase())
     }
 
-    /// Whether `user` may open the members' lessons: by a paid membership,
-    /// or as a guest.
-    fn is_member(&self, user: &User) -> bool {
-        user.is_member(Utc::now()) || self.is_guest(user)
-    }
-
-    /// The slugs of the forms `user` owns as courses: for now every form
-    /// for a member.
-    fn courses(&self, user: &User) -> HashSet<String> {
-        if !self.is_member(user) {
-            return HashSet::new();
+    /// The slugs of the forms `user` owns as courses: those bought, and
+    /// every form for a guest.
+    async fn courses(&self, user: &User) -> Result<HashSet<String>, Failure> {
+        if !self.is_guest(user) {
+            return Ok(self.accounts.courses(user.id).await?);
         }
-        self.course
+        Ok(self
+            .course
             .sets()
             .iter()
             .filter(|set| set.kind == Kind::Form)
             .map(|set| set.slug.clone())
-            .collect()
+            .collect())
     }
 
     /// Whether `user` has the development tools: everyone logged in, in
@@ -2256,10 +2341,20 @@ impl Members {
     /// Why a locked lesson or set isn't open yet, with links to what opens it.
     fn lock_text(&self, t: &Translations, language: Language, access: Access) -> Markup {
         match access {
-            Access::NeedsCourse(_) | Access::NeedsAnyCourse => {
-                let join = format!("{}#membership", href("/account", language));
-                linked_markup(t.needs_membership, &[("join", join.as_str(), t.join_link)])
+            Access::NeedsCourse(set) => {
+                let Some(set) = self.course.sets().get(set) else {
+                    return html! {};
+                };
+                let buy = format!("{}#buy", set_href(set, None, language));
+                linked_markup(
+                    t.needs_course,
+                    &[("course", buy.as_str(), set.title(language))],
+                )
             }
+            Access::NeedsAnyCourse => linked_markup(
+                t.needs_any_course,
+                &[("forms", &href("/lessons", language), t.forms_link)],
+            ),
             Access::NeedsSet(set) => {
                 let Some(set) = self.course.sets().get(set) else {
                     return html! {};
@@ -2329,14 +2424,18 @@ async fn course_page(
             Kind::Form => t.lesson_count,
             Kind::Practices => t.practice_count,
         };
+        let price = members.price_of(set, progress.as_ref(), language);
         let Some(progress) = &progress else {
-            return html! { (count.replace("{count}", &total.to_string())) };
+            return html! {
+                (count.replace("{count}", &total.to_string()))
+                @if let Some(price) = &price { " · " (price) }
+            };
         };
         if let Some(required) = members.course.missing_set(position, &progress.completed) {
             return members.lock_text(t, language, Access::NeedsSet(required));
         }
         let passed = members.course.passed(position, &progress.completed);
-        match set.kind {
+        let status = match set.kind {
             Kind::Practices => html! { (count.replace("{count}", &total.to_string())) },
             Kind::Form if passed == total => html! { (t.set_finished) },
             Kind::Form => html! {
@@ -2344,6 +2443,10 @@ async fn course_page(
                     .replace("{passed}", &passed.to_string())
                     .replace("{total}", &total.to_string()))
             },
+        };
+        html! {
+            (status)
+            @if let Some(price) = &price { " · " (price) }
         }
     };
     Ok((
@@ -2455,6 +2558,7 @@ async fn set_page(
                 @if visit.user.is_none() {
                     (needs_login(t, language))
                 }
+                (members.course_offer(&visit, set, progress.as_ref()))
                 @if let Some(required) = missing {
                     p { (members.lock_text(t, language, Access::NeedsSet(required))) }
                 }
@@ -3552,7 +3656,7 @@ mod tests {
             skip_pauses: HashMap::new(),
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
-            subscribing: tokio::sync::Mutex::new(()),
+            buying: tokio::sync::Mutex::new(()),
             admin: Some("admin@example.test".parse()?),
             notified: std::sync::Mutex::default(),
         }))
@@ -3768,10 +3872,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.members
-            .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        site.members.accounts.give_courses(user.id).await?;
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
@@ -3852,7 +3953,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        assert!(!user.is_member(Utc::now()));
+        assert_eq!(site.members.accounts.courses(user.id).await?.len(), 0);
         site.members
             .accounts
             .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
@@ -3872,7 +3973,7 @@ mod tests {
     }
 
     /// An account unused for nearly two years gets one warning, and is
-    /// deleted a month later; a paid membership keeps it, as does coming
+    /// deleted a month later; a course keeps it, as does coming
     /// back after the warning
     #[tokio::test]
     async fn warns_then_deletes_an_unused_account() -> TestResult {
@@ -3893,9 +3994,7 @@ mod tests {
         site.register("paying@example.test").await?;
         let paying = id("paying@example.test").await?.ok_or("no user")?;
         accounts.set_last_seen(paying, long_ago).await?;
-        accounts
-            .set_member_until(paying, Some(now + Duration::days(300)))
-            .await?;
+        accounts.give_courses(paying).await?;
         let back_session = site.register("back@example.test").await?;
         let back = id("back@example.test").await?.ok_or("no user")?;
         accounts.set_last_seen(back, long_ago).await?;
@@ -3974,7 +4073,7 @@ mod tests {
         assert_eq!(data["account"]["email"], "anna@example.test");
         assert_eq!(data["lessons_passed"][0]["lesson"], "slow-set/opening");
         assert_eq!(data["logged_in_browsers"].as_array().map(Vec::len), Some(1));
-        assert!(data["membership"]["paid_until"].is_null());
+        assert_eq!(data["courses"].as_array().map(Vec::len), Some(0));
         Ok(())
     }
 
@@ -4223,7 +4322,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn free_lessons_are_open_and_paid_ones_wait_for_membership() -> TestResult {
+    async fn free_lessons_are_open_and_paid_ones_wait_for_the_course() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site
@@ -4293,8 +4392,14 @@ mod tests {
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains("This class is for members."));
+        assert!(reply.body.contains(r#"This class is part of the <a href="/lessons/slow-set?lang=en#buy">Slow Set</a> course."#), "{}", reply.body);
         assert!(!reply.body.contains("Hook the hand"));
+        // The practices come with any course.
+        let reply = site
+            .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        assert!(reply.body.contains(r#"The exercises come with any course. <a href="/lessons?lang=en">See the forms</a>."#), "{}", reply.body);
         Ok(())
     }
 
@@ -4308,10 +4413,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.members
-            .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        site.members.accounts.give_courses(user.id).await?;
 
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
@@ -4531,10 +4633,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.members
-            .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        site.members.accounts.give_courses(user.id).await?;
         site.members
             .accounts
             .complete(user.id, "slow-set/preparation", Utc::now())
@@ -4628,10 +4727,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.members
-            .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        site.members.accounts.give_courses(user.id).await?;
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
@@ -4910,7 +5006,7 @@ mod tests {
             .await?
             .ok_or("no user")?;
 
-        // Without membership only the free practice is open.
+        // Without a course only the free practice is open.
         let reply = site
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
@@ -4922,10 +5018,7 @@ mod tests {
         assert!(!reply.body.contains(r#"<form class="quiz""#));
         assert!(!reply.body.contains("Mark as practiced"));
 
-        site.members
-            .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        site.members.accounts.give_courses(user.id).await?;
         let reply = site
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
@@ -5023,9 +5116,7 @@ mod tests {
             .await?
             .ok_or("no user")?;
         let accounts = &site.members.accounts;
-        accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
-            .await?;
+        accounts.give_courses(user.id).await?;
         for lesson in ["preparation", "opening", "single-whip"] {
             let day_before = Utc::now() - Duration::days(1);
             accounts
@@ -5103,7 +5194,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn development_lets_any_lesson_be_marked_and_membership_toggled() -> TestResult {
+    async fn development_lets_any_lesson_be_marked_and_courses_toggled() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
         // A lesson passed by practicing is marked as members do it.
@@ -5138,23 +5229,32 @@ mod tests {
         assert!(!reply.body.contains("mark practiced today"));
 
         let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("Development: start a month"));
-        assert!(reply.body.contains("No membership yet"));
-        site.post("/account/dev-membership?lang=en", Some(&session), "")
+        assert!(reply.body.contains("Development: own Slow Set"));
+        assert!(reply.body.contains("Development: own Fast Set"));
+        assert!(reply.body.contains("No courses yet"));
+        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply.body.contains("Membership paid until 20"),
+            reply.body.contains("Slow Set: bought on 20"),
             "{}",
             reply.body
         );
-        site.post("/account/dev-membership?lang=en", Some(&session), "")
+        assert!(reply.body.contains("Development: give back Slow Set"));
+        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("No membership yet"));
+        assert!(reply.body.contains("No courses yet"));
+        // Only forms are courses.
+        let reply = site
+            .post("/lessons/practices/dev-course?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
 
         let production = self::site(false).await?;
-        let reply = production.post("/account/dev-membership", None, "").await?;
+        let reply = production
+            .post("/lessons/slow-set/dev-course", None, "")
+            .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         Ok(())
     }
@@ -5196,7 +5296,7 @@ mod tests {
         let reply = site.get(opening, Some(&student)).await?;
         assert!(!reply.body.contains("Development:"), "{}", reply.body);
         let reply = site.get("/account?lang=en", Some(&developer)).await?;
-        assert!(reply.body.contains("Development: start a month"));
+        assert!(reply.body.contains("Development: own Slow Set"));
         let reply = site.get("/account?lang=en", Some(&student)).await?;
         assert!(!reply.body.contains("Development:"));
         let reply = site
@@ -5218,7 +5318,7 @@ mod tests {
         assert!(!reply.body.contains("questions"));
 
         let tools = [
-            ("/account/dev-membership?lang=en", ""),
+            ("/lessons/slow-set/dev-course?lang=en", ""),
             ("/lessons/slow-set/dev-skip-pauses?lang=en", ""),
             (
                 "/lessons/slow-set/single-whip/dev?lang=en",
@@ -5245,12 +5345,12 @@ mod tests {
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
         }
         let reply = site.get("/account?lang=en", Some(&developer)).await?;
-        assert!(reply.body.contains("Membership paid until 20"));
+        assert!(reply.body.contains("Slow Set: bought on 20"));
         Ok(())
     }
 
     #[tokio::test]
-    async fn development_changes_progress_pauses_and_membership_end() -> TestResult {
+    async fn development_changes_progress_and_pauses() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
         let user = site
@@ -5259,7 +5359,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.post("/account/dev-membership?lang=en", Some(&session), "")
+        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let status = |uri: &'static str| {
             let site = &site;
@@ -5313,34 +5413,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn account_page_tells_an_ended_membership_from_none() -> TestResult {
-        let site = site(true).await?;
+    async fn account_page_lists_the_courses_bought_and_refunded() -> TestResult {
+        let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        let whip = "/lessons/slow-set/single-whip?lang=en";
-        site.post(
-            "/account/dev-membership?lang=en",
-            Some(&session),
-            "until=yesterday",
-        )
-        .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Your membership ended on 20"),
-            "{}",
-            reply.body
-        );
-        assert_eq!(
-            site.get(whip, Some(&session)).await?.status,
-            StatusCode::FORBIDDEN
-        );
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Jäsenyytesi päättyi "),
-            "{}",
-            reply.body
-        );
-
-        // Stripe ending the subscription clears the date.
+        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/lessons?lang=fi">Katso sarjat</a>."#), "{}", reply.body);
         let user = site
             .members
             .accounts
@@ -5348,41 +5425,39 @@ mod tests {
             .await?
             .ok_or("no user")?;
         let accounts = &site.members.accounts;
+        let payment = accounts::Payment {
+            session: "cs_1",
+            intent: Some("pi_1"),
+            amount: 8900,
+            currency: "eur",
+        };
+        let bought = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 7, 12, 0, 0)
+            .single()
+            .ok_or("time")?;
         accounts
-            .record_subscription(
-                user.id,
-                "cus_1",
-                "sub_1",
-                Some(Utc::now() + Duration::days(30)),
-                Utc::now() - Duration::days(3),
-            )
+            .record_purchase(user.id, "slow-set", &payment, bought)
             .await?;
-        accounts
-            .record_subscription(
-                user.id,
-                "cus_1",
-                "sub_1",
-                None,
-                Utc::now() - Duration::days(2),
-            )
-            .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        let reply = site.get("/account?lang=fi", Some(&session)).await?;
         assert!(
-            reply.body.contains("Your membership ended on 20"),
+            reply
+                .body
+                .contains("<li>Hidas sarja: ostettu 7.12.2026, sinun pysyvästi.</li>"),
             "{}",
             reply.body
         );
-        site.post(
-            "/account/dev-membership?lang=en",
-            Some(&session),
-            "until=tomorrow",
-        )
-        .await?;
+        accounts.refund("pi_1", Utc::now()).await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply.body.contains("Membership paid until 20"),
+            reply
+                .body
+                .contains("<li>Slow Set: bought on 2026-12-07, refunded.</li>"),
             "{}",
             reply.body
+        );
+        let whip = "/lessons/slow-set/single-whip?lang=en";
+        assert_eq!(
+            site.get(whip, Some(&session)).await?.status,
+            StatusCode::FORBIDDEN
         );
         Ok(())
     }
@@ -5391,7 +5466,7 @@ mod tests {
     async fn development_skips_pauses_and_waits_a_day() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
-        site.post("/account/dev-membership?lang=en", Some(&session), "")
+        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let status = |uri: &'static str| {
             let site = &site;
@@ -5703,7 +5778,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .set_member_until(user.id, Some(Utc::now() + Duration::days(30)))
+            .give_course(user.id, "form", Utc::now())
             .await?;
         Ok((site, session))
     }
@@ -5963,16 +6038,16 @@ mod tests {
     }
 
     /// A stand-in for Stripe's API: it answers what the site asks, keeps the
-    /// requests, and has one subscription whose state the test sets.
+    /// requests, and has the checkout sessions the test sets.
     #[derive(Default)]
     struct FakeStripe {
         requests: std::sync::Mutex<Vec<String>>,
-        subscription: std::sync::Mutex<serde_json::Value>,
-        /// A second subscription of the same customer, `sub_2`, if set.
-        other: std::sync::Mutex<serde_json::Value>,
+        /// Checkout sessions by id, as Stripe gives them.
+        checkouts: std::sync::Mutex<HashMap<String, serde_json::Value>>,
         /// Whether every request is answered "too many requests".
         rate_limited: std::sync::atomic::AtomicBool,
-        /// Whether the customer `cus_1` is deleted, so it has no list.
+        /// Whether the customer `cus_1` is deleted at Stripe: a new one is
+        /// then `cus_2`.
         customer_deleted: std::sync::atomic::AtomicBool,
         failing: std::sync::atomic::AtomicBool,
     }
@@ -5985,30 +6060,34 @@ mod tests {
                 .unwrap_or_default()
         }
 
-        fn set_subscription(&self, user_id: i64, status: &str, period_end: i64) {
-            Self::set(&self.subscription, "sub_1", user_id, status, period_end);
+        fn count(&self, prefix: &str) -> usize {
+            self.requests()
+                .iter()
+                .filter(|request| request.starts_with(prefix))
+                .count()
         }
 
-        fn set_other(&self, user_id: i64, status: &str, period_end: i64) {
-            Self::set(&self.other, "sub_2", user_id, status, period_end);
-        }
-
-        fn set(
-            subscription: &std::sync::Mutex<serde_json::Value>,
-            id: &str,
-            user_id: i64,
-            status: &str,
-            period_end: i64,
-        ) {
-            if let Ok(mut subscription) = subscription.lock() {
-                *subscription = serde_json::json!({
-                    "id": id,
-                    "customer": "cus_1",
-                    "status": status,
-                    "metadata": { "user_id": user_id.to_string() },
-                    "items": { "data": [{ "current_period_end": period_end }] },
-                });
+        /// The checkout `id` of `customer` for the course `set`, in the
+        /// payment status `status`.
+        fn set_checkout(&self, id: &str, customer: &str, user_id: i64, set: &str, status: &str) {
+            if let Ok(mut checkouts) = self.checkouts.lock() {
+                checkouts.insert(
+                    id.to_string(),
+                    serde_json::json!({
+                        "id": id,
+                        "customer": customer,
+                        "payment_status": status,
+                        "payment_intent": format!("pi_{id}"),
+                        "amount_total": 8900,
+                        "currency": "eur",
+                        "metadata": { "user_id": user_id.to_string(), "set": set },
+                    }),
+                );
             }
+        }
+
+        fn checkout(&self, id: &str) -> Option<serde_json::Value> {
+            self.checkouts.lock().ok()?.get(id).cloned()
         }
     }
 
@@ -6020,7 +6099,12 @@ mod tests {
     ) -> Response {
         let path = uri.path().to_string();
         if let Ok(mut requests) = fake.requests.lock() {
-            requests.push(format!("{method} {path} {body}"));
+            requests.push(format!(
+                "{method} {path} {}{body}",
+                uri.query()
+                    .map(|query| format!("?{query} "))
+                    .unwrap_or_default()
+            ));
         }
         if fake.failing.load(std::sync::atomic::Ordering::Relaxed) {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -6028,71 +6112,59 @@ mod tests {
         if fake.rate_limited.load(std::sync::atomic::Ordering::Relaxed) {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
         }
-        let get = |subscription: &std::sync::Mutex<serde_json::Value>| {
-            subscription
-                .lock()
-                .map(|subscription| subscription.clone())
-                .unwrap_or_default()
-        };
         let query = uri.query().unwrap_or_default();
         let deleted = fake
             .customer_deleted
-            .load(std::sync::atomic::Ordering::Relaxed)
-            && query.contains("customer=cus_1");
-        let deleted = deleted
-            || fake
-                .customer_deleted
-                .load(std::sync::atomic::Ordering::Relaxed)
-                && body.contains("customer=cus_1");
-        if (path == "/v1/subscriptions" || path == "/v1/billing_portal/sessions")
-            && (deleted || query.contains("customer=cus_gone"))
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if path == "/v1/checkout/sessions"
+            && method == axum::http::Method::GET
+            && (deleted && query.contains("customer=cus_1") || query.contains("customer=cus_gone"))
         {
             let error = serde_json::json!({
                 "error": { "code": "resource_missing", "param": "customer", "message": "No such customer" },
             });
             return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
         }
+        let price = |id: &str, amount: i64, currency: &str, recurring: serde_json::Value| serde_json::json!({ "id": id, "unit_amount": amount, "currency": currency, "recurring": recurring });
         let json = match (method.as_str(), path.as_str()) {
-            ("GET", "/v1/prices/price_month") => serde_json::json!({
-                "id": "price_month", "unit_amount": 2500, "currency": "eur",
-                "recurring": { "interval": "month" },
-            }),
-            ("GET", "/v1/prices/price_dollars") => serde_json::json!({
-                "id": "price_dollars", "unit_amount": 2500, "currency": "usd",
-                "recurring": { "interval": "month" },
-            }),
-            ("GET", "/v1/prices/price_year") => serde_json::json!({
-                "id": "price_year", "unit_amount": 25000, "currency": "eur",
-                "recurring": { "interval": "year" },
-            }),
+            ("GET", "/v1/prices/price_slow") => {
+                price("price_slow", 8900, "eur", serde_json::Value::Null)
+            }
+            ("GET", "/v1/prices/price_dollars") => {
+                price("price_dollars", 8900, "usd", serde_json::Value::Null)
+            }
+            ("GET", "/v1/prices/price_month") => price(
+                "price_month",
+                2500,
+                "eur",
+                serde_json::json!({ "interval": "month" }),
+            ),
             ("POST", "/v1/checkout/sessions") => {
                 serde_json::json!({ "url": "https://checkout.stripe.test/pay" })
             }
-            ("GET", "/v1/checkout/sessions/cs_test_1") => {
-                serde_json::json!({ "subscription": "sub_1" })
-            }
-            // A checkout whose subscription Stripe then fails to give.
-            ("GET", "/v1/checkout/sessions/cs_test_2") => {
-                serde_json::json!({ "subscription": "sub_unknown" })
-            }
-            ("GET", "/v1/subscriptions/sub_1") => get(&fake.subscription),
-            ("GET", "/v1/subscriptions/sub_2") => get(&fake.other),
-            ("GET", "/v1/subscriptions") => {
-                let all = [get(&fake.subscription), get(&fake.other)];
-                serde_json::json!({ "data": all.into_iter().filter(|s| !s.is_null()).collect::<Vec<_>>() })
-            }
-            ("POST", "/v1/customers") => serde_json::json!({ "id": "cus_1" }),
             ("GET", "/v1/checkout/sessions") => {
                 serde_json::json!({ "data": [{ "id": "cs_open_1" }] })
             }
             ("POST", "/v1/checkout/sessions/cs_open_1/expire") => {
                 serde_json::json!({ "id": "cs_open_1", "status": "expired" })
             }
-            ("POST", "/v1/billing_portal/sessions") => {
-                serde_json::json!({ "url": "https://billing.stripe.test/portal" })
+            ("GET", session) if session.starts_with("/v1/checkout/sessions/") => {
+                let Some(checkout) = fake.checkout(&session["/v1/checkout/sessions/".len()..])
+                else {
+                    let error = serde_json::json!({
+                        "error": { "code": "resource_missing", "param": "session", "message": "No such checkout" },
+                    });
+                    return (StatusCode::NOT_FOUND, axum::Json(error)).into_response();
+                };
+                checkout
             }
-            ("DELETE", "/v1/customers/cus_1") => {
-                serde_json::json!({ "id": "cus_1", "deleted": true })
+            ("POST", "/v1/customers") => {
+                serde_json::json!({ "id": if deleted { "cus_2" } else { "cus_1" } })
+            }
+            ("DELETE", customer)
+                if customer.starts_with("/v1/customers/cus_") && !customer.contains("gone") =>
+            {
+                serde_json::json!({ "id": &customer["/v1/customers/".len()..], "deleted": true })
             }
             // Anything else isn't there, as Stripe says it.
             _ => {
@@ -6105,32 +6177,43 @@ mod tests {
         axum::Json(json).into_response()
     }
 
-    async fn site_with_stripe() -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
-        site_with_stripe_failing(false).await
-    }
-
-    /// A site whose Stripe is `failing` already when the site starts.
-    async fn site_with_stripe_failing(
-        failing: bool,
-    ) -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
-        let fake = Arc::new(FakeStripe::default());
-        fake.failing
-            .store(failing, std::sync::atomic::Ordering::Relaxed);
+    /// A fake Stripe API, served on a port of its own, and its address.
+    async fn serve_fake_stripe(
+        fake: &Arc<FakeStripe>,
+    ) -> Result<String, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let api = Router::new()
             .fallback(fake_stripe_api)
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, api).await });
-        let stripe = Stripe::connect(stripe::Settings {
-            api_url: format!("http://{address}"),
+        Ok(format!("http://{address}"))
+    }
+
+    fn stripe_settings(api_url: String, price: &str) -> stripe::Settings {
+        stripe::Settings {
+            api_url,
             secret_key: "sk_test".to_string(),
             webhook_secret: "whsec_test".to_string(),
-            monthly_price: "price_month".to_string(),
-            yearly_price: "price_year".to_string(),
+            course_prices: vec![("slow-set".to_string(), price.to_string())],
             automatic_tax: false,
-        })
-        .await?;
+        }
+    }
+
+    async fn site_with_stripe() -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
+        site_with_stripe_failing(false).await
+    }
+
+    /// A site whose Stripe is `failing` already when the site starts. The
+    /// Slow Set is on sale, at 89 €, and the Fast Set isn't.
+    async fn site_with_stripe_failing(
+        failing: bool,
+    ) -> Result<(Site, Arc<FakeStripe>), Box<dyn std::error::Error>> {
+        let fake = Arc::new(FakeStripe::default());
+        fake.failing
+            .store(failing, std::sync::atomic::Ordering::Relaxed);
+        let api_url = serve_fake_stripe(&fake).await?;
+        let stripe = Stripe::connect(stripe_settings(api_url, "price_slow")).await?;
         let site = site_with(false, AsyncStubTransport::new_ok(), Some(stripe)).await?;
         Ok((site, fake))
     }
@@ -6148,10 +6231,48 @@ mod tests {
         Ok(site.app.clone().oneshot(request).await?.status())
     }
 
+    /// Stripe's webhook of `kind` about `object`, signed as Stripe signs.
+    async fn signed_webhook(
+        site: &Site,
+        kind: &str,
+        object: &serde_json::Value,
+    ) -> Result<StatusCode, Box<dyn std::error::Error>> {
+        let payload = serde_json::json!({ "type": kind, "data": { "object": object } }).to_string();
+        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        webhook(site, &payload, &signature).await
+    }
+
+    /// The emails sent so far to `to`, as their raw text without
+    /// quoted-printable line breaks and escaped equals signs.
+    async fn emails_to(site: &Site, to: &str) -> Vec<String> {
+        site.emails_sent().await;
+        site.outbox
+            .messages()
+            .await
+            .into_iter()
+            .filter(|(envelope, _)| {
+                envelope
+                    .to()
+                    .iter()
+                    .any(|address| address.to_string() == to)
+            })
+            .map(|(_, raw)| raw.replace("=\r\n", "").replace("=3D", "="))
+            .collect()
+    }
+
     #[tokio::test]
-    #[expect(clippy::too_many_lines, reason = "one membership from start to end")]
-    async fn memberships_are_bought_managed_and_ended_through_stripe() -> TestResult {
+    #[expect(clippy::too_many_lines, reason = "one course from offer to refund")]
+    async fn courses_are_bought_through_stripe_and_refunded() -> TestResult {
         let (site, fake) = site_with_stripe().await?;
+        // The price is shown to all, the form to buy to those logged in.
+        let reply = site.get("/lessons/slow-set?lang=en", None).await?;
+        assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Course: 89 €</h3><p>Buy the Slow Set course once and it's yours for good: all its classes, and the exercises with them. The first classes are free to try.</p></section>"#), "{}", reply.body);
+        let reply = site.get("/lessons?lang=fi", None).await?;
+        assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
+        // The Fast Set has no price: it isn't on sale.
+        let reply = site.get("/lessons/fast-set?lang=en", None).await?;
+        assert!(!reply.body.contains("course-offer"));
+
         let session = site.register("ann@example.fi").await?;
         let user = site
             .members
@@ -6159,43 +6280,46 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-
-        let reply = site.get("/account?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains(
-            r#"<button type="submit" name="plan" value="monthly">Liity: 25 € kuukaudessa</button>"#
-        ));
-        assert!(reply.body.contains(
-            r#"<button type="submit" name="plan" value="yearly">Liity: 250 € vuodessa</button>"#
-        ));
+        let reply = site
+            .get("/lessons/slow-set?lang=fi", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/lessons/slow-set/buy?lang=fi"><label class="checkbox"><input type="checkbox" name="withdrawal" value="yes" required> <span>Haluan kurssin avautuvan heti ja ymmärrän, että menetän silloin peruuttamisoikeuteni.</span></label><button type="submit">Osta: 89 €</button></form>"#), "{}", reply.body);
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"This class is for members. <a href="/account?lang=en#membership">Become a member</a>."#));
+        assert!(reply.body.contains(r#"This class is part of the <a href="/lessons/slow-set?lang=en#buy">Slow Set</a> course."#));
+
+        // Without the right of withdrawal given up, nothing is bought.
+        let reply = site
+            .post("/lessons/slow-set/buy?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
+        assert_eq!(fake.count("POST /v1/checkout/sessions "), 0);
+        // Nor a course not on sale.
+        let reply = site
+            .post(
+                "/lessons/fast-set/buy?lang=en",
+                Some(&session),
+                "withdrawal=yes",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/fast-set?lang=en");
 
         let reply = site
             .post(
-                "/membership/checkout?lang=en",
+                "/lessons/slow-set/buy?lang=en",
                 Some(&session),
-                "plan=monthly&withdrawal=yes",
+                "withdrawal=yes",
             )
             .await?;
         assert_eq!(reply.status, StatusCode::SEE_OTHER);
         assert_eq!(reply.location(), "https://checkout.stripe.test/pay");
-        let checkout = fake
-            .requests()
-            .into_iter()
-            .find(|request| request.starts_with("POST /v1/checkout/sessions "))
-            .ok_or("no checkout")?;
         let requests = fake.requests();
         let customer = requests
             .iter()
             .find(|request| request.starts_with("POST /v1/customers "))
             .ok_or("no customer made")?;
         assert!(customer.contains("email=ann%40example.fi"), "{customer}");
-        assert!(
-            customer.contains(&format!("metadata%5Buser_id%5D={}", user.id)),
-            "{customer}"
-        );
         // A checkout page left open in another tab can't be paid any more.
         let expired = requests
             .iter()
@@ -6204,39 +6328,40 @@ mod tests {
             .iter()
             .position(|request| request.starts_with("POST /v1/checkout/sessions "));
         assert!(expired.is_some() && expired < made, "{requests:?}");
+        let checkout = made
+            .and_then(|made| requests.get(made))
+            .ok_or("no checkout")?;
         for part in [
-            "mode=subscription",
-            "line_items%5B0%5D%5Bprice%5D=price_month",
+            "mode=payment",
+            "line_items%5B0%5D%5Bprice%5D=price_slow",
             "customer=cus_1",
-            &format!("subscription_data%5Bmetadata%5D%5Buser_id%5D={}", user.id),
-            "success_url=https%3A%2F%2Fexample.test%2Fmembership%2Fwelcome%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D%26lang%3Den",
+            &format!("metadata%5Buser_id%5D={}", user.id),
+            "metadata%5Bset%5D=slow-set",
+            "invoice_creation%5Benabled%5D=true",
+            "success_url=https%3A%2F%2Fexample.test%2Flessons%2Fslow-set%2Fwelcome%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D%26lang%3Den",
+            "cancel_url=https%3A%2F%2Fexample.test%2Flessons%2Fslow-set%3Flang%3Den",
             "locale=en",
             "allow_promotion_codes=true",
         ] {
             assert!(checkout.contains(part), "{part} not in {checkout}");
         }
 
-        // Stripe failing to give the subscription bought still welcomes,
-        // the payment being processed.
-        let reply = site
-            .get(
-                "/membership/welcome?session=cs_test_2&lang=en",
-                Some(&session),
-            )
-            .await?;
+        // Back unpaid yet, e.g. a delayed payment: it's being processed.
+        fake.set_checkout("cs_test_1", "cus_1", user.id, "slow-set", "unpaid");
+        let welcome = "/lessons/slow-set/welcome?session=cs_test_1&lang=en";
+        let reply = site.get(welcome, Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-        assert!(!reply.body.contains("Your membership is active"));
-
-        // Back from paying, the membership starts without waiting for Stripe's webhook.
-        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
-        fake.set_subscription(user.id, "active", period_end);
-        let reply = site
-            .get(
-                "/membership/welcome?session=cs_test_1&lang=en",
-                Some(&session),
-            )
-            .await?;
-        assert!(reply.body.contains("Your membership is active. Welcome!"));
+        assert!(reply.body.contains("Your payment is being processed."));
+        // Paid, the course opens without waiting for Stripe's webhook.
+        fake.set_checkout("cs_test_1", "cus_1", user.id, "slow-set", "paid");
+        let reply = site.get(welcome, Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains("The Slow Set course is yours. Welcome!"),
+            "{}",
+            reply.body
+        );
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
@@ -6245,93 +6370,183 @@ mod tests {
                 .body
                 .contains("opens when you have passed the one before it")
         );
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("Manage membership and payments"));
-        assert!(!reply.body.contains("Join for"));
-
         let reply = site
-            .post("/membership/manage?lang=en", Some(&session), "")
+            .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
-        assert_eq!(reply.location(), "https://billing.stripe.test/portal");
-        assert!(
-            fake.requests()
-                .iter()
-                .any(|request| request.starts_with("POST /v1/billing_portal/sessions customer=cus_1&return_url=https%3A%2F%2Fexample.test%2Faccount%3Flang%3Den"))
-        );
-
-        // Canceling in the portal reaches the site by a webhook.
-        fake.set_subscription(user.id, "canceled", period_end);
-        let payload =
-            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_1"}}}"#;
-        let now = Utc::now().timestamp();
-        let wrong = stripe::sign("whsec_other", payload.as_bytes(), now);
-        assert_eq!(
-            webhook(&site, payload, &wrong).await?,
-            StatusCode::BAD_REQUEST
-        );
-        assert!(
-            site.members
-                .accounts
-                .user_by_id(user.id)
-                .await?
-                .ok_or("gone")?
-                .is_member(Utc::now())
-        );
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), now);
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        assert!(
-            !site
-                .members
-                .accounts
-                .user_by_id(user.id)
-                .await?
-                .ok_or("gone")?
-                .is_member(Utc::now() + accounts::MEMBERSHIP_GRACE)
-        );
-        // Ended at once: the lessons stay open for the grace day, but the
-        // account page says it ended and offers joining again.
+        assert_eq!(reply.status, StatusCode::OK);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("course-offer"));
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply.body.contains("Your membership ended on"),
+            reply.body.contains("Slow Set: bought on 20"),
             "{}",
             reply.body
         );
-        assert!(reply.body.contains("Join for 25 €"));
+        // Buying it again isn't offered.
         let reply = site
             .post(
-                "/membership/checkout?lang=en",
+                "/lessons/slow-set/buy?lang=en",
                 Some(&session),
-                "plan=yearly&withdrawal=yes",
+                "withdrawal=yes",
             )
             .await?;
-        assert_ne!(
-            reply.location(),
-            "/account?lang=en",
-            "joining again is let through"
+        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
+        assert_eq!(fake.count("POST /v1/checkout/sessions "), 1);
+
+        // The buyer gets a confirmation, once, though the webhook comes too.
+        let paid = fake.checkout("cs_test_1").ok_or("no checkout")?;
+        let wrong = stripe::sign("whsec_other", b"{}", Utc::now().timestamp());
+        assert_eq!(webhook(&site, "{}", &wrong).await?, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            signed_webhook(&site, "checkout.session.completed", &paid).await?,
+            StatusCode::OK
         );
+        let emails = emails_to(&site, "ann@example.fi").await;
+        let confirmations: Vec<&String> = emails
+            .iter()
+            .filter(|raw| raw.contains("Subject: Your course at example.test: Slow Set"))
+            .collect();
+        assert_eq!(confirmations.len(), 1, "{emails:?}");
+        assert!(confirmations[0].contains("lose your right of withdrawal"));
+        assert!(confirmations[0].contains("https://example.test/lessons/slow-set?lang=en"));
+        assert_eq!(site.members.accounts.purchases(user.id).await?.len(), 1);
+
+        // A partial refund keeps the course; a full one takes it back.
+        let partial = serde_json::json!({ "refunded": false, "payment_intent": "pi_cs_test_1" });
+        assert_eq!(
+            signed_webhook(&site, "charge.refunded", &partial).await?,
+            StatusCode::OK
+        );
+        assert_eq!(site.members.accounts.courses(user.id).await?.len(), 1);
+        let full = serde_json::json!({ "refunded": true, "payment_intent": "pi_cs_test_1" });
+        assert_eq!(
+            signed_webhook(&site, "charge.refunded", &full).await?,
+            StatusCode::OK
+        );
+        assert_eq!(site.members.accounts.courses(user.id).await?.len(), 0);
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains("Slow Set: bought on 20"));
+        assert!(reply.body.contains(", refunded."));
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("course-offer"));
 
         // Deleting the account deletes the Stripe customer too.
         site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
             .await?;
-        assert!(
-            fake.requests()
-                .iter()
-                .any(|request| request.starts_with("DELETE /v1/customers/cus_1"))
-        );
+        assert_eq!(fake.count("DELETE /v1/customers/cus_1"), 1);
         Ok(())
     }
 
     #[tokio::test]
-    async fn stripe_failures_are_told_and_webhooks_retried() -> TestResult {
+    async fn a_payment_to_refund_is_told_to_the_admin() -> TestResult {
+        let (site, fake) = site_with_stripe().await?;
+        let session = site.register("ann@example.fi").await?;
+        site.post(
+            "/lessons/slow-set/buy?lang=en",
+            Some(&session),
+            "withdrawal=yes",
+        )
+        .await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        // Paid in two tabs after all: the second is to refund.
+        for id in ["cs_a", "cs_b"] {
+            fake.set_checkout(id, "cus_1", user.id, "slow-set", "paid");
+            let paid = fake.checkout(id).ok_or("no checkout")?;
+            assert_eq!(
+                signed_webhook(&site, "checkout.session.completed", &paid).await?,
+                StatusCode::OK
+            );
+        }
+        // Paid by a customer of no account, e.g. one deleted while paying.
+        fake.set_checkout("cs_c", "cus_nobody", user.id, "slow-set", "paid");
+        let paid = fake.checkout("cs_c").ok_or("no checkout")?;
+        assert_eq!(
+            signed_webhook(&site, "checkout.session.completed", &paid).await?,
+            StatusCode::OK
+        );
+        let notes = emails_to(&site, "admin@example.test").await;
+        assert!(
+            notes.iter().any(|raw| raw.contains("a course to refund")
+                && raw.contains("cs_b")
+                && raw.contains("they owned it already")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|raw| raw.contains("a course paid by no account") && raw.contains("cs_c")),
+            "{notes:?}"
+        );
+        let confirmations = emails_to(&site, "ann@example.fi")
+            .await
+            .into_iter()
+            .filter(|raw| raw.contains("Your course at"))
+            .count();
+        assert_eq!(confirmations, 1);
+        assert_eq!(site.members.accounts.purchases(user.id).await?.len(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn guests_arent_sold_the_courses_they_have() -> TestResult {
+        let fake = Arc::new(FakeStripe::default());
+        let api_url = serve_fake_stripe(&fake).await?;
+        let stripe = Stripe::connect(stripe_settings(api_url, "price_slow")).await?;
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, Some(stripe)).await?).map_err(|_| "shared")?;
+        members.guests = read_addresses("ann@example.fi\n")?;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        let site = Site {
+            app,
+            members,
+            outbox,
+        };
+        let session = site.register("ann@example.fi").await?;
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("course-offer"));
+        let reply = site
+            .post(
+                "/lessons/slow-set/buy?lang=en",
+                Some(&session),
+                "withdrawal=yes",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
+        assert_eq!(fake.count("POST /v1/checkout/sessions "), 0);
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains("You are a guest"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stripe_failures_are_told() -> TestResult {
         let (site, fake) = site_with_stripe().await?;
         let session = site.register("ann@example.fi").await?;
         fake.failing
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let reply = site
             .post(
-                "/membership/checkout?lang=en",
+                "/lessons/slow-set/buy?lang=en",
                 Some(&session),
-                "plan=yearly&withdrawal=yes",
+                "withdrawal=yes",
             )
             .await?;
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -6340,38 +6555,32 @@ mod tests {
                 .body
                 .contains("The payment service can't be reached right now.")
         );
-
-        // Stripe tries a webhook again later when the site answers with an error.
-        let payload =
-            r#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_1"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        // Back from the checkout, the payment is being processed; the
+        // webhook still records it.
+        let reply = site
+            .get(
+                "/lessons/slow-set/welcome?session=cs_x&lang=en",
+                Some(&session),
+            )
+            .await?;
+        assert!(reply.body.contains("Your payment is being processed."));
+        let ignored = serde_json::json!({ "id": "in_1" });
         assert_eq!(
-            webhook(&site, payload, &signature).await?,
-            StatusCode::INTERNAL_SERVER_ERROR
+            signed_webhook(&site, "invoice.paid", &ignored).await?,
+            StatusCode::OK
         );
-        let ignored = r#"{"type":"invoice.paid","data":{"object":{"id":"in_1"}}}"#;
-        let signature = stripe::sign("whsec_test", ignored.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, ignored, &signature).await?, StatusCode::OK);
 
-        // Deleting an account waits for Stripe, saying so.
+        // Deleting an account with a Stripe customer waits for Stripe, saying so.
         let accounts = &site.members.accounts;
         let user = accounts
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        let ended = Utc::now() - Duration::days(1);
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(ended), ended)
-            .await?;
+        accounts.set_stripe_customer(user.id, "cus_1").await?;
         let reply = site
             .post("/account/delete?lang=en", Some(&session), "confirm=yes")
             .await?;
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(
-            reply
-                .body
-                .contains("The payment service can't be reached right now.")
-        );
         assert!(accounts.user_by_id(user.id).await?.is_some());
         Ok(())
     }
@@ -6438,22 +6647,15 @@ mod tests {
         ] {
             sessions.push(site.register(email).await?);
             let user = accounts.user_by_email(email).await?.ok_or("no user")?;
-            // Paid once, its customer since deleted in Stripe's dashboard.
-            let until = Utc::now() - Duration::days(1);
-            accounts
-                .record_subscription(user.id, customer, "sub_old", Some(until), until)
-                .await?;
+            // A customer since deleted in Stripe's dashboard.
+            accounts.set_stripe_customer(user.id, customer).await?;
         }
         let reply = site
             .post("/account/delete?lang=en", Some(&sessions[0]), "confirm=yes")
             .await?;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         assert!(accounts.user_by_email("ann@example.fi").await?.is_none());
-        assert!(
-            fake.requests()
-                .iter()
-                .any(|request| request.starts_with("DELETE /v1/customers/cus_gone"))
-        );
+        assert_eq!(fake.count("DELETE /v1/customers/cus_gone "), 1);
 
         // The sweep of unused accounts deletes such an account too.
         let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
@@ -6462,11 +6664,7 @@ mod tests {
             .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
             .await?;
         assert!(accounts.user_by_email("bob@example.fi").await?.is_none());
-        assert!(
-            fake.requests()
-                .iter()
-                .any(|request| request.starts_with("DELETE /v1/customers/cus_gone_too"))
-        );
+        assert_eq!(fake.count("DELETE /v1/customers/cus_gone_too"), 1);
         Ok(())
     }
 
@@ -6475,21 +6673,8 @@ mod tests {
         let fake = Arc::new(FakeStripe::default());
         fake.rate_limited
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let api = Router::new()
-            .fallback(fake_stripe_api)
-            .with_state(fake.clone());
-        tokio::spawn(async move { axum::serve(listener, api).await });
-        let stripe = Stripe::connect(stripe::Settings {
-            api_url: format!("http://{address}"),
-            secret_key: "sk_test".to_string(),
-            webhook_secret: "whsec_test".to_string(),
-            monthly_price: "price_month".to_string(),
-            yearly_price: "price_year".to_string(),
-            automatic_tax: false,
-        })
-        .await?;
+        let api_url = serve_fake_stripe(&fake).await?;
+        let stripe = Stripe::connect(stripe_settings(api_url, "price_slow")).await?;
         assert_eq!(stripe.prices(), None);
         Ok(())
     }
@@ -6498,14 +6683,16 @@ mod tests {
     async fn the_site_starts_while_stripe_cant_be_reached() -> TestResult {
         let (site, fake) = site_with_stripe_failing(true).await?;
         let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(!reply.body.contains("Join for"), "{}", reply.body);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("Buy for"), "{}", reply.body);
         assert!(reply.body.contains(r#"<p class="error" role="alert">"#));
         let reply = site
             .post(
-                "/membership/checkout?lang=en",
+                "/lessons/slow-set/buy?lang=en",
                 Some(&session),
-                "plan=monthly&withdrawal=yes",
+                "withdrawal=yes",
             )
             .await?;
         assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -6514,123 +6701,65 @@ mod tests {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let stripe = site.members.stripe.as_ref().ok_or("no Stripe")?;
         stripe.fetch_prices().await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("Join for 25 €"), "{}", reply.body);
+        let reply = site
+            .get("/lessons/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains("Buy for 89 €"), "{}", reply.body);
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_price_unknown_or_not_in_euros_stops_the_start() -> TestResult {
+    async fn a_price_unknown_recurring_or_not_in_euros_stops_the_start() -> TestResult {
         let fake = Arc::new(FakeStripe::default());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let api = Router::new()
-            .fallback(fake_stripe_api)
-            .with_state(fake.clone());
-        tokio::spawn(async move { axum::serve(listener, api).await });
+        let api_url = serve_fake_stripe(&fake).await?;
         for (price, said) in [
             ("price_mistyped", "price_mistyped"),
             ("price_dollars", "should be in euros, not usd"),
+            ("price_month", "should be a one-time price"),
         ] {
-            let connected = Stripe::connect(stripe::Settings {
-                api_url: format!("http://{address}"),
-                secret_key: "sk_test".to_string(),
-                webhook_secret: "whsec_test".to_string(),
-                monthly_price: price.to_string(),
-                yearly_price: "price_year".to_string(),
-                automatic_tax: false,
-            })
-            .await;
+            let connected = Stripe::connect(stripe_settings(api_url.clone(), price)).await;
             let error = connected.err().ok_or("connected")?;
             assert!(error.contains(said), "{error}");
         }
         Ok(())
     }
 
-    #[tokio::test]
-    async fn a_member_has_one_subscription_at_a_time() -> TestResult {
-        let (site, fake) = site_with_stripe().await?;
-        let session = site.register("ann@example.fi").await?;
-        let accounts = &site.members.accounts;
-        let user = accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        let join = "plan=monthly&withdrawal=yes";
-        site.post("/membership/checkout?lang=en", Some(&session), join)
-            .await?;
-
-        // Paid in one tab, the site not told yet: joining again in another
-        // records that subscription instead of selling a second.
-        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
-        fake.set_subscription(user.id, "active", period_end);
-        let checkouts = |fake: &FakeStripe| {
-            fake.requests()
-                .iter()
-                .filter(|request| request.starts_with("POST /v1/checkout/sessions "))
-                .count()
-        };
-        assert_eq!(checkouts(&fake), 1);
-        let reply = site
-            .post("/membership/checkout?lang=en", Some(&session), join)
-            .await?;
-        assert_eq!(reply.location(), "/account?lang=en");
-        assert_eq!(checkouts(&fake), 1);
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Membership paid until"),
-            "{}",
-            reply.body
+    #[test]
+    fn course_prices_are_for_the_forms() -> TestResult {
+        let course = Course::load(Path::new("tests/lessons"))?;
+        assert_eq!(
+            course_prices("slow-set=price_1", &course)?,
+            [("slow-set".to_string(), "price_1".to_string())]
         );
-
-        // With two subscriptions after all, the one paid further is the
-        // membership, whichever is told about.
-        let year_end = period_end + 335 * 24 * 3600;
-        fake.set_other(user.id, "active", year_end);
-        let payload =
-            r#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_1"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert!(user.is_paid(Utc::now() + Duration::days(300)));
-
-        // The one ending keeps the membership on the other.
-        fake.set_other(user.id, "active", period_end);
-        fake.set_subscription(user.id, "canceled", period_end);
-        let payload =
-            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_1"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert!(user.is_member(Utc::now()));
-        fake.set_other(user.id, "canceled", period_end);
-        let payload =
-            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_2"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
+        let practices = course_prices("practices=price_1", &course)
+            .err()
+            .ok_or("accepted")?;
+        assert!(practices.contains("come with any course"), "{practices}");
+        let unknown = course_prices("slow=price_1", &course)
+            .err()
+            .ok_or("accepted")?;
+        assert!(unknown.contains("no set \"slow\""), "{unknown}");
         Ok(())
     }
 
     #[tokio::test]
-    async fn joins_at_the_same_moment_go_one_at_a_time() -> TestResult {
+    async fn buys_at_the_same_moment_go_one_at_a_time() -> TestResult {
         let (site, fake) = site_with_stripe().await?;
         let session = site.register("ann@example.fi").await?;
-        let join = |plan: &'static str| {
+        let buy = || {
             let (site, session) = (&site, &session);
             async move {
                 site.post(
-                    "/membership/checkout?lang=en",
+                    "/lessons/slow-set/buy?lang=en",
                     Some(session),
-                    &format!("plan={plan}&withdrawal=yes"),
+                    "withdrawal=yes",
                 )
                 .await
             }
         };
-        let (monthly, yearly) = tokio::join!(join("monthly"), join("yearly"));
-        assert_eq!(monthly?.status, StatusCode::SEE_OTHER);
-        assert_eq!(yearly?.status, StatusCode::SEE_OTHER);
+        let (first, second) = tokio::join!(buy(), buy());
+        assert_eq!(first?.status, StatusCode::SEE_OTHER);
+        assert_eq!(second?.status, StatusCode::SEE_OTHER);
         // The second looks for open checkout pages only after the first
         // made its own, so that it can close it.
         let requests = fake.requests();
@@ -6642,7 +6771,7 @@ mod tests {
                 .map(|(index, _)| index)
                 .collect()
         };
-        let looked = at("GET /v1/checkout/sessions ");
+        let looked = at("GET /v1/checkout/sessions ?");
         let made = at("POST /v1/checkout/sessions ");
         assert_eq!((looked.len(), made.len()), (2, 2), "{requests:?}");
         assert!(made[0] < looked[1], "{requests:?}");
@@ -6653,7 +6782,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn joining_again_replaces_a_stripe_customer_since_deleted() -> TestResult {
+    async fn buying_replaces_a_stripe_customer_since_deleted() -> TestResult {
         let (site, fake) = site_with_stripe().await?;
         let session = site.register("ann@example.fi").await?;
         let accounts = &site.members.accounts;
@@ -6661,267 +6790,25 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        let ended = Utc::now() - Duration::days(1);
-        accounts
-            .record_subscription(user.id, "cus_gone", "sub_old", Some(ended), ended)
-            .await?;
+        accounts.set_stripe_customer(user.id, "cus_1").await?;
+        fake.customer_deleted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         let reply = site
             .post(
-                "/membership/checkout?lang=en",
+                "/lessons/slow-set/buy?lang=en",
                 Some(&session),
-                "plan=monthly&withdrawal=yes",
+                "withdrawal=yes",
             )
             .await?;
         assert_eq!(reply.location(), "https://checkout.stripe.test/pay");
         let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert_eq!(user.stripe_customer_id.as_deref(), Some("cus_1"));
-        assert!(
-            fake.requests()
-                .iter()
-                .any(|request| request.starts_with("POST /v1/checkout/sessions ")
-                    && request.contains("customer=cus_1"))
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn deleting_a_stripe_customers_account_waits_for_stripe_unless_unused() -> TestResult {
-        let site = site(false).await?;
-        let notes = |site: &Site| {
-            let outbox = site.outbox.clone();
-            async move {
-                outbox
-                    .messages()
-                    .await
-                    .into_iter()
-                    .filter(|(envelope, _)| {
-                        envelope
-                            .to()
-                            .iter()
-                            .any(|to| to.to_string() == "admin@example.test")
-                    })
-                    .map(|(_, raw)| raw.replace("=\r\n", ""))
-                    .collect::<Vec<_>>()
-            }
-        };
-        let accounts = &site.members.accounts;
-        let user = |email: &'static str| async move {
-            let user = accounts.user_by_email(email).await?;
-            user.ok_or_else(|| Box::<dyn std::error::Error>::from("no user"))
-        };
-
-        // Still paying: without Stripe, the payments couldn't be ended, so
-        // the account waits, and the admin is told.
-        let session = site.register("ann@example.fi").await?;
-        let ann = user("ann@example.fi").await?;
-        let until = Utc::now() + Duration::days(20);
-        accounts
-            .record_subscription(ann.id, "cus_1", "sub_1", Some(until), Utc::now())
-            .await?;
-        let reply = site
-            .post("/account/delete?lang=en", Some(&session), "confirm=yes")
-            .await?;
-        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(accounts.user_by_id(ann.id).await?.is_some());
-        let sent = notes(&site).await;
-        assert_eq!(sent.len(), 1);
-        assert!(
-            sent[0].contains("Cancel it and delete the customer cus_1"),
-            "{}",
-            sent[0]
-        );
-        // Asked again, the note isn't sent again the same day.
-        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
-            .await?;
-        assert_eq!(notes(&site).await.len(), 1);
-
-        // In the grace days, Stripe may still be retrying: it waits too.
-        let session = site.register("bob@example.fi").await?;
-        let bob = user("bob@example.fi").await?;
-        let just_ended = Utc::now() - Duration::hours(1);
-        accounts
-            .record_subscription(bob.id, "cus_2", "sub_2", Some(just_ended), just_ended)
-            .await?;
-        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
-            .await?;
-        assert!(accounts.user_by_id(bob.id).await?.is_some());
-        assert_eq!(notes(&site).await.len(), 2);
-
-        // Ended: the account goes, its customer left to delete by hand.
-        let ended = Utc::now() - Duration::days(2);
-        accounts
-            .record_subscription(bob.id, "cus_2", "sub_2", Some(ended), ended)
-            .await?;
-        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
-            .await?;
-        assert!(accounts.user_by_id(bob.id).await?.is_none());
-        let sent = notes(&site).await;
-        assert_eq!(sent.len(), 3);
-        assert!(
-            sent[2].contains("its Stripe customer cus_2 is left"),
-            "{}",
-            sent[2]
-        );
-
-        // Unused, the sweep deletes it too, with the same note.
-        site.register("carl@example.fi").await?;
-        let carl = user("carl@example.fi").await?;
-        accounts
-            .record_subscription(carl.id, "cus_3", "sub_3", Some(ended), ended)
-            .await?;
-        let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
-        site.members.sweep_inactive(later).await?;
-        site.members
-            .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
-            .await?;
-        assert!(accounts.user_by_id(carl.id).await?.is_none());
-        // Ann's too, her paid time long over.
-        let sent = notes(&site).await;
-        assert_eq!(sent.len(), 5);
-        assert!(
-            sent[3..]
-                .iter()
-                .any(|note| note.contains("unused account") && note.contains("cus_3 is left")),
-            "{sent:?}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn subscriptions_go_to_their_customers_account_not_a_user_id() -> TestResult {
-        let (site, fake) = site_with_stripe().await?;
-        site.register("ann@example.fi").await?;
-        let user = site
-            .members
-            .accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        // Ann has no customer cus_1: a subscription naming her id, as a
-        // deleted account's with the same id would, gives her nothing.
-        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
-        fake.set_subscription(user.id, "active", period_end);
-        let payload =
-            r#"{"type":"customer.subscription.updated","data":{"object":{"id":"sub_1"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        let user = site
-            .members
-            .accounts
-            .user_by_id(user.id)
-            .await?
-            .ok_or("no user")?;
-        assert!(!user.is_member(Utc::now()));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn turning_back_from_the_checkout_isnt_an_ended_membership() -> TestResult {
-        let (site, _fake) = site_with_stripe().await?;
-        let session = site.register("ann@example.fi").await?;
-        site.post(
-            "/membership/checkout?lang=en",
-            Some(&session),
-            "plan=monthly&withdrawal=yes",
-        )
-        .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("No membership yet"), "{}", reply.body);
-        assert!(!reply.body.contains("Manage membership and payments"));
-
-        // Once paid and ended, the portal stays at hand for the receipts,
-        // beside joining again.
-        let user = site
-            .members
-            .accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        let ended = Utc::now() - Duration::days(3);
-        site.members
-            .accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(ended), ended)
-            .await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains("Your membership ended on"),
-            "{}",
-            reply.body
-        );
-        assert!(reply.body.contains("Manage membership and payments"));
-        assert!(reply.body.contains("Join for 25 €"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_deleted_customers_ended_subscription_is_answered() -> TestResult {
-        let (site, fake) = site_with_stripe().await?;
-        let session = site.register("ann@example.fi").await?;
-        let accounts = &site.members.accounts;
-        let user = accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        let period_end = Utc::now().timestamp() + 30 * 24 * 3600;
-        let until = chrono::DateTime::from_timestamp(period_end, 0).ok_or("time")?;
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(until), Utc::now())
-            .await?;
-        fake.set_subscription(user.id, "canceled", period_end);
-        fake.customer_deleted
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let payload =
-            r#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_1"}}}"#;
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert!(!user.is_member(Utc::now() + accounts::MEMBERSHIP_GRACE));
-
-        // Managing it forgets the customer, instead of failing for good.
-        let reply = site
-            .post("/membership/manage?lang=en", Some(&session), "")
-            .await?;
-        assert_eq!(reply.location(), "/account?lang=en");
-        let user = accounts.user_by_id(user.id).await?.ok_or("no user")?;
-        assert_eq!(user.stripe_customer_id, None);
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(!reply.body.contains("Manage membership and payments"));
-        accounts
-            .record_subscription(user.id, "cus_1", "sub_1", Some(until), Utc::now())
-            .await?;
-
-        // Nor once the account is gone.
-        site.post("/account/delete?lang=en", Some(&session), "confirm=yes")
-            .await?;
-        assert!(accounts.user_by_id(user.id).await?.is_none());
-        assert_eq!(webhook(&site, payload, &signature).await?, StatusCode::OK);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn joining_needs_the_right_of_withdrawal_given_up() -> TestResult {
-        let (site, fake) = site_with_stripe().await?;
-        let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(
-            reply
-                .body
-                .contains(r#"<input type="checkbox" name="withdrawal" value="yes" required>"#)
-        );
-        let reply = site
-            .post(
-                "/membership/checkout?lang=en",
-                Some(&session),
-                "plan=monthly",
-            )
-            .await?;
-        assert_eq!(reply.location(), "/account?lang=en");
-        assert!(
-            !fake
-                .requests()
-                .iter()
-                .any(|request| request.starts_with("POST /v1/checkout/sessions"))
-        );
+        assert_eq!(user.stripe_customer_id.as_deref(), Some("cus_2"));
+        let requests = fake.requests();
+        let checkout = requests
+            .iter()
+            .find(|request| request.starts_with("POST /v1/checkout/sessions "))
+            .ok_or("no checkout")?;
+        assert!(checkout.contains("customer=cus_2"), "{checkout}");
         Ok(())
     }
 }

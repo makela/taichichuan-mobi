@@ -16,8 +16,8 @@
 #       stripe = {
 #         secretKeyFile = "/var/lib/secrets/taichichuan-mobi/stripe-secret-key";
 #         webhookSecretFile = "/var/lib/secrets/taichichuan-mobi/stripe-webhook-secret";
-#         monthlyPrice = "price_...";
-#         yearlyPrice = "price_...";
+#         # Each form's course, by its slug in the content's course.toml.
+#         coursePrices = { slow-set = "price_..."; };
 #       };
 #       # Friends with every lesson open, free; with preview, only they can
 #       # register, before the launch.
@@ -122,7 +122,7 @@ let
           description = ''
             File with the email addresses of those helping to develop the
             school, one per line (# starts a comment). Their accounts have
-            the development tools: a free membership by a button, starting a
+            the development tools: owning a course by a button, starting a
             form at any lesson, passing quizzes by a button, skipping and
             waiting out pauses. Only their own progress changes. Read when
             the service starts: restart it after a change.
@@ -203,22 +203,33 @@ let
             type = lib.types.nullOr lib.types.str;
             default = null;
             example = "/var/lib/secrets/taichichuan-mobi/stripe-secret-key";
-            description = "File with the Stripe secret key (sk_live_...), or null for no payments: memberships can't then be bought.";
+            description = "File with the Stripe secret key (sk_live_...), or null for no payments: courses can't then be bought.";
           };
           webhookSecretFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
             description = "File with the signing secret (whsec_...) of the Stripe webhook endpoint at <siteUrl>/stripe/webhook.";
           };
+          coursePrices = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+            example = {
+              slow-set = "price_...";
+            };
+            description = "The ID of each course's one-time price in Stripe (price_...), by the slug of its form in the content's course.toml. A form without a price isn't on sale; the practices come with any course.";
+          };
+          # Kept only to tell that they are gone.
           monthlyPrice = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "ID of the membership's monthly price in Stripe (price_...).";
+            visible = false;
+            description = "Removed: the membership is gone, see coursePrices.";
           };
           yearlyPrice = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "ID of the membership's yearly price in Stripe (price_...).";
+            visible = false;
+            description = "Removed: the membership is gone, see coursePrices.";
           };
           automaticTax = lib.mkOption {
             type = lib.types.bool;
@@ -290,8 +301,9 @@ let
       // lib.optionalAttrs stripe {
         STRIPE_SECRET_KEY_FILE = "%d/stripe-secret-key";
         STRIPE_WEBHOOK_SECRET_FILE = "%d/stripe-webhook-secret";
-        STRIPE_PRICE_MONTHLY = instance.stripe.monthlyPrice;
-        STRIPE_PRICE_YEARLY = instance.stripe.yearlyPrice;
+        STRIPE_COURSE_PRICES = lib.concatStringsSep " " (
+          lib.mapAttrsToList (set: price: "${set}=${price}") instance.stripe.coursePrices
+        );
         STRIPE_AUTOMATIC_TAX = if instance.stripe.automaticTax then "true" else "false";
       };
 
@@ -373,10 +385,12 @@ let
       {
         assertion =
           stripe.secretKeyFile == null
-          || (
-            stripe.webhookSecretFile != null && stripe.monthlyPrice != null && stripe.yearlyPrice != null
-          );
-        message = "${option}.stripe: a secretKeyFile needs webhookSecretFile, monthlyPrice and yearlyPrice.";
+          || (stripe.webhookSecretFile != null && stripe.coursePrices != { });
+        message = "${option}.stripe: a secretKeyFile needs webhookSecretFile and coursePrices.";
+      }
+      {
+        assertion = stripe.monthlyPrice == null && stripe.yearlyPrice == null;
+        message = "${option}.stripe: monthlyPrice and yearlyPrice are gone with the membership; set coursePrices, e.g. { slow-set = \"price_...\"; }, to one-time prices in Stripe.";
       }
       {
         assertion = instance.skipPausesFile == null || instance.contentDir != null;
