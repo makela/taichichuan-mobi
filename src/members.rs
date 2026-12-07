@@ -2437,9 +2437,6 @@ async fn course_page(
                 @if !intro.is_empty() {
                     div.lesson-text.course-intro { (PreEscaped(intro)) }
                 }
-                @if visit.user.is_none() {
-                    (needs_login(t, language))
-                }
                 (new_questions_note(t, members.course.sets(), progress.as_ref(), language))
                 // The practices are in the navigation.
                 ul.lessons {
@@ -4193,9 +4190,12 @@ mod tests {
         assert!(reply.body.contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
         assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains(r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#));
+        // The courses' list doesn't ask them to log in; a course's page does.
+        let login = r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#;
+        assert!(!reply.body.contains(login), "{}", reply.body);
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
+        assert!(reply.body.contains(login), "{}", reply.body);
         // Locked, until they log in
         assert!(reply.body.contains(&format!(
             r#"<ol class="lessons by-movement"><li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Preparation<span class="lesson-meta"> · Free</span></span></li><li class="locked"><span class="movement-numbers">2</span>"#
