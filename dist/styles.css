@@ -813,6 +813,12 @@ header.compact .logo svg {
   margin-bottom: 0.5rem;
 }
 
+/* A page's own heading under the links, as close to them as the text on
+   the pages without one */
+.masthead:has(.member-nav) + main > h2:first-child {
+  margin-top: 0.5rem;
+}
+
 .masthead .member-nav a:not([aria-current]) {
   opacity: 0.8;
 }
