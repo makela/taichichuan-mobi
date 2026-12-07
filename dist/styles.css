@@ -798,9 +798,10 @@ header.compact .logo svg {
   text-align: left;
 }
 
-/* The members' links, lined up with the heading below on the left */
+/* The members' links, lined up with the heading below on the left, a
+   little apart from it */
 .masthead .member-nav {
-  margin: 0 0 0 1rem;
+  margin: 0 0 0.5rem 1rem;
   padding: 0;
   text-align: left;
   opacity: 1;
