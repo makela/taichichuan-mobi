@@ -791,15 +791,10 @@ header.compact .site-tagline {
   display: block;
 }
 
-/* On the left, the quote's lines start on the left; the attribution stays
-   at the end of them. */
+/* On the left, the quote and its attribution start on the left. */
 .masthead .quote {
   margin-inline: 0.75rem 0;
   text-align: left;
-}
-
-.masthead .quote figcaption {
-  text-align: right;
 }
 
 /* The members' links, level with the logo and lined up with the text
