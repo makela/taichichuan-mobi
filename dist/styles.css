@@ -507,6 +507,15 @@ p.lesson-meta {
   color: #fca5a5;
 }
 
+/* The courses bought, on the account page: lined up with the paragraphs. */
+.courses {
+  margin-inline: 2.25rem;
+  padding-left: 0;
+  padding-bottom: 0.5rem;
+  list-style: none;
+  line-height: 1.5;
+}
+
 /* A form's course offer on its page, in the blue box of a quiz. */
 .course-offer {
   margin: 0.5rem 0 1.5rem;
