@@ -107,8 +107,9 @@
 //! right, offered in a random order. A question with an `order` instead has
 //! the member put things in order, choosing what comes in each place; the
 //! same thing may come in more than one. One with `answers` is answered with
-//! the names of two lessons or more before it, in any order, each chosen
-//! from a list of them and a few others before it: familiar movements.
+//! the names of lessons before it, in any order, each chosen from a list of
+//! its own with a few others before it: familiar movements. With one lesson,
+//! it is chosen among the others like `answer`, but only earlier ones.
 //!
 //! ```toml
 //! [[lesson]]
@@ -637,12 +638,13 @@ impl Question {
     }
 
     /// For a question answered with more than one thing, how many there
-    /// are: places in an order, or lessons in any order.
+    /// are: places in an order, or lessons in any order. One earlier
+    /// lesson is chosen like an answer of its own, among the others.
     pub fn places(&self) -> Option<usize> {
         match &self.answer {
             Answer::Order(order) => Some(order.len()),
-            Answer::Lessons { answers, .. } => Some(answers.len()),
-            Answer::Lesson(_) | Answer::Choices(_) => None,
+            Answer::Lessons { answers, .. } if answers.len() > 1 => Some(answers.len()),
+            Answer::Lessons { .. } | Answer::Lesson(_) | Answer::Choices(_) => None,
         }
     }
 
@@ -1028,8 +1030,8 @@ fn resolve_lessons(
     lessons: &[Lesson],
     position: usize,
 ) -> Result<(Vec<usize>, Vec<usize>), String> {
-    if answers.len() < 2 {
-        return Err(format!("lesson {key:?}: answers needs two lessons or more"));
+    if answers.is_empty() {
+        return Err(format!("lesson {key:?}: answers needs a lesson or more"));
     }
     let mut resolved: Vec<usize> = Vec::with_capacity(answers.len() + others.len());
     for slug in answers.iter().chain(others) {
@@ -3081,10 +3083,10 @@ mod tests {
                 form.clone(),
                 vec![(
                     "a",
-                    quiz_lesson("x", "[1]", "x").replace("answer = \"x\"", "answers = [\"x\"]"),
+                    quiz_lesson("x", "[1]", "x").replace("answer = \"x\"", "answers = []"),
                     x,
                 )],
-                "answers needs two lessons or more",
+                "answers needs a lesson or more",
             ),
             (
                 "others-alone",
@@ -3264,23 +3266,53 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn questions_with_answers_take_earlier_lessons_in_any_order() -> TestResult {
-        // b and g share a name; a asks, and e comes after it.
+    /// Lessons b, c, d, g and h, a asking with `answers`, and e after it:
+    /// b and g share a name.
+    fn familiar_lessons(answers: &str) -> String {
         let named = |slug: &str, movement: u8, name: &str| {
             form_lesson(slug, &format!("[{movement}]"), "")
                 .replace("en = \"E\"", &format!("en = \"{name}\""))
         };
-        let lessons = |answers: &str| {
-            named("b", 1, "E")
-                + &named("c", 2, "C")
-                + &named("d", 3, "D")
-                + &named("g", 4, "E")
-                + &named("h", 5, "H")
-                + &quiz_lesson("a", "[6]", "c")
-                    .replace("answer = \"c\"", &format!("answers = {answers}"))
-                + &named("e", 7, "Later")
-        };
+        named("b", 1, "E")
+            + &named("c", 2, "C")
+            + &named("d", 3, "D")
+            + &named("g", 4, "E")
+            + &named("h", 5, "H")
+            + &quiz_lesson("a", "[6]", "c")
+                .replace("answer = \"c\"", &format!("answers = {answers}"))
+            + &named("e", 7, "Later")
+    }
+
+    #[test]
+    fn a_question_with_one_answer_offers_earlier_lessons() -> TestResult {
+        let set_toml = set("s", "movements = 89");
+        let dirs = ["a", "b", "c", "d", "e", "g", "h"];
+        // One answer: chosen among the earlier lessons, without places.
+        let content = TempContent::new(
+            "quiz-answers-one",
+            &set_toml,
+            &[("s", &familiar_lessons("[\"c\"]"), &dirs)],
+        )?;
+        let course = Course::load(&content.0)?;
+        let set = &course.sets()[0];
+        let question = &set.lessons[5].questions[0];
+        assert_eq!(question.places(), None);
+        assert!(set.is_right(question, &["c"]));
+        assert!(!set.is_right(question, &["d"]));
+        let mut all: Vec<&str> = set
+            .choices(question, 5, |_| 0)
+            .iter()
+            .map(|choice| choice.value)
+            .collect();
+        all.sort_unstable();
+        assert_eq!(all, ["b", "c", "d", "h"]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn questions_with_answers_take_earlier_lessons_in_any_order() -> TestResult {
+        let lessons = familiar_lessons;
         let set_toml = set("s", "movements = 89");
         let dirs = ["a", "b", "c", "d", "e", "g", "h"];
         let content = TempContent::new(
