@@ -673,15 +673,28 @@ impl VideoGroup {
     }
 }
 
-/// The video of a movement at one place in the form.
+/// A movement at one place in the form, as its lesson shows it.
 #[derive(Debug, PartialEq)]
 pub struct PlaceVideo {
     pub movement: u8,
     /// The position in the set of the lesson that must be open for the
     /// place to count as reached; none for the lesson's first place.
     pub reached_with: Option<usize>,
-    /// The player, as HTML.
-    pub player: String,
+    pub shown: Shown,
+}
+
+/// How a lesson shows a place of its movement.
+#[derive(Debug, PartialEq)]
+pub enum Shown {
+    /// The lesson's own video of its first place: the player, as HTML.
+    Video(String),
+    /// A later place, by a link to the reiteration where the movement comes
+    /// next: its address, title and movements. Its page has the video.
+    Reiteration {
+        href: String,
+        title: String,
+        movements: Vec<u8>,
+    },
 }
 
 impl Lesson {
@@ -1626,9 +1639,9 @@ fn lesson_texts(
 }
 
 /// Adds the later places of the movement of each of a set's `lessons`
-/// teaching one at several places to the group of its first place: the
-/// video of the lesson where each next comes in the form, a reiteration,
-/// reached with it, and each such video once.
+/// teaching one at several places to the group of its first place: a link
+/// to the lesson where each next comes in the form, a reiteration with a
+/// video, reached with it, and each such lesson once.
 fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
     for index in 0..lessons.len() {
         let mut later: Vec<(u8, usize)> = Vec::new();
@@ -1646,37 +1659,27 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
             }
         }
         for (slot, language) in [Language::En, Language::Fi].into_iter().enumerate() {
-            let videos: Vec<PlaceVideo> = later
+            let places: Vec<PlaceVideo> = later
                 .iter()
                 .map(|&(movement, position)| {
                     let reiteration = &lessons[position];
-                    // The caption links back to the reiteration, to go on
-                    // with it from the lesson its link to the movement led to
-                    let href = format!(
-                        "/lessons/{set}/{}?lang={}",
-                        reiteration.slug,
-                        language.code()
-                    );
-                    let src = format!(
-                        "/lessons/{set}/{}/videos/video.mp4?lang={}",
-                        reiteration.slug,
-                        language.code()
-                    );
                     PlaceVideo {
                         movement,
                         reached_with: Some(position),
-                        player: linked_video_player(
-                            &src,
-                            reiteration.title(language),
-                            Some(&href),
-                            false,
-                            language,
-                        ),
+                        shown: Shown::Reiteration {
+                            href: format!(
+                                "/lessons/{set}/{}?lang={}",
+                                reiteration.slug,
+                                language.code()
+                            ),
+                            title: reiteration.title(language).to_string(),
+                            movements: reiteration.movements.clone(),
+                        },
                     }
                 })
                 .collect();
             if let Some(group) = lessons[index].video_groups[slot].first_mut() {
-                group.videos.extend(videos);
+                group.videos.extend(places);
             }
         }
     }
@@ -2114,7 +2117,7 @@ fn render_text(
                 let video = PlaceVideo {
                     movement,
                     reached_with: None,
-                    player: video_player(&src, &caption, false, language),
+                    shown: Shown::Video(video_player(&src, &caption, false, language)),
                 };
                 add_place_video(&mut out, &mut groups, video, names.is_empty());
             } else {
@@ -2234,17 +2237,6 @@ const ICON_PLAY: &str = r#"<svg viewBox="0 0 48 48" aria-hidden="true"><circle c
 /// A lesson's video player, with its caption and, under the first one, the
 /// notice on sharing.
 fn video_player(src: &str, caption: &str, first: bool, language: Language) -> String {
-    linked_video_player(src, caption, None, first, language)
-}
-
-/// As `video_player`, with the caption a link to `caption_href` if any.
-fn linked_video_player(
-    src: &str,
-    caption: &str,
-    caption_href: Option<&str>,
-    first: bool,
-    language: Language,
-) -> String {
     let t = crate::Translations::for_language(language);
     html! {
         figure.lesson-video {
@@ -2252,13 +2244,7 @@ fn linked_video_player(
                 (t.video_unsupported)
             }
             @if !caption.is_empty() {
-                figcaption {
-                    @if let Some(href) = caption_href {
-                        a href=(href) { (caption) }
-                    } @else {
-                        (caption)
-                    }
-                }
+                figcaption { (caption) }
             }
         }
         @if first {
@@ -3678,21 +3664,22 @@ mod tests {
             .iter()
             .map(|video| (video.movement, video.reached_with))
             .collect();
-        // Movements 3 and 5 are reached with the reiterations, whose videos
-        // are theirs, each once though s goes over 3 too
+        // Movements 3 and 5 are reached with the reiterations, each once
+        // though s goes over 3 too
         assert_eq!(places, [(1, None), (3, Some(2)), (5, Some(4))]);
         assert!(groups[0].notice);
         assert!(
-            groups[0].videos[1]
-                .player
-                .contains(r#"src="/lessons/form/r/videos/video.mp4?lang=en""#)
+            matches!(&groups[0].videos[0].shown, Shown::Video(player) if !player.contains("video-notice"))
         );
-        assert!(
-            groups[0].videos[2].player.contains(
-                r#"<figcaption><a href="/lessons/form/s?lang=en">A, C, A</a></figcaption>"#
-            )
+        // The later places are links to the reiterations, by their titles
+        assert_eq!(
+            groups[0].videos[2].shown,
+            Shown::Reiteration {
+                href: "/lessons/form/s?lang=en".to_string(),
+                title: "A, C, A".to_string(),
+                movements: vec![3, 4, 5],
+            }
         );
-        assert!(!groups[0].videos[0].player.contains("video-notice"));
         // In the text the group's marker, and other videos as they were
         let body: String = a
             .text(Language::En)

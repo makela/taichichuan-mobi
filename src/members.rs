@@ -24,7 +24,7 @@ use tower_http::services::ServeFile;
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
 use crate::lessons::{
     Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Question, Section, Set,
-    VideoGroup, day_start, render_markdown,
+    Shown, VideoGroup, day_start, render_markdown,
 };
 use crate::mail::{self, Encryption, Mailer};
 use crate::names::{self, Direction, Form as NameForm};
@@ -1816,15 +1816,18 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
     }
 }
 
-/// The videos of the places of a lesson's movements a visitor has reached,
-/// as [`Members::place_videos`] puts them on the page.
+/// The places of a lesson's movements a visitor has reached, as
+/// [`Members::place_videos`] puts them on the page.
 struct PlacedVideos<'a> {
-    /// For each of the lesson's groups of videos, the one shown first and
-    /// the earlier ones shown behind a toggle after it.
-    groups: Vec<(Option<&'a PlaceVideo>, Vec<&'a PlaceVideo>)>,
+    /// For each of the lesson's groups of videos, the places shown where it
+    /// is in the text: the lesson's own video, and later places that have
+    /// no section of their own.
+    groups: Vec<Vec<&'a PlaceVideo>>,
     /// For each shown section on how a movement starts after another, the
-    /// earlier places' videos shown at its end.
+    /// places of its movements shown at its end.
     in_starts: Vec<Vec<&'a PlaceVideo>>,
+    /// The section that has a group's own video and its notice on sharing.
+    notice_in: Option<usize>,
 }
 
 /// A section's HTML with the lesson's groups of videos of its movement's
@@ -1833,41 +1836,38 @@ fn with_videos(
     t: &Translations,
     lesson: &Lesson,
     body: &str,
-    placed: &[(Option<&PlaceVideo>, Vec<&PlaceVideo>)],
+    placed: &[Vec<&PlaceVideo>],
     language: Language,
 ) -> String {
     let mut body = body.to_string();
-    for (index, (group, (last, earlier))) in
-        lesson.video_groups(language).iter().zip(placed).enumerate()
-    {
+    for (index, (group, places)) in lesson.video_groups(language).iter().zip(placed).enumerate() {
         let marker = VideoGroup::marker(index);
         if !body.contains(&marker) {
             continue;
         }
-        let html = html! {
-            @if let Some(last) = last {
-                (PreEscaped(&last.player))
-                @if group.notice {
-                    p.video-notice { (t.video_notice) }
-                }
-            }
-            (earlier_videos(t, earlier))
-        };
+        let html = places_shown(t, places, group.notice);
         body = body.replace(&marker, &html.into_string());
     }
     body
 }
 
-/// Videos of earlier places of a movement, behind a toggle, open from the
-/// start: closing it is left to the member.
-fn earlier_videos(t: &Translations, videos: &[&PlaceVideo]) -> Markup {
+/// Places of a movement: the lesson's own video, with the notice on sharing
+/// if `notice`, or a line linking to the reiteration where it comes later
+/// in the form, which has the video.
+fn places_shown(t: &Translations, places: &[&PlaceVideo], notice: bool) -> Markup {
     html! {
-        @if !videos.is_empty() {
-            details.earlier-videos open {
-                summary { (t.earlier_videos) }
-                @for video in videos {
-                    (PreEscaped(&video.player))
-                }
+        @for place in places {
+            @match &place.shown {
+                Shown::Video(player) => {
+                    (PreEscaped(player))
+                    @if notice {
+                        p.video-notice { (t.video_notice) }
+                    }
+                },
+                Shown::Reiteration { href, title, movements } => p.form-place {
+                    (t.in_the_form) " "
+                    a href=(href) { (movements_text(t, movements)) ": " (title) }
+                },
             }
         }
     }
@@ -2131,10 +2131,10 @@ impl Members {
             @if !after.is_empty() {
                 p.lesson-after { (after_links(t, set, &after, language)) }
             }
-            @for (section, earlier) in starts.iter().zip(&placed.in_starts) {
+            @for (index, (section, places)) in starts.iter().zip(&placed.in_starts).enumerate() {
                 (PreEscaped(&section.heading))
                 (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
-                (earlier_videos(t, earlier))
+                (places_shown(t, places, placed.notice_in == Some(index)))
             }
             @for section in sections.iter().filter(|section| !section.starts_after) {
                 (PreEscaped(&section.heading))
@@ -2143,10 +2143,10 @@ impl Members {
         }
     }
 
-    /// Where the videos of the places of the lesson's movements that the
-    /// visitor has reached go on the page: the last place's at its group,
-    /// an earlier one in the shown section on how its movement starts after
-    /// another (`starts`), or else at its group too.
+    /// Where the places of the lesson's movements that the visitor has
+    /// reached go on the page: each in the shown section on how its
+    /// movement starts after another (`starts`), or else where its group is
+    /// in the text; the lesson's own video first, later places as links.
     fn place_videos<'a>(
         &self,
         id: LessonId,
@@ -2158,6 +2158,7 @@ impl Members {
         let mut placed = PlacedVideos {
             groups: Vec::new(),
             in_starts: vec![Vec::new(); starts.len()],
+            notice_in: None,
         };
         for group in lesson.video_groups(language) {
             let reached: Vec<&PlaceVideo> = group
@@ -2176,21 +2177,22 @@ impl Members {
                     })
                 })
                 .collect();
-            let Some((&last, earlier)) = reached.split_last() else {
-                placed.groups.push((None, Vec::new()));
-                continue;
-            };
             let mut kept = Vec::new();
-            for &video in earlier {
+            for video in reached {
                 let home = starts
                     .iter()
                     .position(|section| section.movements.contains(&video.movement));
                 match home {
-                    Some(index) => placed.in_starts[index].push(video),
+                    Some(index) => {
+                        if group.notice && matches!(video.shown, Shown::Video(_)) {
+                            placed.notice_in = Some(index);
+                        }
+                        placed.in_starts[index].push(video);
+                    }
                     None => kept.push(video),
                 }
             }
-            placed.groups.push((Some(last), kept));
+            placed.groups.push(kept);
         }
         placed
     }
@@ -5766,16 +5768,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lessons_show_the_video_of_the_last_place_reached() -> TestResult {
+    async fn lessons_show_their_video_and_link_to_later_places() -> TestResult {
         let (site, session) = places_site().await?;
         let first = r#"src="/lessons/form/a/videos/video.mp4?lang=en""#;
-        let third = r#"src="/lessons/form/r/videos/video.mp4?lang=en""#;
+        let third = r#"<p class="form-place">In the form: <a href="/lessons/form/r?lang=en">Movement 3: Reiteration</a></p>"#;
 
         // At first, only the first place
         let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(first), "{}", reply.body);
-        assert!(!reply.body.contains(third));
-        assert!(!reply.body.contains("<details"));
+        assert!(!reply.body.contains("form-place"));
         assert_eq!(reply.body.matches("video-notice").count(), 1);
         assert!(reply.body.contains(
             "<figcaption>A, the first time</figcaption></figure>\n<p class=\"video-notice\">"
@@ -5787,27 +5788,27 @@ mod tests {
             let reply = site.post(&uri, Some(&session), "").await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
         }
-        // The reiteration going over movement 3 is open: its video first,
-        // the first place's behind the toggle.
+        // The reiteration going over movement 3 is open: a link to it at
+        // the end of the section on how movement 3 starts, not its video.
         let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
-        let shown = reply.body.find(third).ok_or("movement 3 not shown")?;
-        let toggle = reply
-            .body
-            .find(r#"<details class="earlier-videos" open><summary>Earlier in the form</summary>"#)
-            .ok_or("no toggle")?;
-        let earlier = reply.body.find(first).ok_or("first place not shown")?;
-        assert!(shown < toggle && toggle < earlier, "{}", reply.body);
-        assert_eq!(reply.body.matches("video-notice").count(), 1);
+        let body = &reply.body;
+        let from_b = body.find("From B.").ok_or("no section on B")?;
+        let link = body.find(third).ok_or("no link to movement 3")?;
+        assert!(from_b < link, "{body}");
+        assert!(!body.contains("/lessons/form/r/videos/"), "{body}");
+        assert_eq!(body.matches("<video").count(), 2, "{body}");
+        assert_eq!(body.matches("video-notice").count(), 1);
         let reply = site.get("/lessons/form/a?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains("<summary>Aiemmin sarjassa</summary>"));
         assert!(
-            reply.body.contains(
-                r#"<figcaption><a href="/lessons/form/r?lang=fi">Toisto</a></figcaption>"#
-            )
+            reply
+                .body
+                .contains(r#"Sarjassa: <a href="/lessons/form/r?lang=fi">Liike 3: Toisto</a>"#),
+            "{}",
+            reply.body
         );
 
-        // Movement 5 reached: an earlier place's video goes at the end of
-        // the section on how its movement starts, the first's stays at top.
+        // Movement 5 reached: its link goes at the end of its section, the
+        // video stays where the text has it.
         for lesson in ["r", "c"] {
             let uri = format!("/lessons/form/{lesson}/complete?lang=en");
             let reply = site.post(&uri, Some(&session), "").await?;
@@ -5815,7 +5816,7 @@ mod tests {
         }
         let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        let fifth = r#"src="/lessons/form/s/videos/video.mp4?lang=en""#;
+        let fifth = r#"In the form: <a href="/lessons/form/s?lang=en">Movements 3–5: A, C, A</a>"#;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let from_c = body.find("From C.").ok_or("no section on C")?;
         let third_at = body.find(third).ok_or("movement 3 not shown")?;
@@ -5826,13 +5827,7 @@ mod tests {
             "{body}"
         );
         assert!(fifth_at < first_at, "{body}");
-        assert_eq!(
-            body.matches("<summary>Earlier in the form</summary>")
-                .count(),
-            2,
-            "{body}"
-        );
-        assert_eq!(body.matches("<details").count(), 2, "{body}");
+        assert!(!body.contains("<details"), "{body}");
         // A reiteration has no blog link of its own; a movement's lesson
         // has, its name in the search encoded.
         let reply = site.get("/lessons/form/r?lang=en", Some(&session)).await?;

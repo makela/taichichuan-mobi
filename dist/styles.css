@@ -671,19 +671,9 @@ p.lesson-meta {
   margin-top: 0.3rem;
 }
 
-/* The videos of a movement's earlier places in the form, behind a toggle */
-.earlier-videos {
-  margin: 0.25rem 2.25rem 0.75rem;
-}
-
-.earlier-videos summary {
-  cursor: pointer;
+/* A link to a reiteration where the movement comes again in the form */
+.form-place {
   font-size: 0.875rem;
-  opacity: 0.8;
-}
-
-.earlier-videos .lesson-video {
-  margin-inline: 0;
 }
 
 /* Questions added to a lesson after the member passed it: amber, apart

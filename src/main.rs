@@ -533,7 +533,8 @@ struct Translations {
     /// `lessons::video_placeholder`
     video_placeholder: &'static str,
     /// The toggle for the videos of a movement's earlier places in the form
-    earlier_videos: &'static str,
+    /// Before a link to a reiteration where a movement comes again
+    in_the_form: &'static str,
     lesson_count: &'static str,
     practice_count: &'static str,
     membership_title: &'static str,
@@ -670,7 +671,7 @@ impl Translations {
                 video_notice: "The videos are for your own practice only. Downloading or sharing them is against the terms of use.",
                 video_unsupported: "Your browser can't play this video.",
                 video_placeholder: "{login} or {register} to watch the video.",
-                earlier_videos: "Earlier in the form",
+                in_the_form: "In the form:",
                 lesson_count: "{count} classes",
                 practice_count: "{count} practices",
                 membership_title: "Membership",
@@ -802,7 +803,7 @@ impl Translations {
                 video_notice: "Videot ovat vain omaa harjoitteluasi varten. Niiden lataaminen tai jakaminen on käyttöehtojen vastaista.",
                 video_unsupported: "Selaimesi ei pysty toistamaan tätä videota.",
                 video_placeholder: "{login} tai {register} katsoaksesi videon.",
-                earlier_videos: "Aiemmin sarjassa",
+                in_the_form: "Sarjassa:",
                 lesson_count: "{count} oppituntia",
                 practice_count: "{count} harjoitusta",
                 membership_title: "Jäsenyys",
