@@ -891,7 +891,7 @@ async fn account_page(
                 @if guest {
                     p { (t.guest_member) }
                 } @else if purchases.is_empty() {
-                    p { (linked_markup(t.no_courses, &[("forms", &href("/lessons", language), t.forms_link)])) }
+                    p { (linked_markup(t.no_courses, &[("courses", &href("/lessons", language), t.courses_link)])) }
                 } @else {
                     ul.courses {
                         @for purchase in &purchases {
@@ -2353,7 +2353,7 @@ impl Members {
             }
             Access::NeedsAnyCourse => linked_markup(
                 t.needs_any_course,
-                &[("forms", &href("/lessons", language), t.forms_link)],
+                &[("courses", &href("/lessons", language), t.courses_link)],
             ),
             Access::NeedsSet(set) => {
                 let Some(set) = self.course.sets().get(set) else {
@@ -4399,7 +4399,7 @@ mod tests {
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains(r#"The exercises come with any course. <a href="/lessons?lang=en">See the forms</a>."#), "{}", reply.body);
+        assert!(reply.body.contains(r#"The exercises come with any course. <a href="/lessons?lang=en">See the courses</a>."#), "{}", reply.body);
         Ok(())
     }
 
@@ -4976,7 +4976,7 @@ mod tests {
             "{}",
             reply.body
         );
-        let nav = r#"<p class="member-nav"><a href="/lessons?lang=fi">Sarjat</a> · <a href="/lessons/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
+        let nav = r#"<p class="member-nav"><a href="/lessons?lang=fi">Kurssit</a> · <a href="/lessons/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
         for uri in [
             "/lessons?lang=fi",
             "/lessons/practices?lang=fi",
@@ -5417,7 +5417,7 @@ mod tests {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/lessons?lang=fi">Katso sarjat</a>."#), "{}", reply.body);
+        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/lessons?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
         let user = site
             .members
             .accounts
@@ -5621,13 +5621,13 @@ mod tests {
         Ok(())
     }
 
-    /// A form's page links back to the forms, the list of them; the
-    /// practices, in the navigation, don't.
+    /// A form's page links back to the courses, the list of the forms;
+    /// the practices, in the navigation, don't.
     #[tokio::test]
-    async fn form_pages_link_back_to_the_forms() -> TestResult {
+    async fn form_pages_link_back_to_the_courses() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        for (language, link) in [("en", "Forms"), ("fi", "Sarjat")] {
+        for (language, link) in [("en", "Courses"), ("fi", "Kurssit")] {
             let uri = format!("/lessons/slow-set?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(reply.body.contains(&format!(
@@ -5706,7 +5706,7 @@ mod tests {
         let reply = site.get("/lessons?lang=en", None).await?;
         assert!(
             reply.body.contains(
-                r#"<h2>Forms</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
+                r#"<h2>Courses</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
             ),
             "{}",
             reply.body

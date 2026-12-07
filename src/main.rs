@@ -510,9 +510,9 @@ struct Translations {
     /// For a lesson of a form whose course isn't owned, {course} linked
     /// to the form's offer
     needs_course: &'static str,
-    /// For a practice when no course is owned, {forms} linked
+    /// For a practice when no course is owned, {courses} linked
     needs_any_course: &'static str,
-    forms_link: &'static str,
+    courses_link: &'static str,
     needs_previous: &'static str,
     needs_tomorrow: &'static str,
     opens_tomorrow: &'static str,
@@ -542,7 +542,7 @@ struct Translations {
     /// A course on the account page, with {set} and {date}
     course_bought: &'static str,
     course_refunded: &'static str,
-    /// {forms} linked to the list of forms
+    /// {courses} linked to the list of courses
     no_courses: &'static str,
     /// The heading of a form's offer, with {price}
     course_price: &'static str,
@@ -597,7 +597,7 @@ impl Translations {
                 not_found: "The page you are looking for does not exist. Try the {front_page} instead.",
                 front_page_link: "front page",
                 business_id_label: "Business ID",
-                lessons_title: "Forms",
+                lessons_title: "Courses",
                 movement: "Movement",
                 movements: "Movements",
                 free: "Free",
@@ -658,8 +658,8 @@ impl Translations {
                 login_inline: "Log in",
                 register_inline: "register",
                 needs_course: "This class is part of the {course} course.",
-                needs_any_course: "The exercises come with any course. {forms}.",
-                forms_link: "See the forms",
+                needs_any_course: "The exercises come with any course. {courses}.",
+                courses_link: "See the courses",
                 needs_previous: "This class opens when you have passed the one before it.",
                 needs_tomorrow: "This class opens tomorrow. Until then, practice the movements you have learned.",
                 opens_tomorrow: "Opens tomorrow",
@@ -680,7 +680,7 @@ impl Translations {
                 courses_title: "Courses",
                 course_bought: "{set}: bought on {date}, yours for good.",
                 course_refunded: "{set}: bought on {date}, refunded.",
-                no_courses: "No courses yet: the free classes are open to you. {forms}.",
+                no_courses: "No courses yet: the free classes are open to you. {courses}.",
                 course_price: "Course: {price}",
                 course_offer: "Buy the {set} course once and it's yours for good: all its classes, and the exercises with them. The first classes are free to try.",
                 buy_course: "Buy for {price}",
@@ -728,7 +728,7 @@ impl Translations {
                 not_found: "Etsimääsi sivua ei ole olemassa. Kokeile {front_page}.",
                 front_page_link: "etusivua",
                 business_id_label: "Y-tunnus",
-                lessons_title: "Sarjat",
+                lessons_title: "Kurssit",
                 movement: "Liike",
                 movements: "Liikkeet",
                 free: "Maksuton",
@@ -789,8 +789,8 @@ impl Translations {
                 login_inline: "Kirjaudu sisään",
                 register_inline: "rekisteröidy",
                 needs_course: "Tämä oppitunti kuuluu kurssiin {course}.",
-                needs_any_course: "Harjoitukset sisältyvät jokaiseen kurssiin. {forms}.",
-                forms_link: "Katso sarjat",
+                needs_any_course: "Harjoitukset sisältyvät jokaiseen kurssiin. {courses}.",
+                courses_link: "Katso kurssit",
                 needs_previous: "Tämä oppitunti avautuu, kun olet läpäissyt sitä edeltävän.",
                 needs_tomorrow: "Tämä oppitunti avautuu huomenna. Harjoittele siihen asti oppimiasi liikkeitä.",
                 opens_tomorrow: "Avautuu huomenna",
@@ -811,7 +811,7 @@ impl Translations {
                 courses_title: "Kurssit",
                 course_bought: "{set}: ostettu {date}, sinun pysyvästi.",
                 course_refunded: "{set}: ostettu {date}, hyvitetty.",
-                no_courses: "Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. {forms}.",
+                no_courses: "Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. {courses}.",
                 course_price: "Kurssi: {price}",
                 course_offer: "Osta kurssi {set} kerran, ja se on sinun pysyvästi: kaikki sen oppitunnit ja niiden lisäksi harjoitukset. Ensimmäiset oppitunnit voit kokeilla maksutta.",
                 buy_course: "Osta: {price}",
