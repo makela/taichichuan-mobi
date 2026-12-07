@@ -384,6 +384,37 @@ p.lesson-meta {
   font-size: 0.875rem;
 }
 
+/* Above a lesson's title, the set it is in: its name in the headings'
+   font, a step below the title and lined up with it, and after it, small
+   and dim, the movements. As near under the members' links as a page's
+   own heading. */
+p.lesson-place {
+  margin: 0.5rem 1.5rem 0;
+  padding: 0 0.25rem;
+  opacity: 1;
+}
+
+.lesson-place a {
+  font-family: "Electrolize", sans-serif;
+  font-size: 1.0625rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.lesson-place a:hover {
+  color: #bfdbfe;
+}
+
+.lesson-place .lesson-place-details {
+  opacity: 0.7;
+}
+
+/* The title close under it */
+.lesson-place + h2,
+.lesson-place + .lesson-name {
+  margin-top: 0.5rem;
+}
+
 /* The ways into a lesson's movement, and on to the next lesson, alike */
 .lesson-text h3,
 .lesson-text .lesson-after,

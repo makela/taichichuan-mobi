@@ -2686,7 +2686,7 @@ async fn names_page(
     let answered = answered_names(&passed, &given);
     let path = format!("{}/names", set.path());
     let content = html! {
-        p.lesson-meta {
+        p.lesson-meta.lesson-place {
             a href=(set_href(set, None, language)) { (set.title(language)) }
         }
         h2 { (t.names_title) }
@@ -2847,16 +2847,20 @@ fn lesson_page_meta(
     let set_link = set.kind == Kind::Form || !logged_in;
     html! {
         @if set_link || lesson.free {
-            p.lesson-meta {
+            // The set's name like a heading, a step below the lesson's
+            // title; the rest of the line small and dim after it.
+            p.lesson-meta.lesson-place {
                 @if set_link {
                     a href=(set_href(set, None, language)) { (set.title(language)) }
                 }
-                @if set.kind == Kind::Form {
-                    " · " (movements_text(t, &lesson.movements))
-                }
-                @if lesson.free {
-                    @if set_link { " · " }
-                    (t.free)
+                span.lesson-place-details {
+                    @if set.kind == Kind::Form {
+                        " · " (movements_text(t, &lesson.movements))
+                    }
+                    @if lesson.free {
+                        @if set_link { " · " }
+                        (t.free)
+                    }
                 }
             }
         }
@@ -4330,7 +4334,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/courses/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
         ));
         assert!(
             reply
