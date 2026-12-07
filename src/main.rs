@@ -550,7 +550,7 @@ struct Translations {
     course_refunded: &'static str,
     /// {courses} linked to the list of courses
     no_courses: &'static str,
-    /// The heading of a form's offer, with {price}
+    /// The heading of a form's offer, with the course's name {set} and {price}
     course_price: &'static str,
     course_offer: &'static str,
     buy_course: &'static str,
@@ -688,8 +688,8 @@ impl Translations {
                 course_bought: "{set}: bought on {date}, yours for good.",
                 course_refunded: "{set}: bought on {date}, refunded.",
                 no_courses: "No courses yet: the free classes are open to you. {courses}.",
-                course_price: "Course: {price}",
-                course_offer: "Buy the {set} course once and all its classes are yours for good. The first classes are free to try.",
+                course_price: "{set}: {price}",
+                course_offer: "Buy the course once and all its classes are yours for good. The first classes are free to try.",
                 buy_course: "Buy for {price}",
                 welcome_title: "Thank you!",
                 course_owned: "The {set} course is yours. Welcome!",
@@ -820,8 +820,8 @@ impl Translations {
                 course_bought: "{set}: ostettu {date}, sinun pysyvästi.",
                 course_refunded: "{set}: ostettu {date}, hyvitetty.",
                 no_courses: "Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. {courses}.",
-                course_price: "Kurssi: {price}",
-                course_offer: "Osta kurssi {set} kerran, ja kaikki sen oppitunnit ovat sinun pysyvästi. Ensimmäiset oppitunnit voit kokeilla maksutta.",
+                course_price: "{set}: {price}",
+                course_offer: "Osta kurssi kerran, ja kaikki sen oppitunnit ovat sinun pysyvästi. Ensimmäiset oppitunnit voit kokeilla maksutta.",
                 buy_course: "Osta: {price}",
                 welcome_title: "Kiitos!",
                 course_owned: "Kurssi {set} on nyt sinun. Tervetuloa!",

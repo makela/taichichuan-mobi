@@ -1547,8 +1547,8 @@ impl Members {
         let price = price.text(language);
         html! {
             section.course-offer #buy {
-                h3 { (t.course_price.replace("{price}", &price)) }
-                p { (t.course_offer.replace("{set}", set.title(language))) }
+                h3 { (t.course_price.replace("{set}", set.title(language)).replace("{price}", &price)) }
+                p { (t.course_offer) }
                 @if visit.user.is_some() {
                     form.email-form method="post" action=(href(&format!("/lessons/{}/buy", set.slug), language)) {
                         label.checkbox {
@@ -6208,7 +6208,7 @@ mod tests {
         let (site, fake) = site_with_stripe().await?;
         // The price is shown to all, the form to buy to those logged in.
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
-        assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Course: 89 €</h3><p>Buy the Slow Set course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Slow Set: 89 €</h3><p>Buy the course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
         let reply = site.get("/lessons?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
         // The front page offers the first course, without its price,
