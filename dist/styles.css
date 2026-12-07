@@ -798,10 +798,12 @@ header.compact .logo svg {
   padding: 0;
 }
 
+/* The Chinese name under the title, a step back from it */
 .lesson-name p {
   margin-top: 0.2rem;
-  font-size: 1.125rem;
+  font-size: 1rem;
   line-height: 1.2;
+  opacity: 0.75;
 }
 
 .lesson-name .lesson-chinese {
