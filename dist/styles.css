@@ -736,6 +736,9 @@ header.compact {
   margin-bottom: 0.5rem;
   padding: 0 0.25rem 0.375rem;
   border-bottom: 2px solid #d1d5db;
+  /* As tall as with the logo in it, so that the line stays put on the
+     front page, where the logo is under it. */
+  min-height: calc(1.75rem + 0.375rem + 2px);
 }
 
 /* Its letters, mostly above the line's middle, a little lower to look
@@ -776,6 +779,31 @@ header.compact .logo {
    the name centers on the symbol itself. */
 header.compact .logo svg {
   display: block;
+}
+
+/* The front page: under the line, the logo below the site's name, on the
+   left, and the quote on the right, level with it. */
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-inline: 0.75rem;
+}
+
+.masthead .logo {
+  float: none;
+  flex: none;
+  margin: 0 0 0 0.25rem;
+  width: 2.5rem;
+}
+
+.masthead .logo svg {
+  display: block;
+}
+
+.masthead .quote {
+  margin-inline: 0 0.75rem;
 }
 
 /* On a narrow screen, the name alone */
