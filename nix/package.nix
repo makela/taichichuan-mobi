@@ -39,6 +39,10 @@ in
 craneLib.buildPackage (commonArgs // {
   inherit cargoArtifacts;
 
+  # The tests run in the pre-commit hook; here they would compile the whole
+  # site again in release, about half of the build's time.
+  doCheck = false;
+
   postInstall = ''
     share=$out/share/taichichuan-mobi
     mkdir -p $share
