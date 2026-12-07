@@ -405,7 +405,7 @@ struct Visit {
     session: Option<String>,
     /// Before the launch, see `Members::preview`.
     preview: bool,
-    /// The sets of practices, as links between the classes and the account
+    /// The sets of practices, as links after the account and the classes
     /// in the navigation: their address and title.
     practices: Vec<(String, String)>,
 }
@@ -510,12 +510,12 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
+                    a href=(href("/account", language)) aria-current=[current(path, "/account")] { (t.account_title) }
+                    " · "
                     a href=(href("/courses", language)) aria-current=[current(path, "/courses")] { (t.lessons_title) }
                     @for (practices, title) in &visit.practices {
                         " · " a href=(practices) aria-current=[current(path, practices)] { (title) }
                     }
-                    " · "
-                    a href=(href("/account", language)) aria-current=[current(path, "/account")] { (t.account_title) }
                 } @else {
                     a href=(href("/login", language)) aria-current=[current(path, "/login")] { (t.login_title) }
                     " · "
@@ -5130,13 +5130,13 @@ mod tests {
         );
         // Each page has its own link marked.
         let marked = r#" aria-current="page""#;
-        for (uri, [courses, practices, account]) in [
-            ("/courses?lang=fi", [marked, "", ""]),
-            ("/practices?lang=fi", ["", marked, ""]),
-            ("/account?lang=fi", ["", "", marked]),
+        for (uri, [account, courses, practices]) in [
+            ("/account?lang=fi", [marked, "", ""]),
+            ("/courses?lang=fi", ["", marked, ""]),
+            ("/practices?lang=fi", ["", "", marked]),
         ] {
             let nav = format!(
-                r#"<p class="member-nav"><a href="/courses?lang=fi"{courses}>Kurssit</a> · <a href="/practices?lang=fi"{practices}>Harjoitukset</a> · <a href="/account?lang=fi"{account}>Tili</a></p>"#
+                r#"<p class="member-nav"><a href="/account?lang=fi"{account}>Tili</a> · <a href="/courses?lang=fi"{courses}>Kurssit</a> · <a href="/practices?lang=fi"{practices}>Harjoitukset</a></p>"#
             );
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(&nav), "{uri}: {}", reply.body);
