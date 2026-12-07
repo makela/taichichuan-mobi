@@ -1,4 +1,4 @@
-Päivitetty 6.12.2026
+Päivitetty 7.12.2026
 
 Nämä ehdot koskevat Taiji-Timon (Y-tunnus 2212553-3) taijin verkko-oppitunteja
 taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
@@ -11,24 +11,25 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 - Tili on yhdelle henkilölle. Älä anna muiden käyttää tiliäsi.
 - Maksuttomat oppitunnit ja harjoitukset ovat avoinna kaikille
   rekisteröityneille.
-- Kutsutut vieraat saavat jäsenten oppitunnit maksutta ilman jäsenyyttä.
+- Kutsutut vieraat saavat kaikki kurssit maksutta.
 
-## Jäsenyys
+## Kurssit
 
-- Jäsenyys avaa jäsenten oppitunnit järjestyksessä, harjoitukset ja seuraavat
-  kokonaisuudet, kun suoritat aiemmat.
-- Se maksetaan etukäteen kuukausittain tai vuosittain Stripen kautta, ja se
-  uusiutuu automaattisesti, kunnes peruutat sen. Hinta näytetään ennen
-  maksamista.
-- Voit peruuttaa jäsenyyden milloin tahansa tilisivulla kohdassa "Hallitse
-  jäsenyyttä ja maksuja". Jäsenyys on silloin voimassa maksamasi jakson
-  loppuun. Alkaneita jaksoja ei hyvitetä, ellei laki sitä edellytä.
+- Jokainen sarja on kurssi. Kurssi avaa oppituntinsa järjestyksessä, ja
+  harjoitukset sisältyvät jokaiseen kurssiin. Kurssi, joka edellyttää toisen
+  suorittamista ensin, avautuu, kun olet suorittanut sen.
+- Kurssi maksetaan kerran Stripen kautta. Hinta näytetään ennen maksamista.
+  Mitään ei uusita eikä tarvitse peruuttaa. Saat ostosta vahvistuksen
+  sähköpostilla, ja Stripe lähettää kuitin.
+- **Kurssi on sinun pysyvästi:** se säilyy sinulla niin kauan kuin palvelu
+  toimii. Jos palvelu joskus lopetetaan, kurssien omistajille kerrotaan siitä
+  sähköpostilla vähintään 12 kuukautta etukäteen.
+- Hinnanmuutokset eivät koske jo ostettuja kursseja.
 - **Peruuttamisoikeus:** kuluttajana sinulla olisi yleensä 14 päivää aikaa
-  peruuttaa ostos. Jäsenyys avaa oppitunnit heti pyynnöstäsi: liittyessäsi
-  hyväksyt tämän ja tiedostat, että menetät silloin peruuttamisoikeutesi.
-- Hinnanmuutoksista kerrotaan sähköpostilla vähintään 30 päivää ennen niiden
-  voimaantuloa, ja ne koskevat seuraavaa jaksoasi. Voit peruuttaa jäsenyyden
-  ennen sitä.
+  peruuttaa ostos. Kurssi avautuu heti pyynnöstäsi: ostaessasi hyväksyt tämän
+  ja tiedostat, että menetät silloin peruuttamisoikeutesi. Myös
+  vahvistussähköposti kertoo tästä. Muuten maksut hyvitetään lain
+  edellyttämällä tavalla.
 
 ## Oppitunnit ovat vain sinulle
 
@@ -49,13 +50,13 @@ sen sallii.
 
 Oppitunteja kehitetään, ja ne voivat muuttua. Palvelu pyritään pitämään
 saatavilla jatkuvasti, mutta katkoksia voi olla. Näiden ehtojen muutoksista
-kerrotaan sähköpostilla ennen niiden voimaantuloa; jos et hyväksy niitä, voit
-peruuttaa jäsenyytesi ja poistaa tilisi.
+kerrotaan sähköpostilla ennen niiden voimaantuloa. Ne eivät vie sinulta
+ostamiasi kursseja.
 
 ## Päättyminen
 
-Voit poistaa tilisi milloin tahansa tilisivulla, mikä päättää myös
-jäsenyytesi. Tili, jolla rikotaan näitä ehtoja, voidaan sulkea.
+Voit poistaa tilisi milloin tahansa tilisivulla. Ostamasi kurssit poistuvat
+sen mukana ilman hyvitystä. Tili, jolla rikotaan näitä ehtoja, voidaan sulkea.
 
 ## Sovellettava laki ja riidat
 

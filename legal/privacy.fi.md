@@ -1,4 +1,4 @@
-Päivitetty 6.12.2026
+Päivitetty 7.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -16,14 +16,16 @@ Sähköposti: timo@taichichuan.mobi
   tarjoamiseen. Peruste: sopimuksemme (tilisi ja käyttöehdot).
 - **Vieraat:** jos sinut on kutsuttu vieraaksi, sähköpostiosoitteesi on
   vieraiden luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään, jotta
-  voit rekisteröityä ennen avaamista ja saat oppitunnit maksutta. Peruste:
+  voit rekisteröityä ennen avaamista ja saat kurssit maksutta. Peruste:
   oikeutettu etu.
 - **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin sekä mihin
   niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin. Sitä
   käytetään oppituntien avaamiseen järjestyksessä ja uusien kysymysten
   näyttämiseen. Peruste: sopimus.
-- **Jäsenyys:** mihin asti jäsenyytesi on maksettu sekä asiakkuutesi ja
-  tilauksesi tunnisteet Stripessä. Peruste: sopimus.
+- **Kurssit:** mitkä kurssit olet ostanut, milloin ja millä summalla sekä
+  milloin, jos jokin on hyvitetty, ja asiakkuutesi ja maksujesi tunnisteet
+  Stripessä. Niitä käytetään kurssien avaamiseen sinulle ja kunkin oston
+  vahvistamiseen sähköpostilla. Peruste: sopimus.
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain
   Stripelle eivätkä koskaan taichichuan.mobille. Stripe säilyttää maksutiedot lain
   vaatimalla tavalla. Peruste: sopimus ja kirjanpitovelvollisuus.
@@ -48,13 +50,13 @@ Sähköpostit lähetetään sivuston omalta sähköpostipalvelimelta EU:ssa.
 
 ## Kuinka kauan tietoja säilytetään
 
-- Tilisi, edistymisesi ja jäsenyytesi tiedot säilytetään, kunnes poistat
+- Tilisi, edistymisesi ja kurssisi säilytetään, kunnes poistat
   tilisi, minkä voit tehdä milloin tahansa tilisivulla. Poistaminen poistaa ne
   heti ja poistaa asiakastietosi Stripestä; vain kirjanpitolain vaatimat
   maksutiedot säilytetään lain vaatiman ajan.
 - Jos tiliä ei käytetä kahteen vuoteen, se poistetaan samalla tavalla, ellei
-  jäsenyys ole maksettu. Sähköposti kertoo siitä kuukautta ennen;
-  kirjautuminen säilyttää tilin.
+  sillä ole kurssia: kurssi on sinun pysyvästi, joten sen tili säilytetään.
+  Sähköposti kertoo siitä kuukautta ennen; kirjautuminen säilyttää tilin.
 - Vieraan osoite säilyy vieraiden luettelossa, kunnes pyydät poistamaan sen
   tai vieraskutsut päättyvät.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua.

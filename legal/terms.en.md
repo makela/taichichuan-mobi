@@ -1,4 +1,4 @@
-Updated 6 December 2026
+Updated 7 December 2026
 
 These terms apply to taichichuan.mobi, the online Tai Chi classes of
 Taiji-Timo (business ID 2212553-3, Finland). How personal data is handled is told
@@ -9,24 +9,25 @@ in the [privacy notice](/privacy?lang=en).
 - You register with your email address and log in with links sent to it.
 - An account is for one person. Don't let others use your account.
 - The free classes and practices are open to everyone registered.
-- Invited guests get the members' classes free, without a membership.
+- Invited guests get every course free.
 
-## Membership
+## Courses
 
-- A membership opens the members' classes in order, the practices, and the
-  following sets as you finish the earlier ones.
-- It is paid in advance, monthly or yearly, through Stripe, and renews
-  automatically until you cancel it. The price is shown before you pay.
-- You can cancel at any time on the account page, under "Manage membership
-  and payments". The membership then lasts until the end of the period you
-  have paid for. Periods already begun are not refunded, unless the law
-  requires it.
+- Each form is a course. A course opens its classes in order, and the
+  practices come with any course. A course that needs another finished first
+  opens once you have finished that one.
+- A course is paid once, through Stripe. The price is shown before you pay.
+  There are no renewals and nothing to cancel. You get an email confirming
+  the purchase, and Stripe sends the receipt.
+- **A course is yours for good:** you keep it for as long as the service runs.
+  If the service is ever to close, those who own courses are told by email at
+  least 12 months before.
+- Price changes don't affect courses already bought.
 - **Right of withdrawal:** as a consumer you would usually have 14 days to
-  withdraw from a purchase. The membership opens the classes at once, at your
-  request: when joining, you agree to this and acknowledge that you then lose
-  the right of withdrawal.
-- Price changes are told by email at least 30 days before they apply, and
-  they apply from your next period. You can cancel before that.
+  withdraw from a purchase. The course opens at once, at your request: when
+  buying, you agree to this and acknowledge that you then lose the right of
+  withdrawal. The confirmation email says so too. Otherwise payments are
+  refunded as the law requires.
 
 ## The classes are for you only
 
@@ -47,13 +48,13 @@ allows.
 
 The classes are developed and can change. The service aims to be available at
 all times, but there may be breaks. Changes to these terms are told by email
-before they apply; if you don't accept them, you can cancel your membership and
-delete your account.
+before they apply. They don't take away courses you have bought.
 
 ## Ending
 
-You can delete your account at any time on the account page, which also ends
-your membership. An account that breaks these terms may be closed.
+You can delete your account at any time on the account page. The courses you
+have bought go with it, without a refund. An account that breaks these terms
+may be closed.
 
 ## Law and disputes
 

@@ -1,4 +1,4 @@
-Updated 6 December 2026
+Updated 7 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -15,12 +15,14 @@ Email: timo@taichichuan.mobi
   classes. Basis: the contract between us (your account and these terms).
 - **Guests:** if you were invited as a guest, your email address is on a list
   of guests, also before you register. It is used to let you register before
-  the launch and to give you the classes free. Basis: legitimate interest.
+  the launch and to give you the courses free. Basis: legitimate interest.
 - **Progress:** which classes you have passed, and when, and which questions
   added to them since you have answered, and when. It is used to open the
   classes in order and to show you the new questions. Basis: contract.
-- **Membership:** until when your membership is paid, and the identifiers of
-  your customer and subscription at Stripe. Basis: contract.
+- **Courses:** which courses you have bought, when, and the amount paid, and
+  if one was refunded, when; and the identifiers of your customer and
+  payments at Stripe. They are used to open the courses for you and to
+  confirm each purchase by email. Basis: contract.
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only,
   never to taichichuan.mobi. Stripe keeps payment records as the law
   requires. Basis: contract and the duty to keep accounts.
@@ -45,13 +47,13 @@ The emails are sent from the site's own mail server, in the EU.
 
 ## How long the data is kept
 
-- Your account, progress and membership data are kept until you delete your
+- Your account, progress and courses are kept until you delete your
   account, which you can do at any time on the account page. Deleting removes
   them at once and deletes your customer data at Stripe; only the payment
   records that bookkeeping law requires are kept, for the time it requires.
 - If an account isn't used for two years, it is deleted in the same way,
-  unless a membership is paid. An email tells you a month before; logging in
-  keeps the account.
+  unless it owns a course: a course is yours for good, so its account is
+  kept. An email tells you a month before; logging in keeps the account.
 - A guest's address stays on the list of guests until you ask to be taken
   off it, or the guest invitations end.
 - Login links are removed once used, or after 30 minutes. A login ends after
