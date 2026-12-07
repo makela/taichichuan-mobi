@@ -3312,18 +3312,20 @@ fn new_questions<'a>(
 }
 
 /// A lesson's title, and under it its name in pinyin and then in Chinese
-/// characters, each on a line of its own, if it has one.
+/// characters, each on a line of its own, if it has one. A reiteration
+/// named after its movements has a block like this for each.
 fn lesson_heading(lesson: &Lesson, language: Language) -> Markup {
-    let title = html! { h2 { (lesson.title(language)) } };
-    match &lesson.chinese {
-        Some((chinese, pinyin)) => html! {
-            div.lesson-name {
-                (title)
-                p.lesson-pinyin lang="zh-Latn-pinyin" { (pinyin) }
-                p.lesson-chinese lang="zh" { (chinese) }
+    html! {
+        @for (title, chinese) in lesson.headings(language) {
+            @match chinese {
+                Some((chinese, pinyin)) => div.lesson-name {
+                    h2 { (title) }
+                    p.lesson-pinyin lang="zh-Latn-pinyin" { (pinyin) }
+                    p.lesson-chinese lang="zh" { (chinese) }
+                },
+                None => h2 { (title) },
             }
-        },
-        None => title,
+        }
     }
 }
 
@@ -6133,7 +6135,7 @@ mod tests {
         assert!(reply.body.contains(rows), "{}", reply.body);
         let reply = site.get("/courses/form/s?lang=fi", Some(&session)).await?;
         assert!(
-            reply.body.contains("<h2>Aa, cee, aa</h2>"),
+            reply.body.contains("<h2>Aa</h2><h2>Cee</h2><h2>Aa</h2>"),
             "{}",
             reply.body
         );

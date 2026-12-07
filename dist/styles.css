@@ -808,6 +808,11 @@ header.compact .logo svg {
   letter-spacing: 0.05em;
 }
 
+/* A reiteration's movements, one under another */
+.lesson-name + .lesson-name {
+  margin-top: 0.75rem;
+}
+
 /* Practicing the names of the movements passed: the way there on a form's
    page, the round as a quiz, and how it went in a box of the same blue,
    right answers in the passed lessons' green and wrong ones in the error's

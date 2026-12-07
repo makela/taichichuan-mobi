@@ -584,8 +584,9 @@ pub struct Lesson {
     pub questions: Vec<Question>,
     titles: Titles,
     /// The names its title is made of: for a reiteration without a title of
-    /// its own, those of its movements.
-    names: Vec<Titles>,
+    /// its own, those of its movements, each with its name in Chinese
+    /// characters and in pinyin, if it has one.
+    names: Vec<Name>,
     /// Rendered from Markdown, in English and in Finnish.
     text: [Vec<Section>; 2],
     /// The lesson's directory, which has its videos.
@@ -596,6 +597,10 @@ pub struct Lesson {
     /// English and in Finnish: see `Lesson::video_groups`.
     video_groups: [Vec<VideoGroup>; 2],
 }
+
+/// One of the names a lesson's title is made of, with its name in Chinese
+/// characters and in pinyin, if it has one.
+type Name = (Titles, Option<(String, String)>);
 
 /// A question of a quiz.
 pub struct Question {
@@ -718,7 +723,23 @@ impl Lesson {
     /// The names the title is made of, each as written for a title of its
     /// own: for a list of lessons with one name per line.
     pub fn names(&self, language: Language) -> Vec<&str> {
-        self.names.iter().map(|names| names.get(language)).collect()
+        self.names
+            .iter()
+            .map(|(names, _)| names.get(language))
+            .collect()
+    }
+
+    /// The names to head the lesson's page with, one under another, each
+    /// with its name in Chinese characters and in pinyin, if it has one:
+    /// the title, or a reiteration's movements without a title of its own.
+    pub fn headings(&self, language: Language) -> Vec<(&str, Option<&(String, String)>)> {
+        match self.names.as_slice() {
+            [(_, None)] => vec![(self.title(language), self.chinese.as_ref())],
+            names => names
+                .iter()
+                .map(|(names, chinese)| (names.get(language), chinese.as_ref()))
+                .collect(),
+        }
     }
 
     /// The lesson text in its sections.
@@ -764,15 +785,13 @@ pub struct Section {
 /// The names a lesson's title is made of: its own title, or for a
 /// reiteration without one, the titles of its movements' lessons above
 /// (`lessons`).
-fn lesson_names(
-    key: &str,
-    lesson: &LessonEntry,
-    lessons: &[Lesson],
-) -> Result<Vec<Titles>, String> {
+fn lesson_names(key: &str, lesson: &LessonEntry, lessons: &[Lesson]) -> Result<Vec<Name>, String> {
     match &lesson.title {
         Some(title) if title.any_empty() => Err(format!("lesson {key:?}: a title is empty")),
-        Some(title) => Ok(vec![title.clone()]),
-        None if lesson.reiteration => Ok(movement_names(lessons, &lesson.movements)),
+        Some(title) => Ok(vec![(title.clone(), None)]),
+        None if lesson.reiteration => Ok(movement_lessons(lessons, &lesson.movements)
+            .map(|lesson| (lesson.titles.clone(), lesson.chinese.clone()))
+            .collect()),
         None => Err(format!("lesson {key:?} has no title")),
     }
 }
@@ -780,24 +799,30 @@ fn lesson_names(
 /// The titles of the lessons above teaching `movements`: those of a
 /// reiteration, which `check_lesson` has checked are taught there.
 fn movement_names(lessons: &[Lesson], movements: &[u8]) -> Vec<Titles> {
-    movements
-        .iter()
-        .filter_map(|movement| {
-            lessons
-                .iter()
-                .find(|lesson| !lesson.reiteration && lesson.movements.contains(movement))
-        })
+    movement_lessons(lessons, movements)
         .map(|lesson| lesson.titles.clone())
         .collect()
 }
 
+/// The lessons above teaching `movements`, one for each, in their order.
+fn movement_lessons<'a>(
+    lessons: &'a [Lesson],
+    movements: &'a [u8],
+) -> impl Iterator<Item = &'a Lesson> {
+    movements.iter().filter_map(|movement| {
+        lessons
+            .iter()
+            .find(|lesson| !lesson.reiteration && lesson.movements.contains(movement))
+    })
+}
+
 /// Names one after another as one title, separated by commas. Finnish
 /// writes a title's first word only with a capital.
-fn joined_names(names: &[Titles]) -> Titles {
+fn joined_names(names: &[Name]) -> Titles {
     let fi: Vec<String> = names
         .iter()
         .enumerate()
-        .map(|(index, names)| {
+        .map(|(index, (names, _))| {
             let mut chars = names.fi.chars();
             match chars.next() {
                 Some(first) if index > 0 => first.to_lowercase().chain(chars).collect(),
@@ -808,7 +833,7 @@ fn joined_names(names: &[Titles]) -> Titles {
     Titles {
         en: names
             .iter()
-            .map(|names| names.en.as_str())
+            .map(|(names, _)| names.en.as_str())
             .collect::<Vec<_>>()
             .join(", "),
         fi: fi.join(", "),
@@ -2753,6 +2778,7 @@ mod tests {
         let untitled = "[[lesson]]\nslug = \"r\"\nmovements = [1, 2, 3]\n\
                         passing = \"practice\"\nreiteration = true\n";
         let lessons = named("x", "[1]", "Single Whip", "Piiska")
+            + "chinese = \"单鞭\"\npinyin = \"Dān biān\"\n"
             + &named("y", "[2]", "Cloud Hands", "Pilvikädet")
             + &named("z", "[3]", "Ärjy", "Örjy")
             + untitled
@@ -2767,10 +2793,21 @@ mod tests {
         assert_eq!(r.title(Language::En), "Single Whip, Cloud Hands, Ärjy");
         assert_eq!(r.title(Language::Fi), "Piiska, pilvikädet, örjy");
         assert_eq!(r.names(Language::Fi), ["Piiska", "Pilvikädet", "Örjy"]);
+        // Its page is headed by each, with its Chinese name if it has one
+        let chinese = ("单鞭".to_string(), "Dān biān".to_string());
+        assert_eq!(
+            r.headings(Language::En),
+            [
+                ("Single Whip", Some(&chinese)),
+                ("Cloud Hands", None),
+                ("Ärjy", None)
+            ]
+        );
         // A title written out is kept
         let (_, s) = course.find("a", "s").ok_or("s")?;
         assert_eq!(s.title(Language::En), "E");
         assert_eq!(s.names(Language::En), ["E"]);
+        assert_eq!(s.headings(Language::En), [("E", None)]);
 
         // Other lessons need one
         let lessons = untitled.replace("reiteration = true\n", "");
