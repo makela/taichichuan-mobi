@@ -929,10 +929,6 @@ fn layout(
     (head, front_page): (&Markup, bool),
     content: &Markup,
 ) -> Markup {
-    // The same file is the favicon, so the logo is kept in one place.
-    let logo = html! {
-        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
-    };
     html! {
         (DOCTYPE)
         html lang=(language.code()) {
@@ -958,15 +954,20 @@ fn layout(
                     " · "
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
-                // One line with the site's name and the logo. The front page
-                // has the name as its heading, and below the line the logo
-                // under the name, on the left, and the quote on the right.
-                @if front_page {
-                    header.compact {
+                // The site's name on the line; the front page has it as its
+                // heading. Under the line, the logo below the name, on the left,
+                // and on the front page the quote on the right.
+                header.compact {
+                    @if front_page {
                         h1.site-name { (site_name(language, t)) }
+                    } @else {
+                        p.site-name { (site_name(language, t)) }
                     }
-                    div.masthead {
-                        (logo)
+                }
+                div.masthead {
+                    // The same file is the favicon, so the logo is kept in one place.
+                    div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                    @if front_page {
                         figure.quote {
                             blockquote {
                                 span.keep-together { (t.quote_first_line) }
@@ -975,11 +976,6 @@ fn layout(
                             }
                             figcaption { "- " (t.quote_attribution) }
                         }
-                    }
-                } @else {
-                    header.compact {
-                        p.site-name { (site_name(language, t)) }
-                        (logo)
                     }
                 }
                 main {
