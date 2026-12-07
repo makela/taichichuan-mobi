@@ -745,12 +745,10 @@ header.compact {
   margin-bottom: 0.5rem;
   padding: 0 0.25rem 0.375rem;
   border-bottom: 2px solid #d1d5db;
-  /* As tall as when the logo was on it, so the line stays where it was. */
-  min-height: calc(1.75rem + 0.375rem + 2px);
 }
 
-/* Its letters, mostly above the line's middle, a little lower, nearer
-   the line */
+/* Its letters, mostly above the line's middle, a little lower to look
+   level with the logo */
 header.compact .site-name {
   border: 0;
   padding: 0;
@@ -776,30 +774,22 @@ header.compact .site-tagline {
   font-size: 1rem;
 }
 
-/* Under the line, the logo on the right, and on its left the front page's
-   quote or the members' links. */
-.masthead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-inline: 0.75rem;
-}
-
-/* At the top of the row, so it is as far under the line beside the
-   quote as on the other pages. */
-.masthead .logo {
-  align-self: flex-start;
+header.compact .logo {
   flex: none;
-  /* On the right even alone */
-  margin: 0 0.25rem 0 auto;
   width: 2.5rem;
 }
 
 /* Without the space under a line of text, the logo's box is the logo:
-   the quote centers on the symbol itself. */
-.masthead .logo svg {
+   the name centers on the symbol itself. */
+header.compact .logo svg {
   display: block;
+}
+
+/* Under the line, the front page's quote or the members' links */
+.masthead {
+  display: flex;
+  align-items: center;
+  margin-inline: 0.75rem;
 }
 
 /* On the left, the quote and its attribution start on the left. */
@@ -808,8 +798,7 @@ header.compact .site-tagline {
   text-align: left;
 }
 
-/* The members' links, level with the logo and lined up with the heading
-   below on the left */
+/* The members' links, lined up with the heading below on the left */
 .masthead .member-nav {
   margin: 0 0 0 1rem;
   padding: 0;

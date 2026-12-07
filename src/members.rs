@@ -497,7 +497,7 @@ fn current(path: &str, section: &str) -> Option<&'static str> {
     }
 }
 
-/// A members' page: links to the other members' pages beside the logo,
+/// A members' page: links to the other members' pages under the line,
 /// the one the page is in marked, above `content`.
 fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
     let (language, t) = (visit.language, &visit.t);

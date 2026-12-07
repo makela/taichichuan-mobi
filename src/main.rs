@@ -920,15 +920,15 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 
 /// `path` is the page's own path, for the links to it in the other languages.
 /// Every page has the same one-line header; on the `front_page`, the site's
-/// name is the page's heading. Under the line, `beside_logo` is on the left
-/// of the logo: the quote on the front page, the links on members' pages.
+/// name is the page's heading, the logo on the right of it. Under the line,
+/// `under_line`: the quote on the front page, the links on members' pages.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
     (head, front_page): (&Markup, bool),
-    beside_logo: &Markup,
+    under_line: &Markup,
     content: &Markup,
 ) -> Markup {
     html! {
@@ -956,20 +956,19 @@ fn layout(
                     " · "
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
-                // The site's name on the line; the front page has it as its
-                // heading. Under the line, on the left what goes beside the logo,
-                // and the logo on the right.
+                // One line with the site's name and the logo; the front page
+                // has the name as its heading. Under the line, `under_line`.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
                     } @else {
                         p.site-name { (site_name(language, t)) }
                     }
-                }
-                div.masthead {
-                    (beside_logo)
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                }
+                div.masthead {
+                    (under_line)
                 }
                 main {
                     (content)
