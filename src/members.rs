@@ -2307,7 +2307,9 @@ impl Members {
         Ok((progress, access))
     }
 
-    /// Whether `user` can pass a lesson of a form by marking it practiced.
+    /// Whether `user` can pass a lesson of a form by posting to its
+    /// `complete`: a lesson passed by practice, which opening it passes
+    /// anyway, and in development a quiz lesson too.
     fn can_mark_done(&self, lesson: &Lesson, user: &User) -> bool {
         match lesson.passing {
             Some(Passing::Practice) => true,
@@ -2933,8 +2935,8 @@ fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Lang
         html! { button type="submit" name="action" value=(value) { (label) } }
     };
     // Passing a lesson as its quiz would, today, so that a pause after it
-    // holds back the next one; a lesson passed by practice has its own
-    // button for that.
+    // holds back the next one; a lesson passed by practice is passed
+    // already, by opening it.
     let today = access == Access::Open && lesson.passing != Some(Passing::Practice);
     html! {
         form.email-form.dev-tools method="post" action=(action) {

@@ -95,7 +95,8 @@
 //! ```
 //!
 //! A pause gives members time to practice: once they pass a lesson with
-//! `pause = true`, the next one opens the next day, which starts at 4:00
+//! `pause = true` (one passed by practice, by opening it), the next one
+//! opens the next day, which starts at 4:00
 //! Finnish time (see `day_start`). A developer can skip a set's pauses
 //! with the development tools. Free lessons are open
 //! without the course, but in a form they too wait for the one before.
