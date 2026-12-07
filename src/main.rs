@@ -920,7 +920,7 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 
 /// `path` is the page's own path, for the links to it in the other languages.
 /// Every page has the same one-line header; on the `front_page`, the site's
-/// name is the page's heading. Under the line, `beside_logo` is on the right
+/// name is the page's heading. Under the line, `beside_logo` is on the left
 /// of the logo: the quote on the front page, the links on members' pages.
 fn layout(
     language: Language,
@@ -957,8 +957,8 @@ fn layout(
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
                 // The site's name on the line; the front page has it as its
-                // heading. Under the line, the logo below the name, on the left,
-                // and what goes beside it on the right.
+                // heading. Under the line, on the left what goes beside the logo,
+                // and the logo on the right.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
@@ -967,9 +967,9 @@ fn layout(
                     }
                 }
                 div.masthead {
+                    (beside_logo)
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
-                    (beside_logo)
                 }
                 main {
                     (content)

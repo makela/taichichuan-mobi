@@ -765,8 +765,8 @@ header.compact .site-tagline {
   font-size: 1rem;
 }
 
-/* Under the line, the logo below the site's name, on the left, and on the
-   front page the quote on the right, level with it. */
+/* Under the line, the logo on the right, and on its left the front page's
+   quote or the members' links. */
 .masthead {
   display: flex;
   align-items: center;
@@ -780,7 +780,8 @@ header.compact .site-tagline {
 .masthead .logo {
   align-self: flex-start;
   flex: none;
-  margin: 0 0 0 0.25rem;
+  /* On the right even alone */
+  margin: 0 0.25rem 0 auto;
   width: 2.5rem;
 }
 
@@ -790,15 +791,23 @@ header.compact .site-tagline {
   display: block;
 }
 
+/* On the left, the quote's lines start on the left; the attribution stays
+   at the end of them. */
 .masthead .quote {
-  margin-inline: 0 0.75rem;
+  margin-inline: 0.75rem 0;
+  text-align: left;
+}
+
+.masthead .quote figcaption {
+  text-align: right;
 }
 
 /* The members' links, level with the logo and lined up with the text
-   below on the right */
+   below on the left */
 .masthead .member-nav {
-  margin: 0 1.5rem 0 0;
+  margin: 0 0 0 1.5rem;
   padding: 0;
+  text-align: left;
 }
 
 /* On a narrow screen, the name alone */
