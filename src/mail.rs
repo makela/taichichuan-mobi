@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn course_email_confirms_the_withdrawal_right_given_up() -> Result<(), String> {
         let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
-        let link = "https://taichichuan.mobi/lessons/slow-set?lang=en";
+        let link = "https://taichichuan.mobi/courses/slow-set?lang=en";
         let message = course_bought(
             &from,
             "ann@example.fi",

@@ -808,9 +808,9 @@ fn joined_names(names: &[Titles]) -> Titles {
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
-    // /lessons/videos/ has the course intro's videos, /lessons/<set>/videos/
-    // the set intro's, /lessons/<set>/buy and /welcome buy the set's course,
-    // and in development /lessons/<set>/dev-skip-pauses and /dev-course turn
+    // /courses/videos/ has the course intro's videos, /courses/<set>/videos/
+    // the set intro's, /courses/<set>/buy and /welcome buy the set's course,
+    // and in development /courses/<set>/dev-skip-pauses and /dev-course turn
     // skipping the set's pauses and owning its course on and off
     if matches!(
         slug,
@@ -1633,7 +1633,7 @@ fn lesson_texts(
     let places =
         (!entry.reiteration && entry.movements.len() > 1).then_some(entry.movements.as_slice());
     let (set, lesson) = key.split_once('/').unwrap_or((key, ""));
-    let videos_url = format!("/lessons/{set}/{lesson}/videos/");
+    let videos_url = format!("/courses/{set}/{lesson}/videos/");
     let mut videos = HashSet::new();
     let mut text = |language: Language| {
         let path = lesson_dir.join(format!("{}.md", language.code()));
@@ -1680,7 +1680,7 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
                         reached_with: Some(position),
                         shown: Shown::Reiteration {
                             href: format!(
-                                "/lessons/{set}/{}?lang={}",
+                                "/courses/{set}/{}?lang={}",
                                 reiteration.slug,
                                 language.code()
                             ),
@@ -1712,7 +1712,7 @@ fn course_intro(dir: &Path) -> Result<Intro, String> {
         teaching: &HashMap::new(),
         own: &[],
     };
-    read_intro(dir, "", "the course", "/lessons/videos/", &links)
+    read_intro(dir, "", "the course", "/courses/videos/", &links)
 }
 
 /// The set `set`'s intro in `set_dir`, or with `prefix` "done.", its text
@@ -1738,7 +1738,7 @@ fn set_intro(
         set_dir,
         prefix,
         &what,
-        &format!("/lessons/{set}/videos/"),
+        &format!("/courses/{set}/videos/"),
         &links,
     )
 }
@@ -1831,7 +1831,7 @@ impl MovementLinks<'_> {
                 format!("movement:{number}: no lesson of the set teaches that movement")
             })?;
         let url = format!(
-            "/lessons/{}/{lesson}?lang={}#movement-{number}",
+            "/courses/{}/{lesson}?lang={}#movement-{number}",
             self.set,
             language.code()
         );
@@ -2614,10 +2614,10 @@ mod tests {
             teaching: &teaching,
             own: &[],
         };
-        let (html, names) = joined_text(source, "/lessons/a/b/videos/", &links, Language::En)?;
+        let (html, names) = joined_text(source, "/courses/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
-        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
-        assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/lessons/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
+        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
+        assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
         // The notice once, under the first video
         assert_eq!(html.matches("video-notice").count(), 1);
         // Other images stay images
@@ -2643,9 +2643,9 @@ mod tests {
         };
         let source = "12. [Play the Guitar](movement:12)\n\n### After [Brush](movement:12), movement 12\n\n### Liike 7\n\n### Movements\n\n### After Cross, movements 17 and 50\n\n### Liikkeen [X](movement:12) jälkeen, liikkeet 4, 29, 54 ja 57\n\n### After [Tai Chi Starting Movement 2](movement:12), movement 3\n";
         let (html, _) = joined_text(source, "/v/", &links, Language::Fi)?;
-        assert!(html.contains(r#"<a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
+        assert!(html.contains(r#"<a href="/courses/slow-set/play-the-guitar?lang=fi#movement-12">Play the Guitar</a>"#), "{html}");
         assert!(
-            html.contains(r#"<h3 id="movement-12">After <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
+            html.contains(r#"<h3 id="movement-12">After <a href="/courses/slow-set/play-the-guitar?lang=fi#movement-12">Brush</a>, movement 12</h3>"#),
             "{html}"
         );
         assert!(
@@ -2654,7 +2654,7 @@ mod tests {
         );
         assert!(html.contains("<h3>Movements</h3>"), "{html}");
         assert!(html.contains(r#"<h3 id="movement-17"><span id="movement-50"></span>After Cross, movements 17 and 50</h3>"#), "{html}");
-        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeen <a href="/lessons/slow-set/play-the-guitar?lang=fi#movement-12">X</a> jälkeen, liikkeet 4, 29, 54 ja 57</h3>"#), "{html}");
+        assert!(html.contains(r#"<h3 id="movement-4"><span id="movement-29"></span><span id="movement-54"></span><span id="movement-57"></span>Liikkeen <a href="/courses/slow-set/play-the-guitar?lang=fi#movement-12">X</a> jälkeen, liikkeet 4, 29, 54 ja 57</h3>"#), "{html}");
         // The names in the links don't count
         assert!(html.contains(r#"<h3 id="movement-3">After "#), "{html}");
         for source in ["[x](movement:13)", "[x](movement:twelve)", "[x](movement:)"] {
@@ -3581,18 +3581,18 @@ mod tests {
         let (_, set) = loaded.find_set("a").ok_or("no set")?;
         let html = set.intro(Language::En, true);
         assert!(
-            html.contains(r#"<a href="/lessons/a/x?lang=en#movement-1">x</a>"#),
+            html.contains(r#"<a href="/courses/a/x?lang=en#movement-1">x</a>"#),
             "{html}"
         );
         assert!(
-            html.contains(r#"src="/lessons/a/videos/intro.mp4?lang=en""#),
+            html.contains(r#"src="/courses/a/videos/intro.mp4?lang=en""#),
             "{html}"
         );
         assert!(html.contains("video-notice"), "{html}");
         let html = set.intro(Language::En, false);
         assert!(
             html.starts_with(
-                "<p>Start from <a href=\"/lessons/a/x?lang=en#movement-1\">x</a>.</p>\n"
+                "<p>Start from <a href=\"/courses/a/x?lang=en#movement-1\">x</a>.</p>\n"
             ),
             "{html}"
         );
@@ -3652,7 +3652,7 @@ mod tests {
         let html = loaded.intro(Language::En, true);
         assert!(html.starts_with("<p>Welcome.</p>"), "{html}");
         assert!(
-            html.contains(r#"src="/lessons/videos/hello.mp4?lang=en""#),
+            html.contains(r#"src="/courses/videos/hello.mp4?lang=en""#),
             "{html}"
         );
         let html = loaded.intro(Language::En, false);
@@ -3706,7 +3706,7 @@ mod tests {
         assert_eq!(
             groups[0].videos[2].shown,
             Shown::Reiteration {
-                href: "/lessons/form/s?lang=en".to_string(),
+                href: "/courses/form/s?lang=en".to_string(),
                 title: "A, C, A".to_string(),
                 movements: vec![3, 4, 5],
             }

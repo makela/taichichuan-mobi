@@ -1026,7 +1026,7 @@ async fn index(
     let course = members
         .as_ref()
         .and_then(|members| members.front_course(language));
-    let courses_href = format!("/lessons?lang={}", language.code());
+    let courses_href = format!("/courses?lang={}", language.code());
     let description = if course.is_some() {
         t.description_courses
     } else {
@@ -1857,7 +1857,7 @@ mod tests {
 
     #[tokio::test]
     async fn lessons_are_not_served_without_content() -> TestResult {
-        for uri in ["/lessons", "/lessons/preparation"] {
+        for uri in ["/courses", "/courses/preparation"] {
             let (status, _, _) = get(uri, None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
         }

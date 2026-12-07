@@ -7,7 +7,7 @@
 use axum::{
     Form, Router,
     extract::{Path as UrlPath, Query, Request, State, rejection::QueryRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -257,26 +257,40 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account", get(account_page))
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
-        .route("/lessons", get(course_page))
-        .route("/lessons/videos/{file}", get(course_video))
-        .route("/lessons/{set}", get(set_page))
-        .route("/lessons/{set}/videos/{file}", get(set_video))
-        .route("/lessons/{set}/names", get(names_page))
-        .route("/lessons/{set}/buy", post(buy_course))
-        .route("/lessons/{set}/welcome", get(course_welcome))
-        .route("/lessons/{set}/{lesson}", get(lesson_page))
-        .route("/lessons/{set}/{lesson}/complete", post(complete_lesson))
-        .route("/lessons/{set}/{lesson}/answer", post(answer_quiz))
-        .route("/lessons/{set}/{lesson}/videos/{file}", get(lesson_video))
+        .route("/courses", get(course_page))
+        .route("/courses/videos/{file}", get(course_video))
+        .route("/courses/{set}", get(set_page))
+        .route("/courses/{set}/videos/{file}", get(set_video))
+        .route("/courses/{set}/names", get(names_page))
+        .route("/courses/{set}/buy", post(buy_course))
+        .route("/courses/{set}/welcome", get(course_welcome))
+        .route("/courses/{set}/{lesson}", get(lesson_page))
+        .route("/courses/{set}/{lesson}/complete", post(complete_lesson))
+        .route("/courses/{set}/{lesson}/answer", post(answer_quiz))
+        .route("/courses/{set}/{lesson}/videos/{file}", get(lesson_video))
+        // The courses were at /lessons until 2026-12-07: links sent before
+        // that, such as in emails, still lead to them.
+        .route("/lessons", get(old_lessons_url))
+        .route("/lessons/{*rest}", get(old_lessons_url))
         .route("/stripe/webhook", post(stripe_webhook))
         .route("/terms", get(terms_page))
         .route("/privacy", get(privacy_page));
     // Each answers only developers, see `Members::develops`.
     let router = router
-        .route("/lessons/{set}/dev-course", post(dev_course))
-        .route("/lessons/{set}/dev-skip-pauses", post(dev_skip_pauses))
-        .route("/lessons/{set}/{lesson}/dev", post(dev_progress));
+        .route("/courses/{set}/dev-course", post(dev_course))
+        .route("/courses/{set}/dev-skip-pauses", post(dev_skip_pauses))
+        .route("/courses/{set}/{lesson}/dev", post(dev_progress));
     router.with_state(members)
+}
+
+/// Sends an old /lessons URL to the same page under /courses, query and all.
+async fn old_lessons_url(uri: Uri) -> Response {
+    let rest = uri
+        .path_and_query()
+        .map_or("", |path| path.as_str())
+        .strip_prefix("/lessons")
+        .unwrap_or_default();
+    Redirect::permanent(&format!("/courses{rest}")).into_response()
 }
 
 /// A failure, such as of the database, shown as a server error.
@@ -427,7 +441,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
-                    a href=(href("/lessons", language)) { (t.lessons_title) }
+                    a href=(href("/courses", language)) { (t.lessons_title) }
                     @for (practices, title) in &visit.practices {
                         " · " a href=(practices) { (title) }
                     }
@@ -543,7 +557,7 @@ async fn show_email_page(
 ) -> Page {
     let visit = members.visit(query, headers).await?;
     if visit.user.is_some() {
-        return Ok(redirect("/lessons", visit.language));
+        return Ok(redirect("/courses", visit.language));
     }
     Ok((page_headers(), email_page(&visit, kind, "", None)).into_response())
 }
@@ -757,7 +771,7 @@ async fn confirm(
     tracing::info!(user = user.id, "Logged in");
     Ok((
         [(header::SET_COOKIE, members.session_cookie(&token))],
-        redirect("/lessons", visit.language),
+        redirect("/courses", visit.language),
     )
         .into_response())
 }
@@ -829,7 +843,7 @@ async fn account_page(
                 }
                 h2 #courses { (t.courses_title) }
                 @if purchases.is_empty() {
-                    p { (linked_markup(t.no_courses, &[("courses", &href("/lessons", language), t.courses_link)])) }
+                    p { (linked_markup(t.no_courses, &[("courses", &href("/courses", language), t.courses_link)])) }
                 } @else {
                     ul.courses {
                         @for purchase in &purchases {
@@ -844,7 +858,7 @@ async fn account_page(
                 }
                 @if members.develops(Some(user)) {
                     @for set in &forms {
-                        form.email-form method="post" action=(href(&format!("/lessons/{}/dev-course", set.slug), language)) {
+                        form.email-form method="post" action=(href(&format!("/courses/{}/dev-course", set.slug), language)) {
                             button type="submit" {
                                 @if owned.contains(&set.slug) { "Development: give back " } @else { "Development: own " }
                                 (set.title(language))
@@ -1511,12 +1525,12 @@ impl Members {
             page_headers(),
             page(
                 visit,
-                "/lessons",
+                "/courses",
                 t.courses_title,
                 &html! {
                     h2 { (t.courses_title) }
                     p.error role="alert" { (t.payment_unavailable) }
-                    p.lesson-nav { a href=(href("/lessons", visit.language)) { (t.lessons_title) } }
+                    p.lesson-nav { a href=(href("/courses", visit.language)) { (t.lessons_title) } }
                 },
             ),
         )
@@ -1550,7 +1564,7 @@ impl Members {
                 h3 { (t.course_price.replace("{set}", set.title(language)).replace("{price}", &price)) }
                 p { (t.course_offer) }
                 @if visit.user.is_some() {
-                    form.email-form method="post" action=(href(&format!("/lessons/{}/buy", set.slug), language)) {
+                    form.email-form method="post" action=(href(&format!("/courses/{}/buy", set.slug), language)) {
                         label.checkbox {
                             input type="checkbox" name="withdrawal" value="yes" required;
                             " " span { (t.withdrawal_consent) }
@@ -1621,7 +1635,7 @@ async fn buy_course(
     let (Some(set), Some(stripe)) = (set, &members.stripe) else {
         return Ok(not_found(language));
     };
-    let set_page = format!("/lessons/{}", set.slug);
+    let set_page = format!("/courses/{}", set.slug);
     let Some(prices) = stripe.prices() else {
         return Ok(Members::payment_unavailable(&visit));
     };
@@ -1704,7 +1718,7 @@ async fn course_welcome(
         page_headers(),
         page(
             &visit,
-            &format!("/lessons/{}", set.slug),
+            &format!("/courses/{}", set.slug),
             t.welcome_title,
             &html! {
                 h2 { (t.welcome_title) }
@@ -1829,8 +1843,8 @@ async fn legal_page(
 /// The address of a set's page, or of a lesson's page with `lesson`.
 fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
     match lesson {
-        Some(lesson) => href(&format!("/lessons/{}/{}", set.slug, lesson.slug), language),
-        None => href(&format!("/lessons/{}", set.slug), language),
+        Some(lesson) => href(&format!("/courses/{}/{}", set.slug, lesson.slug), language),
+        None => href(&format!("/courses/{}", set.slug), language),
     }
 }
 
@@ -2429,7 +2443,7 @@ async fn course_page(
         page_headers(),
         page(
             &visit,
-            "/lessons",
+            "/courses",
             t.lessons_title,
             &html! {
                 h2 { (t.lessons_title) }
@@ -2519,7 +2533,7 @@ async fn set_page(
         page_headers(),
         page(
             &visit,
-            &format!("/lessons/{}", set.slug),
+            &format!("/courses/{}", set.slug),
             set.title(language),
             &html! {
                 h2 { (set.title(language)) }
@@ -2557,7 +2571,7 @@ async fn set_page(
                         (dev_skip_pauses_button(set, progress.skip_pauses.contains(&set.slug), language))
                     }
                     p.lesson-nav {
-                        a href=(href("/lessons", language)) { (t.lessons_title) }
+                        a href=(href("/courses", language)) { (t.lessons_title) }
                     }
                 }
             },
@@ -2630,7 +2644,7 @@ fn names_link(
     html! {
         @if enough {
             p.names-link {
-                a href=(href(&format!("/lessons/{}/names", set.slug), language)) { (t.names_link) }
+                a href=(href(&format!("/courses/{}/names", set.slug), language)) { (t.names_link) }
             }
         }
     }
@@ -2664,7 +2678,7 @@ async fn names_page(
     let t = &visit.t;
     let given = given.map(|Query(given)| given).unwrap_or_default();
     let answered = answered_names(&passed, &given);
-    let path = format!("/lessons/{}/names", set.slug);
+    let path = format!("/courses/{}/names", set.slug);
     let content = html! {
         p.lesson-meta {
             a href=(set_href(set, None, language)) { (set.title(language)) }
@@ -2915,7 +2929,7 @@ async fn lesson_page(
         page_headers(),
         page(
             &visit,
-            &format!("/lessons/{}/{}", set.slug, lesson.slug),
+            &format!("/courses/{}/{}", set.slug, lesson.slug),
             lesson.title(language),
             &content,
         ),
@@ -2926,7 +2940,7 @@ async fn lesson_page(
 /// Developers only, see `Members::develops`: buttons on a lesson of a form to change the progress
 /// in its set, see `dev_progress`.
 fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Language) -> Markup {
-    let path = format!("/lessons/{}/{}", set.slug, lesson.slug);
+    let path = format!("/courses/{}/{}", set.slug, lesson.slug);
     let action = href(&format!("{path}/dev"), language);
     let button = |value: &str, label: &str| {
         html! { button type="submit" name="action" value=(value) { (label) } }
@@ -3046,7 +3060,7 @@ fn lesson_meta(
 /// Developers only, see `Members::develops`: the button on a form's page for `dev_skip_pauses`.
 fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Markup {
     html! {
-        form.email-form method="post" action=(href(&format!("/lessons/{}/dev-skip-pauses", set.slug), language)) {
+        form.email-form method="post" action=(href(&format!("/courses/{}/dev-skip-pauses", set.slug), language)) {
             button type="submit" {
                 @if skipping {
                     "Development: stop skipping this set's pauses"
@@ -3320,7 +3334,7 @@ fn quiz_form(
             .collect()
     };
     let action = href(
-        &format!("/lessons/{}/{}/answer", set.slug, lesson.slug),
+        &format!("/courses/{}/{}/answer", set.slug, lesson.slug),
         language,
     );
     html! {
@@ -3767,7 +3781,7 @@ mod tests {
                 .post("/login/confirm?lang=en", None, &format!("token={token}"))
                 .await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER);
-            assert_eq!(reply.location(), "/lessons?lang=en");
+            assert_eq!(reply.location(), "/courses?lang=en");
             Ok(reply.session().ok_or("no session cookie")?)
         }
     }
@@ -3816,7 +3830,7 @@ mod tests {
         // Visitors see nothing of the course. Logging in still points to
         // registering, as developers come to log in before they have an
         // account.
-        for uri in ["/lessons?lang=en", "/lessons/slow-set?lang=en"] {
+        for uri in ["/courses?lang=en", "/courses/slow-set?lang=en"] {
             let reply = site.get(uri, None).await?;
             assert_eq!(reply.location(), "/login?lang=en", "{uri}");
         }
@@ -3856,7 +3870,7 @@ mod tests {
             .ok_or("no user")?;
         assert_eq!(site.members.accounts.courses(user.id).await?.len(), 0);
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         let reply = site.get("/account?lang=en", Some(&session)).await?;
@@ -3933,6 +3947,24 @@ mod tests {
     }
 
     /// A member can download everything stored about them, and only they
+    #[tokio::test]
+    async fn old_lessons_urls_lead_to_the_courses() -> TestResult {
+        let site = site(false).await?;
+        for (old, new) in [
+            ("/lessons", "/courses"),
+            ("/lessons?lang=fi", "/courses?lang=fi"),
+            (
+                "/lessons/slow-set/opening?lang=en",
+                "/courses/slow-set/opening?lang=en",
+            ),
+        ] {
+            let reply = site.get(old, None).await?;
+            assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{old}");
+            assert_eq!(reply.location(), new, "{old}");
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn downloads_a_members_own_data() -> TestResult {
         let site = site(false).await?;
@@ -4044,7 +4076,7 @@ mod tests {
             .post("/login/confirm?lang=fi", None, &format!("token={token}"))
             .await?;
         assert_eq!(reply.status, StatusCode::SEE_OTHER);
-        assert_eq!(reply.location(), "/lessons?lang=fi");
+        assert_eq!(reply.location(), "/courses?lang=fi");
         let cookie = reply.headers[header::SET_COOKIE].to_str()?;
         assert!(
             cookie.ends_with("; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"),
@@ -4186,14 +4218,14 @@ mod tests {
     #[tokio::test]
     async fn visitors_see_the_lessons_but_must_log_in_to_open_them() -> TestResult {
         let site = site(false).await?;
-        let reply = site.get("/lessons?lang=en", None).await?;
-        assert!(reply.body.contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
+        let reply = site.get("/courses?lang=en", None).await?;
+        assert!(reply.body.contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
         assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
         // The courses' list doesn't ask them to log in; a course's page does.
         let login = r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#;
         assert!(!reply.body.contains(login), "{}", reply.body);
-        let reply = site.get("/lessons/slow-set?lang=en", None).await?;
+        let reply = site.get("/courses/slow-set?lang=en", None).await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(login), "{}", reply.body);
         // Locked, until they log in
@@ -4203,19 +4235,19 @@ mod tests {
         assert!(
             !reply
                 .body
-                .contains(r#"href="/lessons/slow-set/preparation"#)
+                .contains(r#"href="/courses/slow-set/preparation"#)
         );
 
-        for uri in ["/lessons/slow-set/preparation?lang=en", "/account?lang=en"] {
+        for uri in ["/courses/slow-set/preparation?lang=en", "/account?lang=en"] {
             let reply = site.get(uri, None).await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{uri}");
             assert_eq!(reply.location(), "/login?lang=en", "{uri}");
         }
         let reply = site
-            .post("/lessons/slow-set/preparation/complete?lang=en", None, "")
+            .post("/courses/slow-set/preparation/complete?lang=en", None, "")
             .await?;
         assert_eq!(reply.location(), "/login?lang=en");
-        let reply = site.get("/lessons/missing?lang=fi", None).await?;
+        let reply = site.get("/courses/missing?lang=fi", None).await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         Ok(())
     }
@@ -4225,21 +4257,21 @@ mod tests {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/preparation?lang=en">Preparation</a>"#)
+                .contains(r#"<a href="/courses/slow-set/preparation?lang=en">Preparation</a>"#)
         );
         // Free, but in order: Opening waits for Preparation to be passed.
         assert!(
             !reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/opening?lang=en">"#)
+                .contains(r#"<a href="/courses/slow-set/opening?lang=en">"#)
         );
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         let ann = site
@@ -4253,23 +4285,23 @@ mod tests {
             .complete(ann.id, "slow-set/preparation", Utc::now())
             .await?;
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/opening?lang=en">Opening</a>"#)
+                .contains(r#"<a href="/courses/slow-set/opening?lang=en">Opening</a>"#)
         );
         assert!(reply.body.contains(
             &format!(r#"<li class="locked"><span class="movement-numbers">5</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Single Whip</span></li>"#)
         ));
 
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta"><a href="/lessons/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/lessons/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
+            r#"<p class="lesson-meta"><a href="/courses/slow-set?lang=en">Slow Set</a> · Movements 2–3 · Free</p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
         ));
         assert!(
             reply
@@ -4284,18 +4316,18 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/opening?lang=fi" lang="fi">"#)
+                .contains(r#"<a href="/courses/slow-set/opening?lang=fi" lang="fi">"#)
         );
 
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains(r#"This class is part of the <a href="/lessons/slow-set?lang=en#buy">Slow Set</a> course."#), "{}", reply.body);
+        assert!(reply.body.contains(r#"This class is part of the <a href="/courses/slow-set?lang=en#buy">Slow Set</a> course."#), "{}", reply.body);
         assert!(!reply.body.contains("Hook the hand"));
         // The practices are open without a course.
         let reply = site
-            .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
+            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         Ok(())
@@ -4314,7 +4346,7 @@ mod tests {
         site.members.accounts.give_courses(user.id).await?;
 
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(
@@ -4324,11 +4356,11 @@ mod tests {
         );
         // It points to where to go on from.
         assert!(reply.body.contains(
-            r#"<p>Continue from <a href="/lessons/slow-set/preparation?lang=en">Preparation</a>.</p>"#
+            r#"<p>Continue from <a href="/courses/slow-set/preparation?lang=en">Preparation</a>.</p>"#
         ));
 
         let reply = site
-            .get("/lessons/slow-set/preparation?lang=fi", Some(&session))
+            .get("/courses/slow-set/preparation?lang=fi", Some(&session))
             .await?;
         assert!(reply.body.contains("<h3>Jalat</h3>"));
         // What the blog has on the movement, searched by its English name
@@ -4341,30 +4373,30 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/opening?lang=fi" rel="next">"#),
+                .contains(r#"<a href="/courses/slow-set/opening?lang=fi" rel="next">"#),
             "{}",
             reply.body
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         let reply = site
-            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .get("/courses/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("You have passed this class."));
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/opening?lang=en" rel="next">"#)
+                .contains(r#"<a href="/courses/slow-set/opening?lang=en" rel="next">"#)
         );
 
         // A quiz lesson can't be marked practiced outside development.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/complete?lang=en",
+                "/courses/slow-set/opening/complete?lang=en",
                 Some(&session),
                 "",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set/opening?lang=en");
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
 
         site.members
@@ -4372,14 +4404,14 @@ mod tests {
             .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
             .await?;
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains("Hook the hand"));
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/lessons/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Free</span></span></li>"#)));
+        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/courses/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Free</span></span></li>"#)));
         Ok(())
     }
 
@@ -4400,9 +4432,9 @@ mod tests {
 
         // A quiz lesson asks its questions, its answer among other lessons.
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<form class="quiz" id="quiz" method="post" action="/lessons/slow-set/opening/answer?lang=en"><fieldset><legend>What's the name of the next movement?</legend>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<form class="quiz" id="quiz" method="post" action="/courses/slow-set/opening/answer?lang=en"><fieldset><legend>What's the name of the next movement?</legend>"#), "{}", reply.body);
         assert!(reply.body.contains(
             r#"<input type="radio" name="q0" value="single-whip" required> Single Whip</label>"#
         ));
@@ -4415,7 +4447,7 @@ mod tests {
         // A wrong answer leads back to the quiz, the lesson not passed.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "q0=preparation&q1=To+shoulder+height",
             )
@@ -4423,11 +4455,11 @@ mod tests {
         // The question answered right is kept, chosen again in the form.
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong&q1=To%20shoulder%20height#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q1=To%20shoulder%20height#quiz"
         );
         let reply = site
             .get(
-                "/lessons/slow-set/opening?lang=fi&quiz=wrong&q1=To%20shoulder%20height",
+                "/courses/slow-set/opening?lang=fi&quiz=wrong&q1=To%20shoulder%20height",
                 Some(&session),
             )
             .await?;
@@ -4452,28 +4484,28 @@ mod tests {
         assert!(reply.body.contains("> Yksittäinen ruoska</label>"));
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "",
             )
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
 
         // The right answer passes it, and the lesson says so, linking on.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "q0=single-whip&q1=To+shoulder+height",
             )
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+            "/courses/slow-set/opening?lang=en&quiz=right#passed"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
         Ok(())
@@ -4497,29 +4529,29 @@ mod tests {
         }
         let reply = site
             .get(
-                "/lessons/slow-set/opening?lang=en&quiz=right",
+                "/courses/slow-set/opening?lang=en&quiz=right",
                 Some(&session),
             )
             .await?;
         assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this class.</p>"#)));
         assert!(reply.body.contains(
-            r#"Next: <a href="/lessons/slow-set/single-whip?lang=en" rel="next">Single Whip</a> →"#
+            r#"Next: <a href="/courses/slow-set/single-whip?lang=en" rel="next">Single Whip</a> →"#
         ));
         // Later visits leave "Right!" out.
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this class.</p>"#)));
         assert!(!reply.body.contains(r#"class="quiz""#));
         // Answering again changes nothing.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "q0=preparation",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/opening?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set/opening?lang=en");
         Ok(())
     }
 
@@ -4542,17 +4574,17 @@ mod tests {
         // Opening pauses: passed today, it says so and links on all the same.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "q0=single-whip&q1=To+shoulder+height",
             )
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+            "/courses/slow-set/opening?lang=en&quiz=right#passed"
         );
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens tomorrow.<script"#)));
         assert!(
@@ -4566,7 +4598,7 @@ mod tests {
 
         // The next lesson waits, its quiz too.
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=fi", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=fi", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(
@@ -4574,26 +4606,26 @@ mod tests {
                 .body
                 .contains("</span><span>Tämä oppitunti avautuu huomenna.")
         );
-        assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/lessons/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
+        assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/courses/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
         assert!(!reply.body.contains("Hook the hand"));
         assert!(reply.body.contains("/static/next-day.js"));
         let reply = site
             .post(
-                "/lessons/slow-set/single-whip/answer?lang=en",
+                "/courses/slow-set/single-whip/answer?lang=en",
                 Some(&session),
                 "q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set/single-whip?lang=en");
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#)));
         assert!(reply.body.contains("/static/next-day.js"));
         // A page with nothing waiting for tomorrow doesn't reload.
         let reply = site
-            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .get("/courses/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("next-day.js"));
         Ok(())
@@ -4637,7 +4669,7 @@ mod tests {
 
         // A list for each place, each thing in it once.
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=fi", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=fi", Some(&session))
             .await?;
         assert!(
             reply
@@ -4667,13 +4699,13 @@ mod tests {
         // Every place must be right.
         let answer = |order: &'static str| {
             site.post(
-                "/lessons/slow-set/single-whip/answer?lang=en",
+                "/courses/slow-set/single-whip/answer?lang=en",
                 Some(&session),
                 order,
             )
         };
         // The question answered right is kept for the form.
-        let wrong = "/lessons/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation#quiz";
+        let wrong = "/courses/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation#quiz";
         assert_eq!(
             answer("q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A")
                 .await?
@@ -4694,7 +4726,7 @@ mod tests {
             .to_string();
         assert_eq!(
             kept,
-            "/lessons/slow-set/single-whip?lang=en&quiz=wrong&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng#quiz"
+            "/courses/slow-set/single-whip?lang=en&quiz=wrong&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng#quiz"
         );
         let reply = site.get(&kept, Some(&session)).await?;
         let selected = reply.body.matches(" selected>").count();
@@ -4708,7 +4740,7 @@ mod tests {
             answer("q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng")
                 .await?
                 .location(),
-            "/lessons/slow-set/single-whip?lang=en&quiz=right#passed"
+            "/courses/slow-set/single-whip?lang=en&quiz=right#passed"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
         Ok(())
@@ -4735,11 +4767,11 @@ mod tests {
             .await?;
         site.members.note_questions(Utc::now()).await?;
 
-        let note = r#"There are 2 new questions for you. Start from <a href="/lessons/slow-set/opening?lang=en#new">Opening</a>."#;
-        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        let note = r#"There are 2 new questions for you. Start from <a href="/courses/slow-set/opening?lang=en#new">Opening</a>."#;
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(note), "{}", reply.body);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(note));
         assert!(
@@ -4747,7 +4779,7 @@ mod tests {
                 .body
                 .contains(r#"<span class="lesson-meta new-questions"> · New questions</span>"#)
         );
-        let opening = "/lessons/slow-set/opening?lang=en";
+        let opening = "/courses/slow-set/opening?lang=en";
         let reply = site.get(opening, Some(&session)).await?;
         assert!(
             reply.body.contains("You have passed this class"),
@@ -4761,7 +4793,7 @@ mod tests {
         // One answered right is kept, the lesson staying passed either way.
         let answer = |answers: &'static str| {
             site.post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 answers,
             )
@@ -4769,7 +4801,7 @@ mod tests {
         let reply = answer("q0=single-whip&q1=Above+the+head").await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
         );
         let reply = site.get(reply.location(), Some(&session)).await?;
         assert!(reply.body.contains(r#"<h3 id="new">New question</h3>"#));
@@ -4777,21 +4809,21 @@ mod tests {
         assert!(!reply.body.contains("What's the name of the next movement?"));
         assert!(reply.body.contains("How high do you raise your hands?"));
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(
-            r#"There's a new question for you in <a href="/lessons/slow-set/opening?lang=en#new">Opening</a>."#
+            r#"There's a new question for you in <a href="/courses/slow-set/opening?lang=en#new">Opening</a>."#
         ));
 
         let reply = answer("q1=To+shoulder+height").await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=right#passed"
+            "/courses/slow-set/opening?lang=en&quiz=right#passed"
         );
         let reply = site.get(opening, Some(&session)).await?;
         assert!(!reply.body.contains("New question"));
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("new question"));
         assert!(!reply.body.contains("New question"));
@@ -4818,7 +4850,7 @@ mod tests {
             .await?;
 
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(
             reply
@@ -4834,7 +4866,7 @@ mod tests {
                 .contains(r#"value="Above the head" required> Above the head</label>"#)
         );
         let reply = site
-            .get("/lessons/slow-set/opening?lang=fi", Some(&session))
+            .get("/courses/slow-set/opening?lang=fi", Some(&session))
             .await?;
         assert!(
             reply
@@ -4844,14 +4876,14 @@ mod tests {
         // Every question must be answered right.
         let reply = site
             .post(
-                "/lessons/slow-set/opening/answer?lang=en",
+                "/courses/slow-set/opening/answer?lang=en",
                 Some(&session),
                 "q0=single-whip&q1=Above+the+head",
             )
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         Ok(())
@@ -4861,36 +4893,36 @@ mod tests {
     async fn practices_are_in_the_navigation_not_among_the_classes() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
         assert!(
             reply
                 .body
-                .contains(r#"<li><a href="/lessons/slow-set?lang=en">Slow Set</a>"#),
+                .contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a>"#),
             "{}",
             reply.body
         );
         assert!(
             !reply
                 .body
-                .contains(r#"<li><a href="/lessons/practices?lang=en">"#),
+                .contains(r#"<li><a href="/courses/practices?lang=en">"#),
             "{}",
             reply.body
         );
-        let nav = r#"<p class="member-nav"><a href="/lessons?lang=fi">Kurssit</a> · <a href="/lessons/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
+        let nav = r#"<p class="member-nav"><a href="/courses?lang=fi">Kurssit</a> · <a href="/courses/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
         for uri in [
-            "/lessons?lang=fi",
-            "/lessons/practices?lang=fi",
+            "/courses?lang=fi",
+            "/courses/practices?lang=fi",
             "/account?lang=fi",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(nav), "{uri}: {}", reply.body);
         }
         // Visitors who aren't logged in see the way to log in instead.
-        let reply = site.get("/lessons?lang=en", None).await?;
+        let reply = site.get("/courses?lang=en", None).await?;
         assert!(
             !reply
                 .body
-                .contains(r#"<a href="/lessons/practices?lang=en">Practices</a> ·"#)
+                .contains(r#"<a href="/courses/practices?lang=en">Practices</a> ·"#)
         );
         Ok(())
     }
@@ -4909,24 +4941,24 @@ mod tests {
         // Without a course the practices are open too, but for one
         // waiting for a lesson.
         let reply = site
-            .get("/lessons/practices?lang=en", Some(&session))
+            .get("/courses/practices?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/courses/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/courses/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
         let reply = site
-            .get("/lessons/practices/standing?lang=en", Some(&session))
+            .get("/courses/practices/standing?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(!reply.body.contains(r#"<form class="quiz""#));
         assert!(!reply.body.contains("Mark as practiced"));
 
         let reply = site
-            .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
+            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         // An exercise links to the blog too.
         assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">Read about Silk Reeling in the Tai Chi Wayfarer blog</a></p>"#), "{}", reply.body);
         let reply_fi = site
-            .get("/lessons/practices/silk-reeling?lang=fi", Some(&session))
+            .get("/courses/practices/silk-reeling?lang=fi", Some(&session))
             .await?;
         assert!(
             reply_fi
@@ -4938,31 +4970,31 @@ mod tests {
         assert!(!reply.body.contains("lesson-nav"), "{}", reply.body);
         assert!(
             reply.body.contains(
-                r#"<p class="lesson-meta"><a href="/lessons/practices?lang=en">Practices</a></p>"#
+                r#"<p class="lesson-meta"><a href="/courses/practices?lang=en">Practices</a></p>"#
             ),
             "{}",
             reply.body
         );
         let reply = site
-            .get("/lessons/practices/push-hands?lang=en", Some(&session))
+            .get("/courses/practices/push-hands?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(reply.body.contains(
-            r#"Opens when you have passed <a href="/lessons/slow-set/opening?lang=en">Opening</a>."#
+            r#"Opens when you have passed <a href="/courses/slow-set/opening?lang=en">Opening</a>."#
         ));
 
-        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
         assert!(
             reply.body.contains(
                 "Slow Set</a><span class=\"lesson-meta\"> · 0 of 3 classes passed</span>"
             )
         );
-        assert!(reply.body.contains(r#"Fast Set</a><span class="lesson-meta"> · Opens when <a href="/lessons/slow-set?lang=en">Slow Set</a> is finished.</span>"#));
+        assert!(reply.body.contains(r#"Fast Set</a><span class="lesson-meta"> · Opens when <a href="/courses/slow-set?lang=en">Slow Set</a> is finished.</span>"#));
         let reply = site
-            .get("/lessons/fast-set?lang=fi", Some(&session))
+            .get("/courses/fast-set?lang=fi", Some(&session))
             .await?;
         assert!(reply.body.contains(
-            r#"Avautuu, kun <a href="/lessons/slow-set?lang=fi">Hidas sarja</a> on suoritettu."#
+            r#"Avautuu, kun <a href="/courses/slow-set?lang=fi">Hidas sarja</a> on suoritettu."#
         ));
         assert!(
             reply
@@ -4970,7 +5002,7 @@ mod tests {
                 .contains(&format!(r#"<li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Lukittu" title="Lukittu">{ICON_LOCKED}</span>Nopea avaus</span></li>"#))
         );
         let reply = site
-            .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
+            .get("/courses/fast-set/fast-opening?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(!reply.body.contains("Practice fast-opening"));
@@ -4982,7 +5014,7 @@ mod tests {
                 .await?;
         }
         let reply = site
-            .get("/lessons/practices/push-hands?lang=en", Some(&session))
+            .get("/courses/practices/push-hands?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         // single-whip is passed by a quiz, so it is marked here directly.
@@ -4990,7 +5022,7 @@ mod tests {
             .accounts
             .complete(user.id, "slow-set/single-whip", Utc::now())
             .await?;
-        let reply = site.get("/lessons?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
         assert!(
             reply
                 .body
@@ -5026,25 +5058,25 @@ mod tests {
         // The last lesson of a passed set shows the set's own text for it,
         // and links to the set it opened.
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert!(
-            reply.body.contains(r#"<div class="set-passed"><div class="lesson-text"><p>Well done: now <a href="/lessons/slow-set/preparation?lang=en#movement-1">practice it</a> every day.</p>"#),
+            reply.body.contains(r#"<div class="set-passed"><div class="lesson-text"><p>Well done: now <a href="/courses/slow-set/preparation?lang=en#movement-1">practice it</a> every day.</p>"#),
             "{}",
             reply.body
         );
         assert!(
             reply
                 .body
-                .contains(r#"src="/lessons/slow-set/videos/whole.mp4?lang=en""#)
+                .contains(r#"src="/courses/slow-set/videos/whole.mp4?lang=en""#)
         );
         assert!(
             reply
                 .body
-                .contains(r#"Next: <a href="/lessons/fast-set?lang=en">Fast Set</a> →"#)
+                .contains(r#"Next: <a href="/courses/fast-set?lang=en">Fast Set</a> →"#)
         );
         // Its videos are for those who have passed the set only.
-        let video = "/lessons/slow-set/videos/whole.mp4?lang=en";
+        let video = "/courses/slow-set/videos/whole.mp4?lang=en";
         let reply = site.get(video, Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: whole\n");
@@ -5052,37 +5084,37 @@ mod tests {
         let reply = site.get(video, Some(&other)).await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         let reply = site
-            .get("/lessons/slow-set/videos/intro.mp4?lang=en", Some(&other))
+            .get("/courses/slow-set/videos/intro.mp4?lang=en", Some(&other))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("You've passed the whole set."));
         // Its earlier lessons don't.
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("set-passed"));
 
         // Passing the last lesson of a set leads back to it, which says so.
         let reply = site
-            .get("/lessons/fast-set?lang=en", Some(&session))
+            .get("/courses/fast-set?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("passed the whole set"));
         let reply = site
             .post(
-                "/lessons/fast-set/fast-opening/complete?lang=en",
+                "/courses/fast-set/fast-opening/complete?lang=en",
                 Some(&session),
                 "",
             )
             .await?;
         assert_eq!(
             reply.location(),
-            "/lessons/fast-set/fast-opening?lang=en#passed"
+            "/courses/fast-set/fast-opening?lang=en#passed"
         );
         let reply = site
-            .get("/lessons/fast-set/fast-opening?lang=en", Some(&session))
+            .get("/courses/fast-set/fast-opening?lang=en", Some(&session))
             .await?;
         assert!(
             reply.body.contains(r#"<div class="set-passed"><p>Congratulations, you've passed the whole set!</p></div>"#),
@@ -5100,26 +5132,26 @@ mod tests {
         // A lesson passed by practicing is passed once opened, as for
         // members, with no button to mark it.
         let reply = site
-            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .get("/courses/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("mark practiced today"));
         assert!(reply.body.contains(r#"rel="next""#), "{}", reply.body);
         // A quiz, in development, can be marked too.
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("Development: mark practiced today"));
         assert!(!reply.body.contains("Mark as practiced"));
         let reply = site
             .post(
-                "/lessons/slow-set/opening/complete?lang=en",
+                "/courses/slow-set/opening/complete?lang=en",
                 Some(&session),
                 "",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set/single-whip?lang=en");
         let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("mark practiced today"));
 
@@ -5127,7 +5159,7 @@ mod tests {
         assert!(reply.body.contains("Development: own Slow Set"));
         assert!(reply.body.contains("Development: own Fast Set"));
         assert!(reply.body.contains("No courses yet"));
-        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
+        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
@@ -5136,19 +5168,19 @@ mod tests {
             reply.body
         );
         assert!(reply.body.contains("Development: give back Slow Set"));
-        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
+        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(reply.body.contains("No courses yet"));
         // Only forms are courses.
         let reply = site
-            .post("/lessons/practices/dev-course?lang=en", Some(&session), "")
+            .post("/courses/practices/dev-course?lang=en", Some(&session), "")
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
 
         let production = self::site(false).await?;
         let reply = production
-            .post("/lessons/slow-set/dev-course", None, "")
+            .post("/courses/slow-set/dev-course", None, "")
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         Ok(())
@@ -5176,7 +5208,7 @@ mod tests {
         let student = site.register("bob@example.fi").await?;
         for session in [&developer, &student] {
             site.post(
-                "/lessons/slow-set/preparation/complete?lang=en",
+                "/courses/slow-set/preparation/complete?lang=en",
                 Some(session),
                 "",
             )
@@ -5184,7 +5216,7 @@ mod tests {
         }
 
         // Only the developer sees the tools, and only theirs answer.
-        let opening = "/lessons/slow-set/opening?lang=en";
+        let opening = "/courses/slow-set/opening?lang=en";
         let reply = site.get(opening, Some(&developer)).await?;
         assert!(reply.body.contains("Development: mark practiced today"));
         assert!(reply.body.contains("Development: start the set here"));
@@ -5195,7 +5227,7 @@ mod tests {
         let reply = site.get("/account?lang=en", Some(&student)).await?;
         assert!(!reply.body.contains("Development:"));
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&developer))
+            .get("/courses/slow-set?lang=en", Some(&developer))
             .await?;
         assert!(reply.body.contains("Development: skip this set"));
         // How many questions each quiz has, to see where they're missing.
@@ -5207,16 +5239,16 @@ mod tests {
             reply.body
         );
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&student))
+            .get("/courses/slow-set?lang=en", Some(&student))
             .await?;
         assert!(!reply.body.contains("Development:"));
         assert!(!reply.body.contains("questions"));
 
         let tools = [
-            ("/lessons/slow-set/dev-course?lang=en", ""),
-            ("/lessons/slow-set/dev-skip-pauses?lang=en", ""),
+            ("/courses/slow-set/dev-course?lang=en", ""),
+            ("/courses/slow-set/dev-skip-pauses?lang=en", ""),
             (
-                "/lessons/slow-set/single-whip/dev?lang=en",
+                "/courses/slow-set/single-whip/dev?lang=en",
                 "action=start-here",
             ),
         ];
@@ -5227,14 +5259,14 @@ mod tests {
             }
         }
         // A quiz isn't passed by marking it, for others.
-        let complete = "/lessons/slow-set/opening/complete?lang=en";
+        let complete = "/courses/slow-set/opening/complete?lang=en";
         let reply = site.post(complete, Some(&student), "").await?;
         assert_eq!(reply.location(), opening);
         let reply = site.get(opening, Some(&student)).await?;
         assert!(!reply.body.contains("lesson-passed"));
 
         let reply = site.post(complete, Some(&developer), "").await?;
-        assert_eq!(reply.location(), "/lessons/slow-set/single-whip?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set/single-whip?lang=en");
         for (path, form) in tools {
             let reply = site.post(path, Some(&developer), form).await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
@@ -5254,7 +5286,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
+        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let status = |uri: &'static str| {
             let site = &site;
@@ -5263,21 +5295,21 @@ mod tests {
                 Ok::<_, Box<dyn std::error::Error>>(site.get(uri, Some(session)).await?.status)
             }
         };
-        let whip = "/lessons/slow-set/single-whip?lang=en";
+        let whip = "/courses/slow-set/single-whip?lang=en";
         let dev = |lesson: &str, action: &str| {
             let (site, session) = (&site, &session);
-            let uri = format!("/lessons/slow-set/{lesson}/dev?lang=en");
+            let uri = format!("/courses/slow-set/{lesson}/dev?lang=en");
             let form = format!("action={action}");
             async move { site.post(&uri, Some(session), &form).await }
         };
         assert_eq!(status(whip).await?, StatusCode::FORBIDDEN);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/lessons/slow-set/single-whip?lang=en">"#),
+                .contains(r#"<a href="/courses/slow-set/single-whip?lang=en">"#),
             "{}",
             reply.body
         );
@@ -5312,7 +5344,7 @@ mod tests {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/lessons?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
+        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/courses?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
         let user = site
             .members
             .accounts
@@ -5349,7 +5381,7 @@ mod tests {
             "{}",
             reply.body
         );
-        let whip = "/lessons/slow-set/single-whip?lang=en";
+        let whip = "/courses/slow-set/single-whip?lang=en";
         assert_eq!(
             site.get(whip, Some(&session)).await?.status,
             StatusCode::FORBIDDEN
@@ -5361,7 +5393,7 @@ mod tests {
     async fn development_skips_pauses_and_waits_a_day() -> TestResult {
         let site = site(true).await?;
         let session = site.register("ann@example.fi").await?;
-        site.post("/lessons/slow-set/dev-course?lang=en", Some(&session), "")
+        site.post("/courses/slow-set/dev-course?lang=en", Some(&session), "")
             .await?;
         let status = |uri: &'static str| {
             let site = &site;
@@ -5370,18 +5402,18 @@ mod tests {
                 Ok::<_, Box<dyn std::error::Error>>(site.get(uri, Some(session)).await?.status)
             }
         };
-        let whip = "/lessons/slow-set/single-whip?lang=en";
-        let next_day = "/lessons/slow-set/opening/dev?lang=en";
-        let skip = "/lessons/slow-set/dev-skip-pauses?lang=en";
+        let whip = "/courses/slow-set/single-whip?lang=en";
+        let next_day = "/courses/slow-set/opening/dev?lang=en";
+        let skip = "/courses/slow-set/dev-skip-pauses?lang=en";
         site.post(
-            "/lessons/slow-set/preparation/complete?lang=en",
+            "/courses/slow-set/preparation/complete?lang=en",
             Some(&session),
             "",
         )
         .await?;
         // Passing the opening today pauses the set until tomorrow.
         site.post(
-            "/lessons/slow-set/opening/complete?lang=en",
+            "/courses/slow-set/opening/complete?lang=en",
             Some(&session),
             "",
         )
@@ -5390,7 +5422,7 @@ mod tests {
         site.post(skip, Some(&session), "").await?;
         assert_eq!(status(whip).await?, StatusCode::OK);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("stop skipping this set's pauses"));
         site.post(skip, Some(&session), "").await?;
@@ -5404,16 +5436,16 @@ mod tests {
         let reply = production.get(whip, Some(&session)).await?;
         assert!(!reply.body.contains("Development"));
         let reply = production
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(
             !reply
                 .body
-                .contains(r#"href="/lessons/slow-set/single-whip"#)
+                .contains(r#"href="/courses/slow-set/single-whip"#)
         );
         let reply = production
             .post(
-                "/lessons/slow-set/preparation/dev?lang=en",
+                "/courses/slow-set/preparation/dev?lang=en",
                 Some(&session),
                 "action=start-here",
             )
@@ -5421,7 +5453,7 @@ mod tests {
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         let reply = production
             .post(
-                "/lessons/slow-set/dev-skip-pauses?lang=en",
+                "/courses/slow-set/dev-skip-pauses?lang=en",
                 Some(&session),
                 "",
             )
@@ -5434,7 +5466,7 @@ mod tests {
     async fn videos_are_shown_to_those_who_may_open_the_lesson() -> TestResult {
         let site = site(false).await?;
         let reply = site
-            .get("/lessons/slow-set/opening/videos/video.mp4?lang=en", None)
+            .get("/courses/slow-set/opening/videos/video.mp4?lang=en", None)
             .await?;
         assert_eq!(reply.location(), "/login?lang=en");
 
@@ -5442,7 +5474,7 @@ mod tests {
         // Opening is free, but waits for Preparation, its video too.
         let reply = site
             .get(
-                "/lessons/slow-set/opening/videos/video.mp4?lang=en",
+                "/courses/slow-set/opening/videos/video.mp4?lang=en",
                 Some(&session),
             )
             .await?;
@@ -5458,19 +5490,19 @@ mod tests {
             .complete(ann.id, "slow-set/preparation", Utc::now())
             .await?;
         let reply = site
-            .get("/lessons/slow-set/opening?lang=fi", Some(&session))
+            .get("/courses/slow-set/opening?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<figure class="lesson-video"><video controls preload="metadata" controlslist="nodownload" src="/lessons/slow-set/opening/videos/video.mp4?lang=fi">"#));
+        assert!(reply.body.contains(r#"<figure class="lesson-video"><video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/opening/videos/video.mp4?lang=fi">"#));
         assert!(reply.body.contains("<figcaption>Avaus edestä</figcaption>"));
         assert!(reply.body.contains("käyttöehtojen vastaista"));
         let reply = site
-            .get("/lessons/slow-set/preparation?lang=en", Some(&session))
+            .get("/courses/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("<video"));
 
         let reply = site
             .get(
-                "/lessons/slow-set/opening/videos/video.mp4?lang=en",
+                "/courses/slow-set/opening/videos/video.mp4?lang=en",
                 Some(&session),
             )
             .await?;
@@ -5481,7 +5513,7 @@ mod tests {
         assert_eq!(reply.headers[header::CONTENT_DISPOSITION], "inline");
 
         let request = Request::builder()
-            .uri("/lessons/slow-set/opening/videos/video.mp4?lang=en")
+            .uri("/courses/slow-set/opening/videos/video.mp4?lang=en")
             .header(header::COOKIE, format!("session={session}"))
             .header(header::RANGE, "bytes=0-2")
             .header(header::ACCEPT_ENCODING, "gzip, br")
@@ -5494,7 +5526,7 @@ mod tests {
 
         let reply = site
             .get(
-                "/lessons/slow-set/single-whip/videos/video-fi.mp4?lang=en",
+                "/courses/slow-set/single-whip/videos/video-fi.mp4?lang=en",
                 Some(&session),
             )
             .await?;
@@ -5502,14 +5534,14 @@ mod tests {
         assert_eq!(reply.body, "");
         let reply = site
             .get(
-                "/lessons/slow-set/preparation/videos/video.mp4?lang=en",
+                "/courses/slow-set/preparation/videos/video.mp4?lang=en",
                 Some(&session),
             )
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         // Only videos a text shows, not the lesson's other files
         for file in ["en.md", "other.mp4", "..%2Fopening%2Fvideo.mp4"] {
-            let uri = format!("/lessons/slow-set/opening/videos/{file}?lang=en");
+            let uri = format!("/courses/slow-set/opening/videos/{file}?lang=en");
             let reply = site.get(&uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{file}");
         }
@@ -5523,12 +5555,12 @@ mod tests {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         for (language, link) in [("en", "Courses"), ("fi", "Kurssit")] {
-            let uri = format!("/lessons/slow-set?lang={language}");
+            let uri = format!("/courses/slow-set?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(reply.body.contains(&format!(
-                r#"<p class="lesson-nav"><a href="/lessons?lang={language}">{link}</a></p>"#
+                r#"<p class="lesson-nav"><a href="/courses?lang={language}">{link}</a></p>"#
             )));
-            let uri = format!("/lessons/practices?lang={language}");
+            let uri = format!("/courses/practices?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(
                 !reply.body.contains(r#"<p class="lesson-nav">"#),
@@ -5542,22 +5574,22 @@ mod tests {
     #[tokio::test]
     async fn set_intros_show_their_videos_to_those_logged_in() -> TestResult {
         let site = site(false).await?;
-        let reply = site.get("/lessons/slow-set?lang=en", None).await?;
+        let reply = site.get("/courses/slow-set?lang=en", None).await?;
         assert!(reply.body.contains(r#"<h2>Slow Set</h2><div class="lesson-text set-intro"><p>The slow set, step by step"#), "{}", reply.body);
         assert!(!reply.body.contains("<video"));
         let reply = site
-            .get("/lessons/slow-set/videos/intro.mp4?lang=en", None)
+            .get("/courses/slow-set/videos/intro.mp4?lang=en", None)
             .await?;
         assert_eq!(reply.location(), "/login?lang=en");
 
         let session = site.register("ann@example.fi").await?;
         let reply = site
-            .get("/lessons/slow-set?lang=fi", Some(&session))
+            .get("/courses/slow-set?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/lessons/slow-set/videos/intro.mp4?lang=fi">"#));
+        assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/videos/intro.mp4?lang=fi">"#));
         assert!(reply.body.contains("<figcaption>Koko sarja</figcaption>"));
         let reply = site
-            .get("/lessons/slow-set/videos/intro.mp4?lang=en", Some(&session))
+            .get("/courses/slow-set/videos/intro.mp4?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: intro\n");
@@ -5571,7 +5603,7 @@ mod tests {
             .to_str()?
             .to_string();
         let request = Request::builder()
-            .uri("/lessons/slow-set/videos/intro.mp4?lang=en")
+            .uri("/courses/slow-set/videos/intro.mp4?lang=en")
             .header(header::COOKIE, format!("session={session}"))
             .header(header::IF_MODIFIED_SINCE, modified)
             .body(Body::empty())?;
@@ -5579,17 +5611,17 @@ mod tests {
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         // Only the videos the intro shows, not the set's other files
         for uri in [
-            "/lessons/slow-set/videos/en.md?lang=en",
-            "/lessons/slow-set/videos/lessons.toml?lang=en",
-            "/lessons/slow-set/videos/other.mp4?lang=en",
-            "/lessons/practices/videos/intro.mp4?lang=en",
-            "/lessons/no-such-set/videos/intro.mp4?lang=en",
+            "/courses/slow-set/videos/en.md?lang=en",
+            "/courses/slow-set/videos/lessons.toml?lang=en",
+            "/courses/slow-set/videos/other.mp4?lang=en",
+            "/courses/practices/videos/intro.mp4?lang=en",
+            "/courses/no-such-set/videos/intro.mp4?lang=en",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
         }
         let reply = site
-            .get("/lessons/practices?lang=en", Some(&session))
+            .get("/courses/practices?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("set-intro"));
         Ok(())
@@ -5598,7 +5630,7 @@ mod tests {
     #[tokio::test]
     async fn the_course_intro_comes_above_the_sets() -> TestResult {
         let site = site(false).await?;
-        let reply = site.get("/lessons?lang=en", None).await?;
+        let reply = site.get("/courses?lang=en", None).await?;
         assert!(
             reply.body.contains(
                 r#"<h2>Courses</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
@@ -5608,12 +5640,12 @@ mod tests {
         );
         assert!(!reply.body.contains("<video"));
         let reply = site
-            .get("/lessons/videos/welcome.mp4?lang=en", None)
+            .get("/courses/videos/welcome.mp4?lang=en", None)
             .await?;
         assert_eq!(reply.location(), "/login?lang=en");
 
         let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/lessons?lang=fi", Some(&session)).await?;
+        let reply = site.get("/courses?lang=fi", Some(&session)).await?;
         assert!(
             reply.body.contains("<p>Tervetuloa kurssille."),
             "{}",
@@ -5622,17 +5654,17 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"src="/lessons/videos/welcome.mp4?lang=fi""#)
+                .contains(r#"src="/courses/videos/welcome.mp4?lang=fi""#)
         );
         let reply = site
-            .get("/lessons/videos/welcome.mp4?lang=en", Some(&session))
+            .get("/courses/videos/welcome.mp4?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert_eq!(reply.body, "not a real video: welcome\n");
         for uri in [
-            "/lessons/videos/en.md?lang=en",
-            "/lessons/videos/course.toml?lang=en",
-            "/lessons/videos/intro.mp4?lang=en",
+            "/courses/videos/en.md?lang=en",
+            "/courses/videos/course.toml?lang=en",
+            "/courses/videos/intro.mp4?lang=en",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
@@ -5685,7 +5717,7 @@ mod tests {
             let site = &site;
             let session = &session;
             async move {
-                let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+                let uri = format!("/courses/form/{lesson}/complete?lang=en");
                 let reply = site.post(&uri, Some(session), "").await?;
                 assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
                 Ok::<_, Box<dyn std::error::Error>>(())
@@ -5695,30 +5727,30 @@ mod tests {
         for lesson in ["a", "b"] {
             pass(lesson).await?;
         }
-        let reply = site.get("/lessons/form?lang=en", Some(&session)).await?;
-        assert!(!reply.body.contains("/lessons/form/names"));
+        let reply = site.get("/courses/form?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("/courses/form/names"));
         let reply = site
-            .get("/lessons/form/names?lang=en", Some(&session))
+            .get("/courses/form/names?lang=en", Some(&session))
             .await?;
         assert!(
             reply.body.contains("Pass a few more movements first"),
             "{}",
             reply.body
         );
-        let reply = site.get("/lessons/form/names?lang=en", None).await?;
+        let reply = site.get("/courses/form/names?lang=en", None).await?;
         assert_eq!(reply.location(), "/login?lang=en");
 
         // The reiteration r is passed along, but has no name of its own.
         for lesson in ["c", "p", "r"] {
             pass(lesson).await?;
         }
-        let reply = site.get("/lessons/form?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains(r#"<p class="names-link"><a href="/lessons/form/names?lang=en">Practice the names of the movements you've learned</a></p>"#), "{}", reply.body);
+        let reply = site.get("/courses/form?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(r#"<p class="names-link"><a href="/courses/form/names?lang=en">Practice the names of the movements you've learned</a></p>"#), "{}", reply.body);
         let reply = site
-            .get("/lessons/form/names?lang=fi", Some(&session))
+            .get("/courses/form/names?lang=fi", Some(&session))
             .await?;
         let body = &reply.body;
-        assert!(body.contains(r#"<form class="quiz names" method="get" action="/lessons/form/names"><input type="hidden" name="lang" value="fi">"#), "{body}");
+        assert!(body.contains(r#"<form class="quiz names" method="get" action="/courses/form/names"><input type="hidden" name="lang" value="fi">"#), "{body}");
         assert_eq!(body.matches("<fieldset>").count(), 4, "{body}");
         for slug in ["q", "r", "x", "d", "e"] {
             assert!(
@@ -5731,7 +5763,7 @@ mod tests {
         // passed, left out
         let reply = site
             .get(
-                "/lessons/form/names?lang=en&m0=a&d0=cn&a0=a&m1=b&d1=nc&a1=c&m2=d&d2=np&a2=d",
+                "/courses/form/names?lang=en&m0=a&d0=cn&a0=a&m1=b&d1=nc&a1=c&m2=d&d2=np&a2=d",
                 Some(&session),
             )
             .await?;
@@ -5744,10 +5776,10 @@ mod tests {
         assert!(body.contains(r#"<span class="name-chinese" lang="zh">丙</span> <span class="names-wrong">✗ Not quite: <span class="name-chinese" lang="zh">乙</span></span>"#), "{body}");
         assert!(!body.contains("Delta"));
         assert!(
-            body.contains(r#"<a class="button" href="/lessons/form/names?lang=en">New round</a>"#)
+            body.contains(r#"<a class="button" href="/courses/form/names?lang=en">New round</a>"#)
         );
         let reply = site
-            .get("/lessons/missing/names?lang=en", Some(&session))
+            .get("/courses/missing/names?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
         Ok(())
@@ -5789,11 +5821,11 @@ mod tests {
     #[tokio::test]
     async fn opening_a_practiced_lesson_passes_it_and_pauses() -> TestResult {
         let (site, session) = course_site("tests/practice-pause").await?;
-        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
         assert!(body.contains("That's all for today."), "{body}");
         assert!(!body.contains(r#"rel="next""#), "{body}");
-        let reply = site.get("/lessons/form/b?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/b?lang=en", Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         Ok(())
     }
@@ -5801,11 +5833,11 @@ mod tests {
     #[tokio::test]
     async fn lessons_show_their_video_and_link_to_later_places() -> TestResult {
         let (site, session) = places_site().await?;
-        let first = r#"src="/lessons/form/a/videos/video.mp4?lang=en""#;
-        let third = r#"<p class="form-place">In the form: <a href="/lessons/form/r?lang=en">Movement 3: Reiteration</a></p>"#;
+        let first = r#"src="/courses/form/a/videos/video.mp4?lang=en""#;
+        let third = r#"<p class="form-place">In the form: <a href="/courses/form/r?lang=en">Movement 3: Reiteration</a></p>"#;
 
         // At first, only the first place
-        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(first), "{}", reply.body);
         assert!(!reply.body.contains("form-place"));
         assert_eq!(reply.body.matches("video-notice").count(), 1);
@@ -5817,25 +5849,25 @@ mod tests {
         assert!(reply.body.contains("other.mp4"));
 
         for lesson in ["a", "b"] {
-            let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+            let uri = format!("/courses/form/{lesson}/complete?lang=en");
             let reply = site.post(&uri, Some(&session), "").await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
         }
         // The reiteration going over movement 3 is open: a link to it at
         // the end of the section on how movement 3 starts, not its video.
-        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let link = body.find(third).ok_or("no link to movement 3")?;
         assert!(from_b < link, "{body}");
-        assert!(!body.contains("/lessons/form/r/videos/"), "{body}");
+        assert!(!body.contains("/courses/form/r/videos/"), "{body}");
         assert_eq!(body.matches("<video").count(), 2, "{body}");
         assert_eq!(body.matches("video-notice").count(), 1);
-        let reply = site.get("/lessons/form/a?lang=fi", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=fi", Some(&session)).await?;
         assert!(
             reply
                 .body
-                .contains(r#"Sarjassa: <a href="/lessons/form/r?lang=fi">Liike 3: Toisto</a>"#),
+                .contains(r#"Sarjassa: <a href="/courses/form/r?lang=fi">Liike 3: Toisto</a>"#),
             "{}",
             reply.body
         );
@@ -5843,13 +5875,13 @@ mod tests {
         // Movement 5 reached: its link goes at the end of its section, the
         // video stays where the text has it.
         for lesson in ["r", "c"] {
-            let uri = format!("/lessons/form/{lesson}/complete?lang=en");
+            let uri = format!("/courses/form/{lesson}/complete?lang=en");
             let reply = site.post(&uri, Some(&session), "").await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER, "{lesson}");
         }
-        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        let fifth = r#"In the form: <a href="/lessons/form/s?lang=en">Movements 3–5: A, C, A</a>"#;
+        let fifth = r#"In the form: <a href="/courses/form/s?lang=en">Movements 3–5: A, C, A</a>"#;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let from_c = body.find("From C.").ok_or("no section on C")?;
         let third_at = body.find(third).ok_or("movement 3 not shown")?;
@@ -5863,12 +5895,12 @@ mod tests {
         assert!(!body.contains("<details"), "{body}");
         // A reiteration has no blog link of its own; a movement's lesson
         // has, its name in the search encoded.
-        let reply = site.get("/lessons/form/r?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/r?lang=en", Some(&session)).await?;
         assert!(!reply.body.contains("blog-link"), "{}", reply.body);
-        let reply = site.get("/lessons/form/a?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(r#"<a href="https://www.taichiwayfarer.com/search?q=A">Read about A in the Tai Chi Wayfarer blog</a>"#), "{}", reply.body);
         // The way on from a passed lesson to a reiteration, by its title
-        let reply = site.get("/lessons/form/c?lang=en", Some(&session)).await?;
+        let reply = site.get("/courses/form/c?lang=en", Some(&session)).await?;
         assert!(
             reply.body.contains(r#"rel="next">A, C, A</a>"#),
             "{}",
@@ -5876,21 +5908,21 @@ mod tests {
         );
 
         // A reiteration without a title is listed by its movements' names
-        let reply = site.get("/lessons/form?lang=fi", Some(&session)).await?;
+        let reply = site.get("/courses/form?lang=fi", Some(&session)).await?;
         let rows = concat!(
             r#"<span class="movement-numbers">3</span><span class="lesson-entry">"#,
             r#"<span class="lesson-status open" role="img" aria-label="Avoinna" title="Avoinna">"#,
         );
         assert!(reply.body.contains(rows), "{}", reply.body);
         let rows = concat!(
-            r#"<a href="/lessons/form/s?lang=fi">Aa</a></span>"#,
+            r#"<a href="/courses/form/s?lang=fi">Aa</a></span>"#,
             r#"<span class="movement-numbers">4</span><span class="lesson-entry continued">"#,
-            r#"<a href="/lessons/form/s?lang=fi">Cee</a></span>"#,
+            r#"<a href="/courses/form/s?lang=fi">Cee</a></span>"#,
             r#"<span class="movement-numbers">5</span><span class="lesson-entry continued">"#,
-            r#"<a href="/lessons/form/s?lang=fi">Aa</a></span></li>"#,
+            r#"<a href="/courses/form/s?lang=fi">Aa</a></span></li>"#,
         );
         assert!(reply.body.contains(rows), "{}", reply.body);
-        let reply = site.get("/lessons/form/s?lang=fi", Some(&session)).await?;
+        let reply = site.get("/courses/form/s?lang=fi", Some(&session)).await?;
         assert!(
             reply.body.contains("<h2>Aa, cee, aa</h2>"),
             "{}",
@@ -5957,9 +5989,9 @@ mod tests {
         for uri in [
             "/login",
             "/register",
-            "/lessons",
-            "/lessons/slow-set",
-            "/lessons/slow-set/preparation",
+            "/courses",
+            "/courses/slow-set",
+            "/courses/slow-set/preparation",
             "/account",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
@@ -6207,9 +6239,9 @@ mod tests {
     async fn courses_are_bought_through_stripe_and_refunded() -> TestResult {
         let (site, fake) = site_with_stripe().await?;
         // The price is shown to all, the form to buy to those logged in.
-        let reply = site.get("/lessons/slow-set?lang=en", None).await?;
+        let reply = site.get("/courses/slow-set?lang=en", None).await?;
         assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Slow Set: 89 €</h3><p>Buy the course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
-        let reply = site.get("/lessons?lang=fi", None).await?;
+        let reply = site.get("/courses?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
         // The front page offers the first course, without its price,
         // before the private classes.
@@ -6224,7 +6256,7 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("89 €"), "{body}");
-        assert!(body.contains(r#"<p><a class="button" href="/lessons?lang=en">See the courses</a></p><p>I also offer private online classes"#), "{body}");
+        assert!(body.contains(r#"<p><a class="button" href="/courses?lang=en">See the courses</a></p><p>I also offer private online classes"#), "{body}");
         assert!(
             body.contains(r#"<meta name="description" content="Learn Tai Chi online"#),
             "{body}"
@@ -6243,7 +6275,7 @@ mod tests {
                 .contains("<p>Ensimmäiset oppitunnit voit kokeilla maksutta.</p>")
         );
         // The Fast Set has no price: it isn't on sale.
-        let reply = site.get("/lessons/fast-set?lang=en", None).await?;
+        let reply = site.get("/courses/fast-set?lang=en", None).await?;
         assert!(!reply.body.contains("course-offer"));
 
         let session = site.register("ann@example.fi").await?;
@@ -6254,33 +6286,33 @@ mod tests {
             .await?
             .ok_or("no user")?;
         let reply = site
-            .get("/lessons/slow-set?lang=fi", Some(&session))
+            .get("/courses/slow-set?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/lessons/slow-set/buy?lang=fi"><label class="checkbox"><input type="checkbox" name="withdrawal" value="yes" required> <span>Haluan kurssin avautuvan heti ja ymmärrän, että menetän silloin peruuttamisoikeuteni.</span></label><button type="submit">Osta: 89 €</button></form>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<form class="email-form" method="post" action="/courses/slow-set/buy?lang=fi"><label class="checkbox"><input type="checkbox" name="withdrawal" value="yes" required> <span>Haluan kurssin avautuvan heti ja ymmärrän, että menetän silloin peruuttamisoikeuteni.</span></label><button type="submit">Osta: 89 €</button></form>"#), "{}", reply.body);
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"This class is part of the <a href="/lessons/slow-set?lang=en#buy">Slow Set</a> course."#));
+        assert!(reply.body.contains(r#"This class is part of the <a href="/courses/slow-set?lang=en#buy">Slow Set</a> course."#));
 
         // Without the right of withdrawal given up, nothing is bought.
         let reply = site
-            .post("/lessons/slow-set/buy?lang=en", Some(&session), "")
+            .post("/courses/slow-set/buy?lang=en", Some(&session), "")
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set?lang=en");
         assert_eq!(fake.count("POST /v1/checkout/sessions "), 0);
         // Nor a course not on sale.
         let reply = site
             .post(
-                "/lessons/fast-set/buy?lang=en",
+                "/courses/fast-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/fast-set?lang=en");
+        assert_eq!(reply.location(), "/courses/fast-set?lang=en");
 
         let reply = site
             .post(
-                "/lessons/slow-set/buy?lang=en",
+                "/courses/slow-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )
@@ -6311,8 +6343,8 @@ mod tests {
             &format!("metadata%5Buser_id%5D={}", user.id),
             "metadata%5Bset%5D=slow-set",
             "invoice_creation%5Benabled%5D=true",
-            "success_url=https%3A%2F%2Fexample.test%2Flessons%2Fslow-set%2Fwelcome%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D%26lang%3Den",
-            "cancel_url=https%3A%2F%2Fexample.test%2Flessons%2Fslow-set%3Flang%3Den",
+            "success_url=https%3A%2F%2Fexample.test%2Fcourses%2Fslow-set%2Fwelcome%3Fsession%3D%7BCHECKOUT_SESSION_ID%7D%26lang%3Den",
+            "cancel_url=https%3A%2F%2Fexample.test%2Fcourses%2Fslow-set%3Flang%3Den",
             "locale=en",
             "allow_promotion_codes=true",
         ] {
@@ -6321,7 +6353,7 @@ mod tests {
 
         // Back unpaid yet, e.g. a delayed payment: it's being processed.
         fake.set_checkout("cs_test_1", "cus_1", user.id, "slow-set", "unpaid");
-        let welcome = "/lessons/slow-set/welcome?session=cs_test_1&lang=en";
+        let welcome = "/courses/slow-set/welcome?session=cs_test_1&lang=en";
         let reply = site.get(welcome, Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         assert!(reply.body.contains("Your payment is being processed."));
@@ -6336,7 +6368,7 @@ mod tests {
             reply.body
         );
         let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
+            .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
         assert!(
             reply
@@ -6344,11 +6376,11 @@ mod tests {
                 .contains("opens when you have passed the one before it")
         );
         let reply = site
-            .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
+            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("course-offer"));
         let reply = site.get("/account?lang=en", Some(&session)).await?;
@@ -6360,12 +6392,12 @@ mod tests {
         // Buying it again isn't offered.
         let reply = site
             .post(
-                "/lessons/slow-set/buy?lang=en",
+                "/courses/slow-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )
             .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
+        assert_eq!(reply.location(), "/courses/slow-set?lang=en");
         assert_eq!(fake.count("POST /v1/checkout/sessions "), 1);
 
         // The buyer gets a confirmation, once, though the webhook comes too.
@@ -6383,7 +6415,7 @@ mod tests {
             .collect();
         assert_eq!(confirmations.len(), 1, "{emails:?}");
         assert!(confirmations[0].contains("lose your right of withdrawal"));
-        assert!(confirmations[0].contains("https://example.test/lessons/slow-set?lang=en"));
+        assert!(confirmations[0].contains("https://example.test/courses/slow-set?lang=en"));
         assert_eq!(site.members.accounts.purchases(user.id).await?.len(), 1);
 
         // A partial refund keeps the course; a full one takes it back.
@@ -6403,7 +6435,7 @@ mod tests {
         assert!(reply.body.contains("Slow Set: bought on 20"));
         assert!(reply.body.contains(", refunded."));
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("course-offer"));
 
@@ -6419,7 +6451,7 @@ mod tests {
         let (site, fake) = site_with_stripe().await?;
         let session = site.register("ann@example.fi").await?;
         site.post(
-            "/lessons/slow-set/buy?lang=en",
+            "/courses/slow-set/buy?lang=en",
             Some(&session),
             "withdrawal=yes",
         )
@@ -6477,7 +6509,7 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let reply = site
             .post(
-                "/lessons/slow-set/buy?lang=en",
+                "/courses/slow-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )
@@ -6492,7 +6524,7 @@ mod tests {
         // webhook still records it.
         let reply = site
             .get(
-                "/lessons/slow-set/welcome?session=cs_x&lang=en",
+                "/courses/slow-set/welcome?session=cs_x&lang=en",
                 Some(&session),
             )
             .await?;
@@ -6564,7 +6596,7 @@ mod tests {
             );
         }
         // Every members' page links to both.
-        let reply = site.get("/lessons?lang=fi", None).await?;
+        let reply = site.get("/courses?lang=fi", None).await?;
         assert!(reply.body.contains(r#"<p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p>"#));
         Ok(())
     }
@@ -6617,13 +6649,13 @@ mod tests {
         let (site, fake) = site_with_stripe_failing(true).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("Buy for"), "{}", reply.body);
         assert!(reply.body.contains(r#"<p class="error" role="alert">"#));
         let reply = site
             .post(
-                "/lessons/slow-set/buy?lang=en",
+                "/courses/slow-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )
@@ -6635,7 +6667,7 @@ mod tests {
         let stripe = site.members.stripe.as_ref().ok_or("no Stripe")?;
         stripe.fetch_prices().await?;
         let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
+            .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains("Buy for 89 €"), "{}", reply.body);
         Ok(())
@@ -6683,7 +6715,7 @@ mod tests {
             let (site, session) = (&site, &session);
             async move {
                 site.post(
-                    "/lessons/slow-set/buy?lang=en",
+                    "/courses/slow-set/buy?lang=en",
                     Some(session),
                     "withdrawal=yes",
                 )
@@ -6728,7 +6760,7 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let reply = site
             .post(
-                "/lessons/slow-set/buy?lang=en",
+                "/courses/slow-set/buy?lang=en",
                 Some(&session),
                 "withdrawal=yes",
             )

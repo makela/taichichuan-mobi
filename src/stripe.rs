@@ -430,12 +430,12 @@ impl Stripe {
             (
                 "success_url",
                 format!(
-                    "{site_url}/lessons/{set}/welcome?session={{CHECKOUT_SESSION_ID}}&lang={lang}"
+                    "{site_url}/courses/{set}/welcome?session={{CHECKOUT_SESSION_ID}}&lang={lang}"
                 ),
             ),
             (
                 "cancel_url",
-                format!("{site_url}/lessons/{set}?lang={lang}"),
+                format!("{site_url}/courses/{set}?lang={lang}"),
             ),
             ("client_reference_id", user_id.to_string()),
             ("metadata[user_id]", user_id.to_string()),

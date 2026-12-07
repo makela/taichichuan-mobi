@@ -118,7 +118,7 @@
         machine.wait_for_open_port(2525)
         machine.wait_for_open_port(3103)
         members = "http://127.0.0.1:3103"
-        machine.succeed(f"curl -sf -m 60 '{members}/lessons?lang=en' | grep >/dev/null 'Slow Set'")
+        machine.succeed(f"curl -sf -m 60 '{members}/courses?lang=en' | grep >/dev/null 'Slow Set'")
         machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes' '{members}/register?lang=en' | grep >/dev/null 'on its way'")
         machine.wait_until_succeeds("journalctl -u smtp-sink --no-pager -o cat | grep >/dev/null 'ann@example.fi'", timeout=60)
         mail = machine.succeed("journalctl -u smtp-sink --no-pager -o cat")
@@ -132,19 +132,19 @@
         assert cookie is not None, reply
         session = cookie.group(1)
         # Opening, free too, opens once Preparation is passed, by opening it.
-        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/preparation?lang=en' | grep >/dev/null 'Stand still'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")
+        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/opening/videos/video.mp4?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/preparation?lang=en' | grep >/dev/null 'Stand still'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/courses/slow-set/opening/answer?lang=en'")
         # Single Whip needs the course, and Opening pauses; Ann helps to
         # develop the school, and owns the course and skips the pauses by the
         # development tools.
-        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/lessons/slow-set/dev-course?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/lessons/slow-set/dev-skip-pauses?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
-        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=start-here' '{members}/lessons/slow-set/opening/dev?lang=en'")
+        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/courses/slow-set/dev-course?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/courses/slow-set/dev-skip-pauses?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
+        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=start-here' '{members}/courses/slow-set/opening/dev?lang=en'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.
         machine.fail(f"journalctl -b --no-pager -u taichichuan-mobi-members | grep >/dev/null {token.group(1)}")
