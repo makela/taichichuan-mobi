@@ -3639,6 +3639,7 @@ async fn answer_quiz(
     }
     // The answers to the questions answered right, kept for the form.
     let mut kept = Vec::new();
+    let mut answered = Vec::new();
     let mut right = true;
     for (number, question) in asked {
         let name = format!("q{number}");
@@ -3654,6 +3655,7 @@ async fn answer_quiz(
                     .answer_question(user.id, &question.key, Utc::now())
                     .await?;
             }
+            answered.push(&question.key);
             for value in values {
                 kept.push(format!("&{name}={}", urlencoding::encode(value)));
             }
@@ -3669,10 +3671,14 @@ async fn answer_quiz(
         );
     }
     if !review {
-        members
-            .accounts
-            .complete(user.id, &lesson.key, Utc::now())
-            .await?;
+        let now = Utc::now();
+        members.accounts.complete(user.id, &lesson.key, now).await?;
+        // Answered, so never new to them, even when the lesson seems passed
+        // before a question came, as after the development tools move the
+        // times back.
+        for key in answered {
+            members.accounts.answer_question(user.id, key, now).await?;
+        }
     }
     // Back to the lesson, which says so and links to the next.
     let link = set_href(set, Some(lesson), language);
@@ -4871,6 +4877,54 @@ mod tests {
             "/courses/slow-set/single-whip?lang=en&quiz=right#passed"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn questions_answered_to_pass_are_never_new() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let accounts = &site.members.accounts;
+        accounts
+            .complete(
+                user.id,
+                "slow-set/preparation",
+                Utc::now() - Duration::hours(1),
+            )
+            .await?;
+        // Opening's questions came just now.
+        accounts
+            .note_questions(
+                &[("slow-set/gone#0", "slow-set/gone")],
+                Utc::now() - Duration::hours(1),
+            )
+            .await?;
+        site.members.note_questions(Utc::now()).await?;
+        let reply = site
+            .post(
+                "/courses/slow-set/opening/answer?lang=en",
+                Some(&session),
+                "q0=single-whip&q1=To+shoulder+height",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/courses/slow-set/opening?lang=en&quiz=right#passed"
+        );
+        // Passed a day earlier, as by "pretend it's tomorrow", before the
+        // questions came: they were answered all the same.
+        accounts.complete_a_day_earlier(user.id).await?;
+        assert!(accounts.new_questions(user.id).await?.is_empty());
+        let reply = site
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(!reply.body.contains("New question"), "{}", reply.body);
         Ok(())
     }
 
