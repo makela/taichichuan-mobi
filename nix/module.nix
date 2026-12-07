@@ -216,7 +216,7 @@ let
             example = {
               slow-set = "price_...";
             };
-            description = "The ID of each course's one-time price in Stripe (price_...), by the slug of its form in the content's course.toml. A form without a price isn't on sale; the practices come with any course.";
+            description = "The ID of each course's one-time price in Stripe (price_...), by the slug of its form in the content's course.toml. A form without a price isn't on sale; the practices are open to all.";
           };
           # Kept only to tell that they are gone.
           monthlyPrice = lib.mkOption {

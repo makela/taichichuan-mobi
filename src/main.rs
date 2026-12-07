@@ -510,8 +510,6 @@ struct Translations {
     /// For a lesson of a form whose course isn't owned, {course} linked
     /// to the form's offer
     needs_course: &'static str,
-    /// For a practice when no course is owned, {courses} linked
-    needs_any_course: &'static str,
     courses_link: &'static str,
     needs_previous: &'static str,
     needs_tomorrow: &'static str,
@@ -658,7 +656,6 @@ impl Translations {
                 login_inline: "Log in",
                 register_inline: "register",
                 needs_course: "This class is part of the {course} course.",
-                needs_any_course: "The exercises come with any course. {courses}.",
                 courses_link: "See the courses",
                 needs_previous: "This class opens when you have passed the one before it.",
                 needs_tomorrow: "This class opens tomorrow. Until then, practice the movements you have learned.",
@@ -682,7 +679,7 @@ impl Translations {
                 course_refunded: "{set}: bought on {date}, refunded.",
                 no_courses: "No courses yet: the free classes are open to you. {courses}.",
                 course_price: "Course: {price}",
-                course_offer: "Buy the {set} course once and it's yours for good: all its classes, and the exercises with them. The first classes are free to try.",
+                course_offer: "Buy the {set} course once and all its classes are yours for good. The first classes are free to try.",
                 buy_course: "Buy for {price}",
                 welcome_title: "Thank you!",
                 course_owned: "The {set} course is yours. Welcome!",
@@ -789,7 +786,6 @@ impl Translations {
                 login_inline: "Kirjaudu sisään",
                 register_inline: "rekisteröidy",
                 needs_course: "Tämä oppitunti kuuluu kurssiin {course}.",
-                needs_any_course: "Harjoitukset sisältyvät jokaiseen kurssiin. {courses}.",
                 courses_link: "Katso kurssit",
                 needs_previous: "Tämä oppitunti avautuu, kun olet läpäissyt sitä edeltävän.",
                 needs_tomorrow: "Tämä oppitunti avautuu huomenna. Harjoittele siihen asti oppimiasi liikkeitä.",
@@ -813,7 +809,7 @@ impl Translations {
                 course_refunded: "{set}: ostettu {date}, hyvitetty.",
                 no_courses: "Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. {courses}.",
                 course_price: "Kurssi: {price}",
-                course_offer: "Osta kurssi {set} kerran, ja se on sinun pysyvästi: kaikki sen oppitunnit ja niiden lisäksi harjoitukset. Ensimmäiset oppitunnit voit kokeilla maksutta.",
+                course_offer: "Osta kurssi {set} kerran, ja kaikki sen oppitunnit ovat sinun pysyvästi. Ensimmäiset oppitunnit voit kokeilla maksutta.",
                 buy_course: "Osta: {price}",
                 welcome_title: "Kiitos!",
                 course_owned: "Kurssi {set} on nyt sinun. Tervetuloa!",

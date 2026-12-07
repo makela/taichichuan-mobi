@@ -15,9 +15,9 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 
 ## Kurssit
 
-- Jokainen sarja on kurssi. Kurssi avaa oppituntinsa järjestyksessä, ja
-  harjoitukset sisältyvät jokaiseen kurssiin. Kurssi, joka edellyttää toisen
-  suorittamista ensin, avautuu, kun olet suorittanut sen.
+- Jokainen sarja on kurssi. Kurssi avaa oppituntinsa järjestyksessä. Kurssi,
+  joka edellyttää toisen suorittamista ensin, avautuu, kun olet suorittanut
+  sen.
 - Kurssi maksetaan kerran Stripen kautta. Hinta näytetään ennen maksamista.
   Mitään ei uusita eikä tarvitse peruuttaa. Saat ostosta vahvistuksen
   sähköpostilla, ja Stripe lähettää kuitin.

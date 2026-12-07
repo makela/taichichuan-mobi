@@ -13,9 +13,8 @@ in the [privacy notice](/privacy?lang=en).
 
 ## Courses
 
-- Each form is a course. A course opens its classes in order, and the
-  practices come with any course. A course that needs another finished first
-  opens once you have finished that one.
+- Each form is a course. A course opens its classes in order. A course that
+  needs another finished first opens once you have finished that one.
 - A course is paid once, through Stripe. The price is shown before you pay.
   There are no renewals and nothing to cancel. You get an email confirming
   the purchase, and Stripe sends the receipt.

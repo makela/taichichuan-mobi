@@ -100,8 +100,8 @@
 //! set's pauses (`SKIP_PAUSES_FILE`) open regardless. Free lessons are open
 //! without the course, but in a form they too wait for the one before.
 //!
-//! Each form is a course, bought once; the practices are included with any
-//! course.
+//! Each form is a course, bought once. The practices are open to everyone
+//! logged in, without a course.
 //!
 //! A quiz lesson asks one or more questions; answering all of them right
 //! passes it. A question is answered either with the name of a lesson of the
@@ -180,12 +180,12 @@
 //! [[lesson]]
 //! slug = "standing"
 //! title = { en = "Standing", fi = "Seisominen" }
-//! free = true                          # optional: open to all logged in
+//! free = true                          # optional: never waits, see below
 //! opens_after = "slow-set/opening"     # optional: once that lesson is passed
 //! ```
 //!
-//! Without either, a practice is open from the start to those who own any
-//! course. Free lessons
+//! A practice is open to everyone logged in from the start, or with
+//! `opens_after` once that lesson is passed; a free one can't wait. Free lessons
 //! and practices are only in sets that require no other set.
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, TimeDelta, Utc};
@@ -1418,8 +1418,8 @@ impl Course {
     }
 
     /// Whether `learner` may open the lesson `id`. Free lessons are open to
-    /// everyone logged in; the others of a form to those who own it as a
-    /// course, and those of practices to those who own any course. The lessons of a form go in order
+    /// everyone logged in, and so are practices; the others of a form to
+    /// those who own it as a course. The lessons of a form go in order
     /// once the sets it requires are finished, free ones too: a lesson opens
     /// when the one before it is passed, the next day if that one pauses,
     /// and passed lessons stay open. Practices open at once, or when the
@@ -1437,14 +1437,8 @@ impl Course {
         if lesson.free && set.kind == Kind::Practices {
             return if done { Access::Done } else { Access::Open };
         }
-        if !lesson.free {
-            match set.kind {
-                Kind::Form if !learner.courses.contains(&set.slug) => {
-                    return Access::NeedsCourse(id.set);
-                }
-                Kind::Practices if learner.courses.is_empty() => return Access::NeedsAnyCourse,
-                _ => {}
-            }
+        if !lesson.free && set.kind == Kind::Form && !learner.courses.contains(&set.slug) {
+            return Access::NeedsCourse(id.set);
         }
         if let Some(required) = self.missing_set(id.set, learner.completed) {
             return Access::NeedsSet(required);
@@ -1535,8 +1529,6 @@ pub enum Access {
     NeedsLogin,
     /// A lesson of the form at this position, whose course isn't owned.
     NeedsCourse(usize),
-    /// A practice, which comes with any course, and none is owned.
-    NeedsAnyCourse,
     /// The lesson before it in the form isn't passed yet.
     NeedsPrevious,
     /// The lesson before it pauses, and was passed today.
@@ -2524,9 +2516,7 @@ mod tests {
 
     #[test]
     fn lessons_open_by_course_order_sets_and_practices() -> TestResult {
-        use Access::{
-            Done, NeedsAnyCourse, NeedsCourse, NeedsLesson, NeedsPrevious, NeedsSet, Open,
-        };
+        use Access::{Done, NeedsCourse, NeedsLesson, NeedsPrevious, NeedsSet, Open};
         let course = Course::load(Path::new("tests/lessons"))?;
         // practices: standing (free), silk-reeling, push-hands (after
         // slow-set/opening); slow-set: preparation and opening (free),
@@ -2552,19 +2542,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let opening = NeedsLesson(LessonId { set: 1, lesson: 1 });
-        let (any, c, fast) = (NeedsAnyCourse, NeedsCourse(1), NeedsCourse(2));
+        let (c, fast) = (NeedsCourse(1), NeedsCourse(2));
+        // The practices are open without a course.
         assert_eq!(
             access(&[], &[]),
-            [Open, any, any, Open, NeedsPrevious, c, fast]
+            [Open, Open, opening, Open, NeedsPrevious, c, fast]
         );
         // A free lesson of a form waits for the one before it.
         assert_eq!(
             access(&["slow-set/preparation"], &[]),
-            [Open, any, any, Done, Open, c, fast]
+            [Open, Open, opening, Done, Open, c, fast]
         );
         assert_eq!(
             access(&["slow-set/opening"], &[]),
-            [Open, any, any, Open, Done, c, fast]
+            [Open, Open, Open, Open, Done, c, fast]
         );
         let slow = &["slow-set"];
         assert_eq!(
@@ -2588,7 +2579,7 @@ mod tests {
             access(&["slow-set/single-whip"], slow),
             [Open, Open, opening, Open, NeedsPrevious, Done, fast]
         );
-        // Any course opens the practices; a form's own lessons need its own.
+        // A form's lessons need its own course.
         assert_eq!(
             access(&[], &["fast-set"]),
             [Open, Open, opening, Open, NeedsPrevious, c, NeedsSet(1)]

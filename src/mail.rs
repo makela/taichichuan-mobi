@@ -217,10 +217,7 @@ pub fn course_bought(
         Language::En => (
             format!("Your course at {site}: {set}"),
             "Hi!",
-            format!(
-                "Thank you for buying the {set} course. It's yours for good: all its classes, \
-                 and the exercises with them."
-            ),
+            format!("Thank you for buying the {set} course. All its classes are yours for good."),
             price.map(|price| {
                 format!("Paid: {price}, on {date}. Stripe sends the receipt separately.")
             }),
@@ -232,8 +229,7 @@ pub fn course_bought(
             format!("Kurssisi osoitteessa {site}: {set}"),
             "Hei!",
             format!(
-                "Kiitos, että ostit kurssin {set}. Se on sinun pysyvästi: kaikki sen oppitunnit \
-                 ja niiden lisäksi harjoitukset."
+                "Kiitos, että ostit kurssin {set}. Kaikki sen oppitunnit ovat sinun pysyvästi."
             ),
             price.map(|price| {
                 format!("Maksettu: {price}, {date}. Stripe lähettää kuitin erikseen.")

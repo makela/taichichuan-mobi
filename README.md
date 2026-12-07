@@ -122,8 +122,8 @@ pauses. The tools change only their own account. In development mode (`DEV`)
 everyone logged in has them.
 
 Each form is a course, bought once for good at its own one-time price: the
-course's classes open in order, and the practices come with any course. The
-first (free) classes are open to everyone logged in. A form's page offers its
+course's classes open in order. The first (free) classes and the practices are
+open to everyone logged in. A form's page offers its
 course and sends the buyer to Stripe's checkout page to pay; coming back
 records the purchase at once, and Stripe's webhook to `/stripe/webhook` records
 it too, once. A full refund in Stripe's dashboard takes the course back. A

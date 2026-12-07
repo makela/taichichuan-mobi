@@ -205,7 +205,7 @@ fn course_prices(text: &str, course: &Course) -> Result<Vec<(String, String)>, S
             Some((_, found)) if found.kind == Kind::Form => {}
             Some(_) => {
                 return Err(format!(
-                    "STRIPE_COURSE_PRICES: {set:?} is practices, which come with any course"
+                    "STRIPE_COURSE_PRICES: {set:?} is practices, which are open to all"
                 ));
             }
             None => {
@@ -1899,7 +1899,6 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
         // rows line up after the icon.
         Access::NeedsLogin
         | Access::NeedsCourse(_)
-        | Access::NeedsAnyCourse
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
         | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
@@ -2351,10 +2350,6 @@ impl Members {
                     &[("course", buy.as_str(), set.title(language))],
                 )
             }
-            Access::NeedsAnyCourse => linked_markup(
-                t.needs_any_course,
-                &[("courses", &href("/lessons", language), t.courses_link)],
-            ),
             Access::NeedsSet(set) => {
                 let Some(set) = self.course.sets().get(set) else {
                     return html! {};
@@ -4394,12 +4389,11 @@ mod tests {
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(reply.body.contains(r#"This class is part of the <a href="/lessons/slow-set?lang=en#buy">Slow Set</a> course."#), "{}", reply.body);
         assert!(!reply.body.contains("Hook the hand"));
-        // The practices come with any course.
+        // The practices are open without a course.
         let reply = site
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
-        assert_eq!(reply.status, StatusCode::FORBIDDEN);
-        assert!(reply.body.contains(r#"The exercises come with any course. <a href="/lessons?lang=en">See the courses</a>."#), "{}", reply.body);
+        assert_eq!(reply.status, StatusCode::OK);
         Ok(())
     }
 
@@ -5006,11 +5000,12 @@ mod tests {
             .await?
             .ok_or("no user")?;
 
-        // Without a course only the free practice is open.
+        // Without a course the practices are open too, but for one
+        // waiting for a lesson.
         let reply = site
             .get("/lessons/practices?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Silk Reeling</span></li>"#)));
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/lessons/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
         let reply = site
             .get("/lessons/practices/standing?lang=en", Some(&session))
             .await?;
@@ -5018,7 +5013,6 @@ mod tests {
         assert!(!reply.body.contains(r#"<form class="quiz""#));
         assert!(!reply.body.contains("Mark as practiced"));
 
-        site.members.accounts.give_courses(user.id).await?;
         let reply = site
             .get("/lessons/practices/silk-reeling?lang=en", Some(&session))
             .await?;
@@ -6266,7 +6260,7 @@ mod tests {
         let (site, fake) = site_with_stripe().await?;
         // The price is shown to all, the form to buy to those logged in.
         let reply = site.get("/lessons/slow-set?lang=en", None).await?;
-        assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Course: 89 €</h3><p>Buy the Slow Set course once and it's yours for good: all its classes, and the exercises with them. The first classes are free to try.</p></section>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Course: 89 €</h3><p>Buy the Slow Set course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
         let reply = site.get("/lessons?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
         // The Fast Set has no price: it isn't on sale.
@@ -6734,7 +6728,7 @@ mod tests {
         let practices = course_prices("practices=price_1", &course)
             .err()
             .ok_or("accepted")?;
-        assert!(practices.contains("come with any course"), "{practices}");
+        assert!(practices.contains("open to all"), "{practices}");
         let unknown = course_prices("slow=price_1", &course)
             .err()
             .ok_or("accepted")?;
