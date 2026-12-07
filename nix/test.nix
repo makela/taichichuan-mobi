@@ -1,12 +1,13 @@
 # Runs nix/module.nix in a NixOS virtual machine: two instances start, serve
-# the page with their own addresses, and the sandbox holds. A third has the
+# the page with their own addresses, the test one through nginx behind a
+# password but for Stripe's webhook, and the sandbox holds. A third has the
 # test course: a guest registers, logs in with the emailed link and opens a
 # lesson and its video. Run with
 # `nix flake check` or `nix build .#checks.x86_64-linux.module -L`.
 { pkgs, self }:
 (pkgs.testers.runNixOSTest {
   name = "taichichuan-mobi";
-  nodes.machine = {
+  nodes.machine = { config, ... }: {
     imports = [ self.nixosModules.default ];
     services.taichichuan-mobi.instances = {
       www.package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -37,6 +38,15 @@
       };
     };
     environment.systemPackages = [ pkgs.curl ];
+
+    # The test site behind a password, by the instance's own locations.
+    services.nginx = {
+      enable = true;
+      virtualHosts."test.taichichuan.mobi" = {
+        basicAuth.timo = "secret";
+        locations = config.services.taichichuan-mobi.instances.test.nginxLocations;
+      };
+    };
 
     # The course, readable by the group only, as on a server.
     systemd.tmpfiles.rules = [
@@ -126,6 +136,17 @@
         test = machine.succeed("curl -sf http://127.0.0.1:3101/")
         assert "https://test.taichichuan.mobi/?lang=en" in test, test
         assert "www.taichichuan.mobi" not in test, test
+
+    with subtest("nginx asks the test site's password, but not Stripe's webhook"):
+        machine.wait_for_unit("nginx.service")
+        machine.wait_for_open_port(80)
+        host = "-H 'Host: test.taichichuan.mobi' http://127.0.0.1"
+        status = lambda args: machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {args}")
+        assert status(f"{host}/") == "401"
+        page = machine.succeed(f"curl -sf -u timo:secret {host}/")
+        assert "https://test.taichichuan.mobi/?lang=en" in page, page
+        webhook = status(f"-d '{{}}' {host}/stripe/webhook")
+        assert webhook != "401", webhook
 
     with subtest("a disabled instance does not run"):
         machine.fail("systemctl cat taichichuan-mobi-off.service")

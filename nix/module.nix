@@ -33,6 +33,16 @@
 #     };
 #   };
 #
+# Each instance has its nginx locations ready (nginxLocations), e.g. for a
+# test site behind a password, Stripe's webhook excepted:
+#
+#   services.nginx.virtualHosts."test.taichichuan.mobi" = {
+#     enableACME = true;
+#     forceSSL = true;
+#     basicAuthFile = "/var/lib/secrets/taichichuan-mobi-test/htpasswd";
+#     locations = config.services.taichichuan-mobi.instances.test.nginxLocations;
+#   };
+#
 # Each instance runs as the service taichichuan-mobi-<name>, with its members'
 # database in /var/lib/taichichuan-mobi-<name>. The course directory is read
 # through the group taichichuan-mobi, so give it to that group:
@@ -51,8 +61,11 @@
 let
   instances = lib.filterAttrs (_: instance: instance.enable) config.services.taichichuan-mobi.instances;
 
+  listenAddressOf =
+    host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
+
   instanceOptions =
-    { name, ... }:
+    { name, config, ... }:
     {
       options = {
         enable = lib.mkOption {
@@ -84,6 +97,33 @@ let
           type = lib.types.port;
           default = 3100;
           description = "Port to listen on (instance ${name}).";
+        };
+
+        nginxLocations = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
+          readOnly = true;
+          default = {
+            "/".proxyPass = "http://${listenAddressOf config.host config.port}";
+            # Stripe can't log in: its webhook stays open though the rest of
+            # the host asks for a password (basicAuthFile).
+            "= /stripe/webhook" = {
+              proxyPass = "http://${listenAddressOf config.host config.port}";
+              extraConfig = "auth_basic off;";
+            };
+          };
+          defaultText = lib.literalExpression ''
+            {
+              "/".proxyPass = "http://127.0.0.1:3100";
+              "= /stripe/webhook" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "auth_basic off;"; };
+            }
+          '';
+          description = ''
+            The instance's nginx locations: everything to the site, the static
+            files included. For an nginx virtual host:
+            locations = config.services.taichichuan-mobi.instances.<name>.nginxLocations;
+            With a password on the host (basicAuthFile, e.g. for a test
+            site), Stripe's webhook is left without one.
+          '';
         };
 
         logLevel = lib.mkOption {
