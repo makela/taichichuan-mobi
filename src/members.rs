@@ -6,8 +6,9 @@
 
 use axum::{
     Form, Router,
-    extract::{Path as UrlPath, Query, Request, State, rejection::QueryRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    extract::{MatchedPath, Path as UrlPath, Query, Request, State, rejection::QueryRejection},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -29,7 +30,7 @@ use crate::lessons::{
 use crate::mail::{self, Encryption, Mailer};
 use crate::names::{self, Direction, Form as NameForm};
 use crate::stripe::{self, PaidCheckout, Stripe, Webhook};
-use crate::{Language, LanguageQuery, Translations, layout, linked_markup, not_found};
+use crate::{Language, LanguageQuery, Translations, handler_404, layout, linked_markup, not_found};
 
 const SESSION_COOKIE: &str = "session";
 
@@ -259,6 +260,16 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account/delete", post(delete_account))
         .route("/courses", get(course_page))
         .route("/courses/videos/{file}", get(course_video))
+        // The courses were at /lessons until 2026-12-07: links sent before
+        // that, such as in emails, still lead to them.
+        .route("/lessons", get(old_lessons_url))
+        .route("/lessons/{*rest}", get(old_lessons_url))
+        .route("/stripe/webhook", post(stripe_webhook))
+        .route("/terms", get(terms_page))
+        .route("/privacy", get(privacy_page));
+    // A form's pages are under /courses, practices' at the top level, see
+    // `Set::path`; `set_place` keeps each set at its own.
+    let sets = Router::new()
         .route("/courses/{set}", get(set_page))
         .route("/courses/{set}/videos/{file}", get(set_video))
         .route("/courses/{set}/names", get(names_page))
@@ -268,19 +279,54 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/courses/{set}/{lesson}/complete", post(complete_lesson))
         .route("/courses/{set}/{lesson}/answer", post(answer_quiz))
         .route("/courses/{set}/{lesson}/videos/{file}", get(lesson_video))
-        // The courses were at /lessons until 2026-12-07: links sent before
-        // that, such as in emails, still lead to them.
-        .route("/lessons", get(old_lessons_url))
-        .route("/lessons/{*rest}", get(old_lessons_url))
-        .route("/stripe/webhook", post(stripe_webhook))
-        .route("/terms", get(terms_page))
-        .route("/privacy", get(privacy_page));
-    // Each answers only developers, see `Members::develops`.
-    let router = router
+        .route("/{set}", get(set_page))
+        .route("/{set}/videos/{file}", get(set_video))
+        .route("/{set}/{lesson}", get(lesson_page))
+        .route("/{set}/{lesson}/complete", post(complete_lesson))
+        .route("/{set}/{lesson}/answer", post(answer_quiz))
+        .route("/{set}/{lesson}/videos/{file}", get(lesson_video))
+        // Each answers only developers, see `Members::develops`.
         .route("/courses/{set}/dev-course", post(dev_course))
         .route("/courses/{set}/dev-skip-pauses", post(dev_skip_pauses))
-        .route("/courses/{set}/{lesson}/dev", post(dev_progress));
-    router.with_state(members)
+        .route("/courses/{set}/{lesson}/dev", post(dev_progress))
+        .route("/{set}/dev-skip-pauses", post(dev_skip_pauses))
+        .route("/{set}/{lesson}/dev", post(dev_progress))
+        .route_layer(middleware::from_fn_with_state(members.clone(), set_place));
+    router.merge(sets).with_state(members)
+}
+
+/// Lets a set's pages through only at the set's own path: practices asked
+/// for under /courses are sent to the top level, where they are now, and
+/// anything else in the wrong place isn't found.
+async fn set_place(
+    State(members): State<Arc<Members>>,
+    matched: MatchedPath,
+    request: Request,
+    next: Next,
+) -> Response {
+    let under_courses = matched.as_str().starts_with("/courses/");
+    let path = request.uri().path();
+    let slug = path.split('/').nth(if under_courses { 2 } else { 1 });
+    let set = slug.and_then(|slug| members.course.find_set(slug));
+    match set {
+        // Under /courses, the page tells there's no such set.
+        None if under_courses => return next.run(request).await,
+        Some((_, set)) if under_courses == (set.kind == Kind::Form) => {
+            return next.run(request).await;
+        }
+        _ => {}
+    }
+    if under_courses && request.method() == Method::GET {
+        let rest = request
+            .uri()
+            .path_and_query()
+            .map_or("", |path| path.as_str())
+            .strip_prefix("/courses")
+            .unwrap_or_default();
+        return Redirect::permanent(rest).into_response();
+    }
+    let query = Query::try_from_uri(request.uri());
+    handler_404(query, request.headers().clone()).await
 }
 
 /// Sends an old /lessons URL to the same page under /courses, query and all.
@@ -858,7 +904,7 @@ async fn account_page(
                 }
                 @if members.develops(Some(user)) {
                     @for set in &forms {
-                        form.email-form method="post" action=(href(&format!("/courses/{}/dev-course", set.slug), language)) {
+                        form.email-form method="post" action=(href(&format!("{}/dev-course", set.path()), language)) {
                             button type="submit" {
                                 @if owned.contains(&set.slug) { "Development: give back " } @else { "Development: own " }
                                 (set.title(language))
@@ -1564,7 +1610,7 @@ impl Members {
                 h3 { (t.course_price.replace("{set}", set.title(language)).replace("{price}", &price)) }
                 p { (t.course_offer) }
                 @if visit.user.is_some() {
-                    form.email-form method="post" action=(href(&format!("/courses/{}/buy", set.slug), language)) {
+                    form.email-form method="post" action=(href(&format!("{}/buy", set.path()), language)) {
                         label.checkbox {
                             input type="checkbox" name="withdrawal" value="yes" required;
                             " " span { (t.withdrawal_consent) }
@@ -1635,7 +1681,7 @@ async fn buy_course(
     let (Some(set), Some(stripe)) = (set, &members.stripe) else {
         return Ok(not_found(language));
     };
-    let set_page = format!("/courses/{}", set.slug);
+    let set_page = set.path();
     let Some(prices) = stripe.prices() else {
         return Ok(Members::payment_unavailable(&visit));
     };
@@ -1718,7 +1764,7 @@ async fn course_welcome(
         page_headers(),
         page(
             &visit,
-            &format!("/courses/{}", set.slug),
+            &set.path(),
             t.welcome_title,
             &html! {
                 h2 { (t.welcome_title) }
@@ -1843,8 +1889,8 @@ async fn legal_page(
 /// The address of a set's page, or of a lesson's page with `lesson`.
 fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
     match lesson {
-        Some(lesson) => href(&format!("/courses/{}/{}", set.slug, lesson.slug), language),
-        None => href(&format!("/courses/{}", set.slug), language),
+        Some(lesson) => href(&format!("{}/{}", set.path(), lesson.slug), language),
+        None => href(&set.path(), language),
     }
 }
 
@@ -2533,7 +2579,7 @@ async fn set_page(
         page_headers(),
         page(
             &visit,
-            &format!("/courses/{}", set.slug),
+            &set.path(),
             set.title(language),
             &html! {
                 h2 { (set.title(language)) }
@@ -2644,7 +2690,7 @@ fn names_link(
     html! {
         @if enough {
             p.names-link {
-                a href=(href(&format!("/courses/{}/names", set.slug), language)) { (t.names_link) }
+                a href=(href(&format!("{}/names", set.path()), language)) { (t.names_link) }
             }
         }
     }
@@ -2678,7 +2724,7 @@ async fn names_page(
     let t = &visit.t;
     let given = given.map(|Query(given)| given).unwrap_or_default();
     let answered = answered_names(&passed, &given);
-    let path = format!("/courses/{}/names", set.slug);
+    let path = format!("{}/names", set.path());
     let content = html! {
         p.lesson-meta {
             a href=(set_href(set, None, language)) { (set.title(language)) }
@@ -2929,7 +2975,7 @@ async fn lesson_page(
         page_headers(),
         page(
             &visit,
-            &format!("/courses/{}/{}", set.slug, lesson.slug),
+            &format!("{}/{}", set.path(), lesson.slug),
             lesson.title(language),
             &content,
         ),
@@ -2940,7 +2986,7 @@ async fn lesson_page(
 /// Developers only, see `Members::develops`: buttons on a lesson of a form to change the progress
 /// in its set, see `dev_progress`.
 fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Language) -> Markup {
-    let path = format!("/courses/{}/{}", set.slug, lesson.slug);
+    let path = format!("{}/{}", set.path(), lesson.slug);
     let action = href(&format!("{path}/dev"), language);
     let button = |value: &str, label: &str| {
         html! { button type="submit" name="action" value=(value) { (label) } }
@@ -3060,7 +3106,7 @@ fn lesson_meta(
 /// Developers only, see `Members::develops`: the button on a form's page for `dev_skip_pauses`.
 fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Markup {
     html! {
-        form.email-form method="post" action=(href(&format!("/courses/{}/dev-skip-pauses", set.slug), language)) {
+        form.email-form method="post" action=(href(&format!("{}/dev-skip-pauses", set.path()), language)) {
             button type="submit" {
                 @if skipping {
                     "Development: stop skipping this set's pauses"
@@ -3333,10 +3379,7 @@ fn quiz_form(
             .map(|(_, value)| value.as_str())
             .collect()
     };
-    let action = href(
-        &format!("/courses/{}/{}/answer", set.slug, lesson.slug),
-        language,
-    );
+    let action = href(&format!("{}/{}/answer", set.path(), lesson.slug), language);
     html! {
         form.quiz #quiz method="post" action=(action) {
             @if kept.is_some() {
@@ -3966,6 +4009,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn practices_are_at_the_top_and_forms_under_courses() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("anna@example.test").await?;
+        let reply = site.get("/practices?lang=en", Some(&session)).await?;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(
+            reply
+                .body
+                .contains(r#"<a href="/practices/standing?lang=en">"#)
+        );
+        // Their old addresses lead to them, the forms' don't move.
+        for (old, new) in [
+            ("/courses/practices?lang=fi", "/practices?lang=fi"),
+            (
+                "/courses/practices/standing?lang=en",
+                "/practices/standing?lang=en",
+            ),
+            ("/lessons/practices", "/courses/practices"),
+        ] {
+            let reply = site.get(old, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{old}");
+            assert_eq!(reply.location(), new, "{old}");
+        }
+        for uri in [
+            "/slow-set?lang=en",
+            "/slow-set/preparation?lang=en",
+            "/nothing",
+            "/robots.txt",
+        ] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        }
+        let reply = site
+            .post(
+                "/courses/practices/standing/complete?lang=en",
+                Some(&session),
+                "",
+            )
+            .await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        // The other pages at the top are still theirs.
+        for uri in ["/static/styles.css", "/favicon.ico", "/account?lang=en"] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn downloads_a_members_own_data() -> TestResult {
         let site = site(false).await?;
         let reply = site.get("/account/data?lang=en", None).await?;
@@ -4327,7 +4419,7 @@ mod tests {
         assert!(!reply.body.contains("Hook the hand"));
         // The practices are open without a course.
         let reply = site
-            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
+            .get("/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         Ok(())
@@ -4902,18 +4994,12 @@ mod tests {
             reply.body
         );
         assert!(
-            !reply
-                .body
-                .contains(r#"<li><a href="/courses/practices?lang=en">"#),
+            !reply.body.contains(r#"<li><a href="/practices?lang=en">"#),
             "{}",
             reply.body
         );
-        let nav = r#"<p class="member-nav"><a href="/courses?lang=fi">Kurssit</a> · <a href="/courses/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
-        for uri in [
-            "/courses?lang=fi",
-            "/courses/practices?lang=fi",
-            "/account?lang=fi",
-        ] {
+        let nav = r#"<p class="member-nav"><a href="/courses?lang=fi">Kurssit</a> · <a href="/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
+        for uri in ["/courses?lang=fi", "/practices?lang=fi", "/account?lang=fi"] {
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(nav), "{uri}: {}", reply.body);
         }
@@ -4922,7 +5008,7 @@ mod tests {
         assert!(
             !reply
                 .body
-                .contains(r#"<a href="/courses/practices?lang=en">Practices</a> ·"#)
+                .contains(r#"<a href="/practices?lang=en">Practices</a> ·"#)
         );
         Ok(())
     }
@@ -4940,25 +5026,23 @@ mod tests {
 
         // Without a course the practices are open too, but for one
         // waiting for a lesson.
+        let reply = site.get("/practices?lang=en", Some(&session)).await?;
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
         let reply = site
-            .get("/courses/practices?lang=en", Some(&session))
-            .await?;
-        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/courses/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/courses/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
-        let reply = site
-            .get("/courses/practices/standing?lang=en", Some(&session))
+            .get("/practices/standing?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(!reply.body.contains(r#"<form class="quiz""#));
         assert!(!reply.body.contains("Mark as practiced"));
 
         let reply = site
-            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
+            .get("/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         // An exercise links to the blog too.
         assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">Read about Silk Reeling in the Tai Chi Wayfarer blog</a></p>"#), "{}", reply.body);
         let reply_fi = site
-            .get("/courses/practices/silk-reeling?lang=fi", Some(&session))
+            .get("/practices/silk-reeling?lang=fi", Some(&session))
             .await?;
         assert!(
             reply_fi
@@ -4970,13 +5054,13 @@ mod tests {
         assert!(!reply.body.contains("lesson-nav"), "{}", reply.body);
         assert!(
             reply.body.contains(
-                r#"<p class="lesson-meta"><a href="/courses/practices?lang=en">Practices</a></p>"#
+                r#"<p class="lesson-meta"><a href="/practices?lang=en">Practices</a></p>"#
             ),
             "{}",
             reply.body
         );
         let reply = site
-            .get("/courses/practices/push-hands?lang=en", Some(&session))
+            .get("/practices/push-hands?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(reply.body.contains(
@@ -5014,7 +5098,7 @@ mod tests {
                 .await?;
         }
         let reply = site
-            .get("/courses/practices/push-hands?lang=en", Some(&session))
+            .get("/practices/push-hands?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         // single-whip is passed by a quiz, so it is marked here directly.
@@ -5560,7 +5644,7 @@ mod tests {
             assert!(reply.body.contains(&format!(
                 r#"<p class="lesson-nav"><a href="/courses?lang={language}">{link}</a></p>"#
             )));
-            let uri = format!("/courses/practices?lang={language}");
+            let uri = format!("/practices?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(
                 !reply.body.contains(r#"<p class="lesson-nav">"#),
@@ -5614,15 +5698,13 @@ mod tests {
             "/courses/slow-set/videos/en.md?lang=en",
             "/courses/slow-set/videos/lessons.toml?lang=en",
             "/courses/slow-set/videos/other.mp4?lang=en",
-            "/courses/practices/videos/intro.mp4?lang=en",
+            "/practices/videos/intro.mp4?lang=en",
             "/courses/no-such-set/videos/intro.mp4?lang=en",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
         }
-        let reply = site
-            .get("/courses/practices?lang=en", Some(&session))
-            .await?;
+        let reply = site.get("/practices?lang=en", Some(&session)).await?;
         assert!(!reply.body.contains("set-intro"));
         Ok(())
     }
@@ -6376,7 +6458,7 @@ mod tests {
                 .contains("opens when you have passed the one before it")
         );
         let reply = site
-            .get("/courses/practices/silk-reeling?lang=en", Some(&session))
+            .get("/practices/silk-reeling?lang=en", Some(&session))
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         let reply = site

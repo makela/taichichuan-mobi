@@ -79,6 +79,9 @@
 //! practices = true             # practices instead of a form
 //! ```
 //!
+//! A form is at /courses/<slug>, practices at /<slug>, so their slug can't
+//! be the name of another page at the top, such as "login" or "courses".
+//!
 //! The lessons of a form are taken in order, each passed to open the next.
 //! In `<set>/lessons.toml`:
 //!
@@ -333,6 +336,11 @@ pub struct Set {
 }
 
 impl Set {
+    /// Where the set's page is, its lessons under it.
+    pub fn path(&self) -> String {
+        set_path(self.kind, &self.slug)
+    }
+
     pub fn title(&self, language: Language) -> &str {
         self.titles.get(language)
     }
@@ -808,9 +816,9 @@ fn joined_names(names: &[Titles]) -> Titles {
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
-    // /courses/videos/ has the course intro's videos, /courses/<set>/videos/
-    // the set intro's, /courses/<set>/buy and /welcome buy the set's course,
-    // and in development /courses/<set>/dev-skip-pauses and /dev-course turn
+    // /courses/videos/ has the course intro's videos, <set>/videos/ the set
+    // intro's (<set> being the set's path), <set>/buy and /welcome buy the
+    // set's course, and in development <set>/dev-skip-pauses and /dev-course turn
     // skipping the set's pauses and owning its course on and off
     if matches!(
         slug,
@@ -1154,12 +1162,39 @@ fn check_set(entry: &SetEntry, sets: &[Set]) -> Result<(Kind, Vec<usize>), Strin
     Ok((set_kind(entry)?, required_sets(entry, sets)?))
 }
 
+/// The path of the set `slug` of `kind`: forms are under /courses,
+/// practices at the top level.
+fn set_path(kind: Kind, slug: &str) -> String {
+    match kind {
+        Kind::Form => format!("/courses/{slug}"),
+        Kind::Practices => format!("/{slug}"),
+    }
+}
+
+/// The site's pages at the top level, besides practices.
+const TOP_LEVEL_PAGES: [&str; 11] = [
+    "account",
+    "courses",
+    "favicon.ico",
+    "lessons",
+    "login",
+    "logout",
+    "privacy",
+    "register",
+    "static",
+    "stripe",
+    "terms",
+];
+
 fn set_kind(entry: &SetEntry) -> Result<Kind, String> {
     let set = &entry.slug;
     match (entry.practices, entry.movements) {
         (false, Some(count)) if count > 0 => Ok(Kind::Form),
         (false, _) => Err(format!(
             "set {set:?}: give the number of movements, or practices = true"
+        )),
+        (true, None) if TOP_LEVEL_PAGES.contains(&set.as_str()) => Err(format!(
+            "set {set:?}: practices are at /{set}, which is another page"
         )),
         (true, None) => Ok(Kind::Practices),
         (true, Some(_)) => Err(format!("set {set:?}: practices have no movements")),
@@ -1209,8 +1244,9 @@ impl Course {
                 return Err(format!("set {set:?} has no lessons"));
             }
             let teaching = teaching_lessons(&lessons_file.lessons);
-            let intro = set_intro(&dir.join(set), set, &teaching, "")?;
-            let done = set_intro(&dir.join(set), set, &teaching, "done.")?;
+            let path = set_path(kind, set);
+            let intro = set_intro(&dir.join(set), set, &path, &teaching, "")?;
+            let done = set_intro(&dir.join(set), set, &path, &teaching, "done.")?;
             let mut lessons: Vec<Lesson> = Vec::with_capacity(lessons_file.lessons.len());
             let mut movements = HashSet::new();
             let mut paid_seen = false;
@@ -1247,7 +1283,7 @@ impl Course {
 
                 let lesson_dir = dir.join(set).join(&lesson.slug);
                 let links = MovementLinks {
-                    set,
+                    set: &path,
                     teaching: &teaching,
                     own: &lesson.movements,
                 };
@@ -1632,8 +1668,8 @@ fn lesson_texts(
     // Videos of the movement's places, for a lesson teaching it at several
     let places =
         (!entry.reiteration && entry.movements.len() > 1).then_some(entry.movements.as_slice());
-    let (set, lesson) = key.split_once('/').unwrap_or((key, ""));
-    let videos_url = format!("/courses/{set}/{lesson}/videos/");
+    let lesson = key.split_once('/').map_or("", |(_, lesson)| lesson);
+    let videos_url = format!("{}/{lesson}/videos/", links.set);
     let mut videos = HashSet::new();
     let mut text = |language: Language| {
         let path = lesson_dir.join(format!("{}.md", language.code()));
@@ -1717,15 +1753,17 @@ fn course_intro(dir: &Path) -> Result<Intro, String> {
 
 /// The set `set`'s intro in `set_dir`, or with `prefix` "done.", its text
 /// for passing the whole set; its links to movements go to the lessons
-/// `teaching` them. Warnings about its missing videos name which it is.
+/// `teaching` them, under the set's `path`. Warnings about its missing
+/// videos name which it is.
 fn set_intro(
     set_dir: &Path,
     set: &str,
+    path: &str,
     teaching: &HashMap<u8, (usize, String)>,
     prefix: &str,
 ) -> Result<Intro, String> {
     let links = MovementLinks {
-        set,
+        set: path,
         teaching,
         own: &[],
     };
@@ -1734,13 +1772,7 @@ fn set_intro(
     } else {
         format!("set {set:?} {prefix}en.md/fi.md")
     };
-    read_intro(
-        set_dir,
-        prefix,
-        &what,
-        &format!("/courses/{set}/videos/"),
-        &links,
-    )
+    read_intro(set_dir, prefix, &what, &format!("{path}/videos/"), &links)
 }
 
 /// The intro of `what` in `dir`, from `<prefix>en.md` and `<prefix>fi.md`,
@@ -1808,6 +1840,7 @@ fn warn_missing_videos(dir: &Path, videos: &HashSet<String>, of: &str) {
 /// What a lesson text's `movement:` links go to: the lesson of the set
 /// that teaches each movement.
 struct MovementLinks<'a> {
+    /// The path of the set, e.g. /courses/slow-set; empty outside a set.
     set: &'a str,
     teaching: &'a HashMap<u8, (usize, String)>,
     /// The movements of the lesson whose text it is.
@@ -1831,7 +1864,7 @@ impl MovementLinks<'_> {
                 format!("movement:{number}: no lesson of the set teaches that movement")
             })?;
         let url = format!(
-            "/courses/{}/{lesson}?lang={}#movement-{number}",
+            "{}/{lesson}?lang={}#movement-{number}",
             self.set,
             language.code()
         );
@@ -2314,7 +2347,7 @@ mod tests {
             (58, (20, "cloud-hands".to_string())),
         ]);
         let links = MovementLinks {
-            set: "s",
+            set: "/courses/s",
             teaching: &teaching,
             own: &[4, 31, 59],
         };
@@ -2610,7 +2643,7 @@ mod tests {
         let source = "Before.\n\n![Swing <hands> *front*](front.mp4)\n\nBetween.\n\n![](steps.mp4)\n\n![A picture](p.png)\n";
         let teaching = HashMap::new();
         let links = MovementLinks {
-            set: "a",
+            set: "/courses/a",
             teaching: &teaching,
             own: &[],
         };
@@ -2637,7 +2670,7 @@ mod tests {
     fn movements_are_linked_at_their_headings_in_the_lessons_teaching_them() -> TestResult {
         let teaching = HashMap::from([(12, (7, "play-the-guitar".to_string()))]);
         let links = MovementLinks {
-            set: "slow-set",
+            set: "/courses/slow-set",
             teaching: &teaching,
             own: &[],
         };
@@ -2673,7 +2706,7 @@ mod tests {
     fn videos_are_refused_inline_or_outside_the_lesson() -> TestResult {
         let teaching = HashMap::new();
         let links = MovementLinks {
-            set: "a",
+            set: "/courses/a",
             teaching: &teaching,
             own: &[],
         };
@@ -2813,6 +2846,12 @@ mod tests {
                 set("p", "practices = true\nmovements = 3"),
                 vec![],
                 "practices have no movements",
+            ),
+            (
+                "practices-at-another-page",
+                set("login", "practices = true"),
+                vec![],
+                "which is another page",
             ),
             (
                 "requires-later",

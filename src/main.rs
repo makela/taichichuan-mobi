@@ -1089,7 +1089,7 @@ async fn index(
     )
 }
 
-async fn handler_404(
+pub(crate) async fn handler_404(
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
