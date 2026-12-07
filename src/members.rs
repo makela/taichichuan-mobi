@@ -1808,7 +1808,8 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
         // Locked until the visitor logs in, and the reiterations' further
         // rows line up after the icon.
         Access::NeedsLogin
-        | Access::NeedsMembership
+        | Access::NeedsCourse(_)
+        | Access::NeedsAnyCourse
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
         | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
@@ -1954,9 +1955,10 @@ fn movement_numbers(movements: &[u8]) -> String {
     parts.join(", ")
 }
 
-/// A logged in user's membership and passed lessons.
+/// A logged in user's courses and passed lessons.
 struct Progress {
-    member: bool,
+    /// The slugs of the forms owned as courses, see [`Learner::courses`].
+    courses: HashSet<String>,
     completed: HashSet<String>,
     /// Those passed today, for the pauses between lessons.
     passed_today: HashSet<String>,
@@ -1969,7 +1971,7 @@ struct Progress {
 impl Progress {
     fn learner(&self) -> Learner<'_> {
         Learner {
-            member: self.member,
+            courses: &self.courses,
             completed: &self.completed,
             passed_today: &self.passed_today,
             skip_pauses: &self.skip_pauses,
@@ -1984,7 +1986,7 @@ impl Members {
             return Ok(None);
         };
         Ok(Some(Progress {
-            member: self.is_member(user),
+            courses: self.courses(user),
             completed: self.accounts.completed(user.id).await?,
             passed_today: self
                 .accounts
@@ -2026,6 +2028,20 @@ impl Members {
     /// or as a guest.
     fn is_member(&self, user: &User) -> bool {
         user.is_member(Utc::now()) || self.is_guest(user)
+    }
+
+    /// The slugs of the forms `user` owns as courses: for now every form
+    /// for a member.
+    fn courses(&self, user: &User) -> HashSet<String> {
+        if !self.is_member(user) {
+            return HashSet::new();
+        }
+        self.course
+            .sets()
+            .iter()
+            .filter(|set| set.kind == Kind::Form)
+            .map(|set| set.slug.clone())
+            .collect()
     }
 
     /// Whether `user` has the development tools: everyone logged in, in
@@ -2240,7 +2256,7 @@ impl Members {
     /// Why a locked lesson or set isn't open yet, with links to what opens it.
     fn lock_text(&self, t: &Translations, language: Language, access: Access) -> Markup {
         match access {
-            Access::NeedsMembership => {
+            Access::NeedsCourse(_) | Access::NeedsAnyCourse => {
                 let join = format!("{}#membership", href("/account", language));
                 linked_markup(t.needs_membership, &[("join", join.as_str(), t.join_link)])
             }

@@ -98,7 +98,10 @@
 //! `pause = true`, the next one opens the next day, which starts at 4:00
 //! Finnish time (see `day_start`). The lessons of students who skip the
 //! set's pauses (`SKIP_PAUSES_FILE`) open regardless. Free lessons are open
-//! without a membership, but in a form they too wait for the one before.
+//! without the course, but in a form they too wait for the one before.
+//!
+//! Each form is a course, bought once; the practices are included with any
+//! course.
 //!
 //! A quiz lesson asks one or more questions; answering all of them right
 //! passes it. A question is answered either with the name of a lesson of the
@@ -181,7 +184,8 @@
 //! opens_after = "slow-set/opening"     # optional: once that lesson is passed
 //! ```
 //!
-//! Without either, a practice is open to members from the start. Free lessons
+//! Without either, a practice is open from the start to those who own any
+//! course. Free lessons
 //! and practices are only in sets that require no other set.
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, TimeDelta, Utc};
@@ -1410,7 +1414,8 @@ impl Course {
     }
 
     /// Whether `learner` may open the lesson `id`. Free lessons are open to
-    /// everyone logged in, members or not. The lessons of a form go in order
+    /// everyone logged in; the others of a form to those who own it as a
+    /// course, and those of practices to those who own any course. The lessons of a form go in order
     /// once the sets it requires are finished, free ones too: a lesson opens
     /// when the one before it is passed, the next day if that one pauses,
     /// and passed lessons stay open. Practices open at once, or when the
@@ -1428,8 +1433,14 @@ impl Course {
         if lesson.free && set.kind == Kind::Practices {
             return if done { Access::Done } else { Access::Open };
         }
-        if !lesson.free && !learner.member {
-            return Access::NeedsMembership;
+        if !lesson.free {
+            match set.kind {
+                Kind::Form if !learner.courses.contains(&set.slug) => {
+                    return Access::NeedsCourse(id.set);
+                }
+                Kind::Practices if learner.courses.is_empty() => return Access::NeedsAnyCourse,
+                _ => {}
+            }
         }
         if let Some(required) = self.missing_set(id.set, learner.completed) {
             return Access::NeedsSet(required);
@@ -1470,7 +1481,8 @@ impl Course {
 
 /// Who is opening a lesson, as far as access to it goes.
 pub struct Learner<'a> {
-    pub member: bool,
+    /// Slugs of the forms owned as courses: bought, or all for a guest.
+    pub courses: &'a HashSet<String>,
     /// Keys ("set/lesson") of the lessons passed.
     pub completed: &'a HashSet<String>,
     /// Those of them passed today, since `day_start`.
@@ -1517,7 +1529,10 @@ pub enum Access {
     /// Open, and passed already.
     Done,
     NeedsLogin,
-    NeedsMembership,
+    /// A lesson of the form at this position, whose course isn't owned.
+    NeedsCourse(usize),
+    /// A practice, which comes with any course, and none is owned.
+    NeedsAnyCourse,
     /// The lesson before it in the form isn't passed yet.
     NeedsPrevious,
     /// The lesson before it pauses, and was passed today.
@@ -2504,17 +2519,20 @@ mod tests {
     }
 
     #[test]
-    fn lessons_open_by_membership_order_sets_and_practices() -> TestResult {
-        use Access::{Done, NeedsLesson, NeedsMembership, NeedsPrevious, NeedsSet, Open};
+    fn lessons_open_by_course_order_sets_and_practices() -> TestResult {
+        use Access::{
+            Done, NeedsAnyCourse, NeedsCourse, NeedsLesson, NeedsPrevious, NeedsSet, Open,
+        };
         let course = Course::load(Path::new("tests/lessons"))?;
         // practices: standing (free), silk-reeling, push-hands (after
         // slow-set/opening); slow-set: preparation and opening (free),
         // single-whip; fast-set (requires slow-set): fast-opening.
-        let access = |completed: &[&str], member: bool| {
+        let access = |completed: &[&str], courses: &[&str]| {
             let completed: HashSet<String> =
                 completed.iter().map(|key| (*key).to_string()).collect();
+            let courses: HashSet<String> = courses.iter().map(|slug| (*slug).to_string()).collect();
             let learner = Learner {
-                member,
+                courses: &courses,
                 completed: &completed,
                 passed_today: &HashSet::new(),
                 skip_pauses: &HashSet::new(),
@@ -2530,19 +2548,23 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let opening = NeedsLesson(LessonId { set: 1, lesson: 1 });
-        let m = NeedsMembership;
-        assert_eq!(access(&[], false), [Open, m, m, Open, NeedsPrevious, m, m]);
+        let (any, c, fast) = (NeedsAnyCourse, NeedsCourse(1), NeedsCourse(2));
+        assert_eq!(
+            access(&[], &[]),
+            [Open, any, any, Open, NeedsPrevious, c, fast]
+        );
         // A free lesson of a form waits for the one before it.
         assert_eq!(
-            access(&["slow-set/preparation"], false),
-            [Open, m, m, Done, Open, m, m]
+            access(&["slow-set/preparation"], &[]),
+            [Open, any, any, Done, Open, c, fast]
         );
         assert_eq!(
-            access(&["slow-set/opening"], false),
-            [Open, m, m, Open, Done, m, m]
+            access(&["slow-set/opening"], &[]),
+            [Open, any, any, Open, Done, c, fast]
         );
+        let slow = &["slow-set"];
         assert_eq!(
-            access(&[], true),
+            access(&[], slow),
             [
                 Open,
                 Open,
@@ -2550,17 +2572,22 @@ mod tests {
                 Open,
                 NeedsPrevious,
                 NeedsPrevious,
-                NeedsSet(1)
+                fast
             ]
         );
         assert_eq!(
-            access(&["slow-set/opening"], true),
-            [Open, Open, Open, Open, Done, Open, NeedsSet(1)]
+            access(&["slow-set/opening"], slow),
+            [Open, Open, Open, Open, Done, Open, fast]
         );
         // Passed lessons stay open even if an earlier one isn't passed.
         assert_eq!(
-            access(&["slow-set/single-whip"], true),
-            [Open, Open, opening, Open, NeedsPrevious, Done, NeedsSet(1)]
+            access(&["slow-set/single-whip"], slow),
+            [Open, Open, opening, Open, NeedsPrevious, Done, fast]
+        );
+        // Any course opens the practices; a form's own lessons need its own.
+        assert_eq!(
+            access(&[], &["fast-set"]),
+            [Open, Open, opening, Open, NeedsPrevious, c, NeedsSet(1)]
         );
         // Finishing the slow set opens the fast set.
         let all = [
@@ -2568,7 +2595,8 @@ mod tests {
             "slow-set/opening",
             "slow-set/single-whip",
         ];
-        assert_eq!(access(&all, true)[6], Open);
+        assert_eq!(access(&all, slow)[6], fast);
+        assert_eq!(access(&all, &["slow-set", "fast-set"])[6], Open);
         let all: HashSet<String> = all.iter().map(|key| (*key).to_string()).collect();
         assert_eq!(course.passed(1, &all), 3);
         assert_eq!(course.missing_set(2, &all), None);
@@ -2748,7 +2776,7 @@ mod tests {
             .map(|key| (*key).to_string())
             .collect();
         let learner = Learner {
-            member: true,
+            courses: &HashSet::from(["a".to_string()]),
             completed: &completed,
             passed_today: &HashSet::new(),
             skip_pauses: &HashSet::new(),
@@ -3505,7 +3533,7 @@ mod tests {
             course.access(
                 b,
                 Some(&Learner {
-                    member: true,
+                    courses: &HashSet::from(["s".to_string()]),
                     completed: &completed,
                     passed_today,
                     skip_pauses,
