@@ -138,11 +138,10 @@
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/courses/slow-set/opening/answer?lang=en'")
         # Opening pauses before Single Whip, which needs the course; Ann helps
         # to develop the school, so she owns the course without buying it,
-        # and skips the pauses by the development tools.
+        # and waits out the pause by the development tools.
         machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en'")
-        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/courses/slow-set/dev-skip-pauses?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=next-day' '{members}/courses/slow-set/opening/dev?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/courses/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
         machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=start-here' '{members}/courses/slow-set/opening/dev?lang=en'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")
         # The link's token isn't logged.

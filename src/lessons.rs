@@ -100,8 +100,8 @@
 //! A pause gives members time to practice: once they pass a lesson with
 //! `pause = true` (one passed by practice, by opening it), the next one
 //! opens the next day, which starts at 4:00
-//! Finnish time (see `day_start`). A developer can skip a set's pauses
-//! with the development tools. Free lessons are open
+//! Finnish time (see `day_start`). A developer can wait one out with the
+//! development tools. Free lessons are open
 //! without the course, but in a form they too wait for the one before.
 //!
 //! Each form is a course, bought once. The practices are open to everyone
@@ -843,12 +843,8 @@ fn joined_names(names: &[Name]) -> Titles {
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
     // /courses/videos/ has the course intro's videos, <set>/videos/ the set
     // intro's (<set> being the set's path), <set>/buy and /welcome buy the
-    // set's course, and in development <set>/dev-skip-pauses and /dev-course turn
-    // skipping the set's pauses and owning its course on and off
-    if matches!(
-        slug,
-        "videos" | "dev-skip-pauses" | "buy" | "welcome" | "dev-course"
-    ) {
+    // set's course
+    if matches!(slug, "videos" | "buy" | "welcome") {
         return Err(format!(
             "{what} \"{slug}\": \"{slug}\" is taken, name the {what} otherwise"
         ));
@@ -1524,9 +1520,7 @@ impl Course {
                 let previous_done =
                     previous.is_none_or(|previous| learner.completed.contains(&previous.key));
                 let paused = previous.is_some_and(|previous| {
-                    previous.pause
-                        && learner.passed_today.contains(&previous.key)
-                        && !learner.skip_pauses.contains(&set.slug)
+                    previous.pause && learner.passed_today.contains(&previous.key)
                 });
                 match (done, previous_done, paused) {
                     (true, _, _) => Access::Done,
@@ -1547,8 +1541,6 @@ pub struct Learner<'a> {
     pub completed: &'a HashSet<String>,
     /// Those of them passed today, since `day_start`.
     pub passed_today: &'a HashSet<String>,
-    /// Slugs of the sets in which pauses don't hold the learner back.
-    pub skip_pauses: &'a HashSet<String>,
 }
 
 /// When the day of `now` began for pauses between lessons: at 4:00 Finnish
@@ -2588,7 +2580,6 @@ mod tests {
                 courses: &courses,
                 completed: &completed,
                 passed_today: &HashSet::new(),
-                skip_pauses: &HashSet::new(),
             };
             course
                 .sets()
@@ -2845,7 +2836,6 @@ mod tests {
             courses: &HashSet::from(["a".to_string()]),
             completed: &completed,
             passed_today: &HashSet::new(),
-            skip_pauses: &HashSet::new(),
         };
         assert_eq!(course.access(id, Some(&learner)), Access::Open);
         let z = LessonId { set: 0, lesson: 3 };
@@ -3046,16 +3036,6 @@ mod tests {
                 form.clone(),
                 vec![("a", form_lesson("videos", "[1]", ""), &["videos"])],
                 "\"videos\" is taken",
-            ),
-            (
-                "dev-skip-pauses-slug",
-                form.clone(),
-                vec![(
-                    "a",
-                    form_lesson("dev-skip-pauses", "[1]", ""),
-                    &["dev-skip-pauses"],
-                )],
-                "\"dev-skip-pauses\" is taken",
             ),
             (
                 "welcome-slug",
@@ -3607,25 +3587,18 @@ mod tests {
         assert!(course.sets()[0].lessons[0].pause);
         let completed = HashSet::from(["s/a".to_string()]);
         let b = LessonId { set: 0, lesson: 1 };
-        let access = |passed_today: &HashSet<String>, skip_pauses: &HashSet<String>| {
+        let access = |passed_today: &HashSet<String>| {
             course.access(
                 b,
                 Some(&Learner {
                     courses: &HashSet::from(["s".to_string()]),
                     completed: &completed,
                     passed_today,
-                    skip_pauses,
                 }),
             )
         };
-        let none = HashSet::new();
-        assert_eq!(access(&completed, &none), Access::NeedsTomorrow);
-        assert_eq!(access(&none, &none), Access::Open);
-        // Students who skip the set's pauses go on at once.
-        let skipped = HashSet::from(["s".to_string()]);
-        assert_eq!(access(&completed, &skipped), Access::Open);
-        let other = HashSet::from(["t".to_string()]);
-        assert_eq!(access(&completed, &other), Access::NeedsTomorrow);
+        assert_eq!(access(&completed), Access::NeedsTomorrow);
+        assert_eq!(access(&HashSet::new()), Access::Open);
         assert!(!Access::NeedsTomorrow.is_open());
         Ok(())
     }

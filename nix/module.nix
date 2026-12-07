@@ -215,9 +215,8 @@ let
           description = ''
             File with the email addresses of those helping to develop the
             school, one per line (# starts a comment). Their accounts have
-            the development tools: owning a course by a button, starting a
-            form at any lesson, passing quizzes by a button, skipping and
-            waiting out pauses. Only their own progress changes. With
+            the development tools: owning every course, starting a form at
+            any lesson, passing quizzes by a button, waiting out pauses. Only their own progress changes. With
             preview, only they can register. Read when the service starts:
             restart it after a change.
           '';
