@@ -798,14 +798,19 @@ header.compact .logo svg {
   text-align: left;
 }
 
-/* The members' links, lined up with the heading below on the left, a
-   little apart from it */
+/* The members' links, lined up with the heading below on the left */
 .masthead .member-nav {
-  margin: 0 0 0.5rem 1rem;
+  margin: 0 0 0 1rem;
   padding: 0;
   text-align: left;
   opacity: 1;
   color: rgb(227 230 232 / 0.8);
+}
+
+/* A little apart from the text, on pages that start without a heading
+   of their own: the big link says it */
+.masthead:has(+ main > .visually-hidden:first-child) .member-nav {
+  margin-bottom: 0.5rem;
 }
 
 .masthead .member-nav a:not([aria-current]) {
