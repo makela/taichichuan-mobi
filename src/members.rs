@@ -590,7 +590,8 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
         path,
         title,
         &html! {
-            h2 { (title) }
+            // The link to the page above says the same, big.
+            h2.visually-hidden { (title) }
             p { (intro) }
             @if visit.preview && kind == LinkKind::Register {
                 p { (t.preview_note) }
@@ -900,7 +901,8 @@ async fn account_page(
             "/account",
             t.account_title,
             &html! {
-                h2 { (t.account_title) }
+                // The link to the page above says the same, big.
+                h2.visually-hidden { (t.account_title) }
                 p { (t.logged_in_as) " " strong { (user.email) } }
                 form.email-form method="post" action=(href("/logout", language)) {
                     button type="submit" { (t.logout) }
@@ -2519,7 +2521,8 @@ async fn course_page(
             "/courses",
             t.lessons_title,
             &html! {
-                h2 { (t.lessons_title) }
+                // Logged in, the link to the page above says the same, big.
+                h2 class=[visit.user.is_some().then_some("visually-hidden")] { (t.lessons_title) }
                 @let intro = members.course.intro(language, visit.user.is_some());
                 @if !intro.is_empty() {
                     div.lesson-text.course-intro { (PreEscaped(intro)) }
@@ -2609,7 +2612,9 @@ async fn set_page(
             &set.path(),
             set.title(language),
             &html! {
-                h2 { (set.title(language)) }
+                // A set of practices has its link above, the same, big; a
+                // form is under Courses.
+                h2 class=[(visit.user.is_some() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
                 @let intro = set.intro(language, visit.user.is_some());
                 @if !intro.is_empty() {
@@ -5135,6 +5140,21 @@ mod tests {
             );
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(&nav), "{uri}: {}", reply.body);
+        }
+        // Their headings are only for screen readers: the link says the same.
+        for (uri, title) in [
+            ("/courses?lang=en", "Courses"),
+            ("/practices?lang=en", "Practices"),
+            ("/account?lang=en", "Account"),
+        ] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert!(
+                reply
+                    .body
+                    .contains(&format!(r#"<h2 class="visually-hidden">{title}</h2>"#)),
+                "{uri}: {}",
+                reply.body
+            );
         }
         // A class is in Courses.
         let reply = site

@@ -139,6 +139,17 @@ main a:hover {
   }
 }
 
+/* For screen readers only, such as a heading that the big link to the page
+   above says already */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .keep-together {
   white-space: nowrap;
 }
