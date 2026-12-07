@@ -1,10 +1,10 @@
 A first.
 
+![Other](other.mp4)
+
 ![A, the first time](video.mp4)
 
 After the videos.
-
-![Other](other.mp4)
 
 ### After: [B](movement:2)
 

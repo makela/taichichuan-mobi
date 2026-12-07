@@ -1,10 +1,10 @@
 Aa ensin.
 
+![Muu](other.mp4)
+
 ![Aa, ensimmäinen kerta](video.mp4)
 
 Videoiden jälkeen.
-
-![Muu](other.mp4)
 
 ### Edeltävä liike: [Bee](movement:2)
 

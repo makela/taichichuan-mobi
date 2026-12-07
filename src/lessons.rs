@@ -3696,7 +3696,8 @@ mod tests {
         // Movements 3 and 5 are reached with the reiterations, each once
         // though s goes over 3 too
         assert_eq!(places, [(1, None), (3, Some(2)), (5, Some(4))]);
-        assert!(groups[0].notice);
+        // other.mp4 comes first in the text, and has the notice.
+        assert!(!groups[0].notice);
         assert!(
             matches!(&groups[0].videos[0].shown, Shown::Video(player) if !player.contains("video-notice"))
         );

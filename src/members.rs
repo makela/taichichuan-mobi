@@ -1920,6 +1920,25 @@ struct PlacedVideos<'a> {
     notice_in: Option<usize>,
 }
 
+/// A lesson's text with the notice on sharing the videos once, under the
+/// first video on the page: the sections on how the movement starts, shown
+/// first, may have a video later in the text.
+fn notice_under_first_video(t: &Translations, text: Markup) -> Markup {
+    let notice = html! { p.video-notice { (t.video_notice) } }.into_string();
+    let mut text = text.into_string().replace(&notice, "");
+    let player = r#"<figure class="lesson-video"><video "#;
+    if let Some(start) = text.find(player)
+        && let Some(end) = text[start..].find("</figure>")
+    {
+        let mut at = start + end + "</figure>".len();
+        if text[at..].starts_with('\n') {
+            at += 1;
+        }
+        text.insert_str(at, &notice);
+    }
+    PreEscaped(text)
+}
+
 /// A section's HTML with the lesson's groups of videos of its movement's
 /// places in place of their markers.
 fn with_videos(
@@ -2227,20 +2246,23 @@ impl Members {
             .filter(shown)
             .collect();
         let placed = self.place_videos(id, lesson, &starts, progress, language);
-        html! {
-            @if !after.is_empty() {
-                p.lesson-after { (after_links(t, set, &after, language)) }
-            }
-            @for (index, (section, places)) in starts.iter().zip(&placed.in_starts).enumerate() {
-                (PreEscaped(&section.heading))
-                (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
-                (places_shown(t, places, placed.notice_in == Some(index)))
-            }
-            @for section in sections.iter().filter(|section| !section.starts_after) {
-                (PreEscaped(&section.heading))
-                (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
-            }
-        }
+        notice_under_first_video(
+            t,
+            html! {
+                @if !after.is_empty() {
+                    p.lesson-after { (after_links(t, set, &after, language)) }
+                }
+                @for (index, (section, places)) in starts.iter().zip(&placed.in_starts).enumerate() {
+                    (PreEscaped(&section.heading))
+                    (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
+                    (places_shown(t, places, placed.notice_in == Some(index)))
+                }
+                @for section in sections.iter().filter(|section| !section.starts_after) {
+                    (PreEscaped(&section.heading))
+                    (PreEscaped(with_videos(t, lesson, &section.body, &placed.groups, language)))
+                }
+            },
+        )
     }
 
     /// Where the places of the lesson's movements that the visitor has
@@ -5852,6 +5874,37 @@ mod tests {
         Ok(())
     }
 
+    /// The notice on sharing goes under the first video on the page, though
+    /// a section shown first (on how the movement starts) has a video that
+    /// comes later in the text.
+    #[test]
+    fn the_video_notice_is_under_the_first_video_on_the_page() {
+        let t = Translations::for_language(Language::En);
+        let player = |name: &str| {
+            format!(
+                r#"<figure class="lesson-video"><video controls src="{name}.mp4"></video></figure>"#
+            ) + "\n"
+        };
+        let notice = format!(r#"<p class="video-notice">{}</p>"#, t.video_notice);
+        let text = format!(
+            "<h3>After</h3>{}<p>Text</p>{}{notice}",
+            player("own"),
+            player("peng")
+        );
+        let text = notice_under_first_video(&t, PreEscaped(text)).into_string();
+        assert_eq!(
+            text,
+            format!(
+                "<h3>After</h3>{}{notice}<p>Text</p>{}",
+                player("own"),
+                player("peng")
+            )
+        );
+        // Without videos, nothing
+        let text = notice_under_first_video(&t, PreEscaped("<p>Text</p>".into()));
+        assert_eq!(text.into_string(), "<p>Text</p>");
+    }
+
     #[tokio::test]
     async fn lessons_show_their_video_and_link_to_later_places() -> TestResult {
         let (site, session) = places_site().await?;
@@ -5863,9 +5916,11 @@ mod tests {
         assert!(reply.body.contains(first), "{}", reply.body);
         assert!(!reply.body.contains("form-place"));
         assert_eq!(reply.body.matches("video-notice").count(), 1);
-        assert!(reply.body.contains(
-            "<figcaption>A, the first time</figcaption></figure>\n<p class=\"video-notice\">"
-        ));
+        assert!(
+            reply
+                .body
+                .contains("<figcaption>Other</figcaption></figure>\n<p class=\"video-notice\">")
+        );
         assert!(reply.body.contains("other.mp4"));
 
         for lesson in ["a", "b"] {
