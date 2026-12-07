@@ -241,11 +241,14 @@ fn app(static_dir: &Path, dev: bool, site_url: &str, members: Option<Arc<Members
         )
         .layer(middleware::from_fn_with_state(dev, cache_static));
 
-    let site_url: Arc<str> = site_url.trim_end_matches('/').into();
+    let front = Front {
+        site_url: site_url.trim_end_matches('/').into(),
+        members: members.clone(),
+    };
     let app = Router::new()
         .route("/", get(index))
         .fallback(handler_404)
-        .with_state(site_url)
+        .with_state(front)
         .merge(static_files);
     let app = match members {
         Some(members) => app.merge(members::router(members)),
@@ -416,6 +419,13 @@ impl Language {
 struct Translations {
     site_title: &'static str,
     description: &'static str,
+    /// The description when the front page offers the course
+    description_courses: &'static str,
+    /// The front page's course, {set} its title
+    course_intro: &'static str,
+    course_free_classes: &'static str,
+    /// The private classes after the course
+    classes_also: &'static str,
     quote_first_line: &'static str,
     quote_second_line: &'static str,
     quote_attribution: &'static str,
@@ -572,6 +582,10 @@ impl Translations {
             Language::En => Self {
                 site_title: "Online Tai Chi Teaching",
                 description: "Private online Tai Chi teaching for beginners and fellow Tung-style practitioners. Book a free introductory session with Timo.",
+                description_courses: "Learn Tai Chi online at your own pace: a course with videos, the first classes free. Private online classes with Timo too.",
+                course_intro: "I teach the {set} online as a course you take at your own pace. Each class has a video and a few questions, and the next class opens once you've passed the one before, often the next day, so you have time to practice.",
+                course_free_classes: "The first classes are free to try.",
+                classes_also: "I also offer private online classes to beginners and fellow practitioners. They are flexible, and we can personalize them to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 quote_first_line: "Practice Tai Chi.",
                 quote_second_line: "It's good for you.",
                 quote_attribution: "Master Tung Chen Wei",
@@ -702,6 +716,10 @@ impl Translations {
             Language::Fi => Self {
                 site_title: "Taijiopetusta verkossa",
                 description: "Yksityistä taijiopetusta verkossa aloittelijoille ja Tung-tyylin harjoittelijoille. Varaa maksuton tutustumistunti Timon kanssa.",
+                description_courses: "Opi taijia verkossa omaan tahtiisi: videokurssi, jonka ensimmäiset oppitunnit ovat maksuttomia. Myös yksityisiä verkkotunteja Timon kanssa.",
+                course_intro: "Verkkokurssilla {set} etenet omaan tahtiisi. Jokaisella oppitunnilla on video ja muutama kysymys, ja seuraava oppitunti aukeaa, kun olet läpäissyt edellisen, usein seuraavana päivänä, jotta ehdit harjoitella.",
+                course_free_classes: "Ensimmäiset oppitunnit voit kokeilla maksutta.",
+                classes_also: "Tarjoan myös yksityisiä verkkotunteja aloittelijoille ja muille harjoittelijoille. Ne ovat joustavia, ja voimme mukauttaa niitä omiin tarpeisiisi. Tarvitset vain riittävästi tilaa harjoitteluun ja mahdollisuuden videopuheluun samanaikaisesti.",
                 quote_first_line: "Harjoittele taijia.",
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
@@ -974,8 +992,16 @@ fn layout(
     }
 }
 
+/// What the front page needs: the site's address, and the members' site,
+/// if any, for its course.
+#[derive(Clone)]
+struct Front {
+    site_url: Arc<str>,
+    members: Option<Arc<Members>>,
+}
+
 async fn index(
-    State(site_url): State<Arc<str>>,
+    State(Front { site_url, members }): State<Front>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
@@ -1002,6 +1028,16 @@ async fn index(
     let mailto = format!("mailto:timo@taichichuan.mobi?subject={email_subject}");
     let booking_links = [("email", mailto.as_str(), t.email_link)];
     let page_url = |language: Language| format!("{site_url}/?lang={}", language.code());
+    // The course first, once it is on offer to all; then the private classes.
+    let course = members
+        .as_ref()
+        .and_then(|members| members.front_course(language));
+    let courses_href = format!("/lessons?lang={}", language.code());
+    let description = if course.is_some() {
+        t.description_courses
+    } else {
+        t.description
+    };
 
     (
         [(header::VARY, "Accept-Language")],
@@ -1014,7 +1050,7 @@ async fn index(
             // plain / picks one from the browser's languages.
             (
                 &html! {
-                    meta name="description" content=(t.description);
+                    meta name="description" content=(description);
                     link rel="canonical" href=(page_url(language));
                     @for alternate in [Language::En, Language::Fi] {
                         link rel="alternate" hreflang=(alternate.code()) href=(page_url(alternate));
@@ -1023,7 +1059,7 @@ async fn index(
                     meta property="og:type" content="website";
                     meta property="og:site_name" content=(SITE_NAME);
                     meta property="og:title" content=(t.site_title);
-                    meta property="og:description" content=(t.description);
+                    meta property="og:description" content=(description);
                     meta property="og:url" content=(page_url(language));
                     meta property="og:locale" content=(language.locale());
                     // The largest crop in the repository; previews show larger images better.
@@ -1044,7 +1080,14 @@ async fn index(
                 p { (linked_markup(t.bio, &bio_links)) }
                 p { (linked_markup(t.teachers, &teacher_links)) }
                 h2 { (t.what) }
-                p { (t.classes) }
+                @if let Some(set) = &course {
+                    p { (t.course_intro.replace("{set}", set)) }
+                    p { (t.course_free_classes) }
+                    p { a.button href=(courses_href) { (t.courses_link) } }
+                    p { (t.classes_also) }
+                } @else {
+                    p { (t.classes) }
+                }
                 //p { (t.price) }
                 p { (linked_markup(t.booking, &booking_links)) }
             },

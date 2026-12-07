@@ -1639,6 +1639,20 @@ impl Members {
         let prices = self.stripe.as_ref()?.prices()?;
         Some(prices.of(&set.slug)?.text(language))
     }
+
+    /// The course the front page offers, once all can register (not in
+    /// preview): the first form's title.
+    pub fn front_course(&self, language: Language) -> Option<String> {
+        if self.preview {
+            return None;
+        }
+        let set = self
+            .course
+            .sets()
+            .iter()
+            .find(|set| set.kind == Kind::Form)?;
+        Some(set.title(language).to_string())
+    }
 }
 
 #[derive(Deserialize)]
@@ -3926,6 +3940,10 @@ mod tests {
     #[tokio::test]
     async fn before_the_launch_only_guests_register_and_see_the_lessons() -> TestResult {
         let site = preview_site().await?;
+        // The front page doesn't offer the course yet.
+        let reply = site.get("/?lang=en", None).await?;
+        assert!(!reply.body.contains("as a course"), "{}", reply.body);
+        assert!(reply.body.contains("I offer private online classes"));
 
         // Visitors see nothing of the course. Logging in still points to
         // registering, as guests come to log in before they have an account.
@@ -6318,6 +6336,37 @@ mod tests {
         assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Course: 89 €</h3><p>Buy the Slow Set course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
         let reply = site.get("/lessons?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
+        // The front page offers the first course, without its price,
+        // before the private classes.
+        let reply = site.get("/?lang=en", None).await?;
+        let body = &reply.body;
+        assert!(
+            body.contains("<p>I teach the Slow Set online as a course you take at your own pace."),
+            "{body}"
+        );
+        assert!(
+            body.contains("<p>The first classes are free to try.</p>"),
+            "{body}"
+        );
+        assert!(!body.contains("89 €"), "{body}");
+        assert!(body.contains(r#"<p><a class="button" href="/lessons?lang=en">See the courses</a></p><p>I also offer private online classes"#), "{body}");
+        assert!(
+            body.contains(r#"<meta name="description" content="Learn Tai Chi online"#),
+            "{body}"
+        );
+        let reply = site.get("/?lang=fi", None).await?;
+        assert!(
+            reply
+                .body
+                .contains("<p>Verkkokurssilla Hidas sarja etenet omaan tahtiisi."),
+            "{}",
+            reply.body
+        );
+        assert!(
+            reply
+                .body
+                .contains("<p>Ensimmäiset oppitunnit voit kokeilla maksutta.</p>")
+        );
         // The Fast Set has no price: it isn't on sale.
         let reply = site.get("/lessons/fast-set?lang=en", None).await?;
         assert!(!reply.body.contains("course-offer"));
