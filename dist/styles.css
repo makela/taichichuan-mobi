@@ -775,7 +775,10 @@ header.compact .site-tagline {
   margin-inline: 0.75rem;
 }
 
+/* At the top of the row, so it is as far under the line beside the
+   quote as on the other pages. */
 .masthead .logo {
+  align-self: flex-start;
   flex: none;
   margin: 0 0 0 0.25rem;
   width: 2.5rem;
@@ -789,6 +792,13 @@ header.compact .site-tagline {
 
 .masthead .quote {
   margin-inline: 0 0.75rem;
+}
+
+/* The members' links, level with the logo and lined up with the text
+   below on the right */
+.masthead .member-nav {
+  margin: 0 1.5rem 0 0;
+  padding: 0;
 }
 
 /* On a narrow screen, the name alone */

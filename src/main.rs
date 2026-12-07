@@ -920,13 +920,15 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 
 /// `path` is the page's own path, for the links to it in the other languages.
 /// Every page has the same one-line header; on the `front_page`, the site's
-/// name is the page's heading, and the quote follows.
+/// name is the page's heading. Under the line, `beside_logo` is on the right
+/// of the logo: the quote on the front page, the links on members' pages.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
     (head, front_page): (&Markup, bool),
+    beside_logo: &Markup,
     content: &Markup,
 ) -> Markup {
     html! {
@@ -956,7 +958,7 @@ fn layout(
                 }
                 // The site's name on the line; the front page has it as its
                 // heading. Under the line, the logo below the name, on the left,
-                // and on the front page the quote on the right.
+                // and what goes beside it on the right.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
@@ -967,16 +969,7 @@ fn layout(
                 div.masthead {
                     // The same file is the favicon, so the logo is kept in one place.
                     div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
-                    @if front_page {
-                        figure.quote {
-                            blockquote {
-                                span.keep-together { (t.quote_first_line) }
-                                " "
-                                span.keep-together { (t.quote_second_line) }
-                            }
-                            figcaption { "- " (t.quote_attribution) }
-                        }
-                    }
+                    (beside_logo)
                 }
                 main {
                     (content)
@@ -1068,6 +1061,16 @@ async fn index(
                 true,
             ),
             &html! {
+                figure.quote {
+                    blockquote {
+                        span.keep-together { (t.quote_first_line) }
+                        " "
+                        span.keep-together { (t.quote_second_line) }
+                    }
+                    figcaption { "- " (t.quote_attribution) }
+                }
+            },
+            &html! {
                 h2 { (t.who) }
                 // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
                 img .profile
@@ -1116,6 +1119,7 @@ fn not_found(language: Language) -> Response {
             "/",
             t.not_found_title,
             (&html! {}, false),
+            &html! {},
             &html! {
                 h2 { (t.not_found_title) }
                 p { (linked_markup(t.not_found, &front_page_links)) }

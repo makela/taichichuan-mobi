@@ -366,6 +366,7 @@ impl IntoResponse for Failure {
                 "/",
                 en.server_error_title,
                 (&html! {}, false),
+                &html! {},
                 &html! {
                     h2 { (en.server_error_title) }
                     p { (en.server_error) }
@@ -479,7 +480,8 @@ fn redirect(path: &str, language: Language) -> Response {
     Redirect::to(&href(path, language)).into_response()
 }
 
-/// A members' page: links to the other members' pages above `content`.
+/// A members' page: links to the other members' pages beside the logo,
+/// above `content`.
 fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
     let (language, t) = (visit.language, &visit.t);
     layout(
@@ -503,6 +505,8 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
                     a href=(href("/register", language)) { (t.register_title) }
                 }
             }
+        },
+        &html! {
             (content)
             p.legal-links {
                 a href=(href("/terms", language)) { (t.terms_title) }
