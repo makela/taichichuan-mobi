@@ -1,7 +1,7 @@
 # Runs nix/module.nix in a NixOS virtual machine: two instances start, serve
 # the page with their own addresses, the test one through nginx behind a
 # password but for Stripe's webhook, and the sandbox holds. A third has the
-# test course: a guest registers, logs in with the emailed link and opens a
+# test course: a developer registers, logs in with the emailed link and opens a
 # lesson and its video. Run with
 # `nix flake check` or `nix build .#checks.x86_64-linux.module -L`.
 { pkgs, self }:
@@ -20,8 +20,6 @@
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         port = 3103;
         contentDir = "/srv/course";
-        guestsFile = "${pkgs.writeText "guests" "# Friends\nann@example.fi\n"}";
-        skipPausesFile = "${pkgs.writeText "skip-pauses" "ann@example.fi slow-set\n"}";
         developersFile = "${pkgs.writeText "developers" "# Helping\nann@example.fi\n"}";
         adminEmail = "admin@example.test";
         # The local stand-in below, which logs the emails.
@@ -97,7 +95,7 @@
         machine.succeed("curl -sf -o /dev/null http://127.0.0.1:3100/favicon.ico")
         machine.succeed("test \"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/missing)\" = 404")
 
-    with subtest("guests register, log in by email and open lessons"):
+    with subtest("a developer registers, logs in by email and opens lessons"):
         machine.wait_for_unit("taichichuan-mobi-members.service")
         machine.wait_for_open_port(2525)
         machine.wait_for_open_port(3103)
@@ -120,11 +118,14 @@
         machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' --data-binary @/dev/null '{members}/lessons/slow-set/preparation/complete?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/opening/videos/video.mp4?lang=en' | grep >/dev/null 'not a real video'")
-        # Opening pauses, but Ann skips the slow set's pauses.
         machine.succeed(f"curl -sf -m 60 -b '{session}' -d 'q0=single-whip&q1=To+shoulder+height' '{members}/lessons/slow-set/opening/answer?lang=en'")
+        # Single Whip needs the course, and Opening pauses; Ann helps to
+        # develop the school, and owns the course and skips the pauses by the
+        # development tools.
+        machine.fail(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/lessons/slow-set/dev-course?lang=en'")
+        machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' --data-binary @/dev/null '{members}/lessons/slow-set/dev-skip-pauses?lang=en'")
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set/single-whip?lang=en' | grep >/dev/null 'Hook the hand'")
-        machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/account?lang=en' | grep >/dev/null 'You are a guest'")
-        # Ann helps to develop the school: she has the development tools.
         machine.succeed(f"curl -sf -m 60 -b '{session}' '{members}/lessons/slow-set?lang=en' | grep >/dev/null 'Development: stop skipping'")
         machine.succeed(f"curl -sf -m 60 -o /dev/null -b '{session}' -H 'Sec-Fetch-Site: same-origin' -d 'action=start-here' '{members}/lessons/slow-set/opening/dev?lang=en'")
         machine.succeed("test -s /var/lib/taichichuan-mobi-members/taichichuan-mobi.db")

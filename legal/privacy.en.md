@@ -13,9 +13,10 @@ Email: timo@taichichuan.mobi
 - **Account:** your email address, the language you chose, when you
   registered, and when you last used the classes. They are used to log you in by emailed links and to give you the
   classes. Basis: the contract between us (your account and these terms).
-- **Guests:** if you were invited as a guest, your email address is on a list
-  of guests, also before you register. It is used to let you register before
-  the launch and to give you the courses free. Basis: legitimate interest.
+- **Developers:** if you help to develop the school, your email address is on
+  a list of developers, also before you register. It is used to give your
+  account the development tools, and to let you register before the launch.
+  Basis: legitimate interest.
 - **Progress:** which classes you have passed, and when, and which questions
   added to them since you have answered, and when. It is used to open the
   classes in order and to show you the new questions. Basis: contract.
@@ -54,8 +55,8 @@ The emails are sent from the site's own mail server, in the EU.
 - If an account isn't used for two years, it is deleted in the same way,
   unless it owns a course: a course is yours for good, so its account is
   kept. An email tells you a month before; logging in keeps the account.
-- A guest's address stays on the list of guests until you ask to be taken
-  off it, or the guest invitations end.
+- A developer's address stays on the list of developers until you ask to be
+  taken off it, or you no longer help to develop the school.
 - Login links are removed once used, or after 30 minutes. A login ends after
   30 days, or when you log out.
 

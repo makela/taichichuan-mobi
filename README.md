@@ -109,17 +109,14 @@ lesson before. The course page, the set's page and its list of lessons point to
 them, and the lesson asks only those, without holding anything back. The site
 records the questions when it starts; the first time, none are new.
 
-Guests, listed by email address in the file `GUESTS_FILE`, own every course,
-free. Before the launch, `PREVIEW` lets only them register:
-others are answered as usual but get no email, the register page says the
-lessons are for invited guests, and the lessons are shown only to those logged
-in.
-
-Developers, listed the same way in the file `DEVELOPERS_FILE`, have the
+Developers, listed by email address in the file `DEVELOPERS_FILE`, have the
 development tools without development mode: owning a course by a button, starting
 a form at any lesson, passing quizzes by a button, and skipping or waiting out
 pauses. The tools change only their own account. In development mode (`DEV`)
-everyone logged in has them.
+everyone logged in has them. Before the launch, `PREVIEW` lets only developers
+register: others are answered as usual but get no email, the register page
+says the lessons aren't open to all yet, and the lessons are shown only to
+those logged in.
 
 Each form is a course, bought once for good at its own one-time price: the
 course's classes open in order. The first (free) classes and the practices are

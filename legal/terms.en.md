@@ -8,8 +8,7 @@ in the [privacy notice](/privacy?lang=en).
 
 - You register with your email address and log in with links sent to it.
 - An account is for one person. Don't let others use your account.
-- The free classes and practices are open to everyone registered.
-- Invited guests get every course free.
+- The free classes and exercises are open to everyone registered.
 
 ## Courses
 

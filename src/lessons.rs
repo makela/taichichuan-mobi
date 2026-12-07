@@ -96,8 +96,8 @@
 //!
 //! A pause gives members time to practice: once they pass a lesson with
 //! `pause = true`, the next one opens the next day, which starts at 4:00
-//! Finnish time (see `day_start`). The lessons of students who skip the
-//! set's pauses (`SKIP_PAUSES_FILE`) open regardless. Free lessons are open
+//! Finnish time (see `day_start`). A developer can skip a set's pauses
+//! with the development tools. Free lessons are open
 //! without the course, but in a form they too wait for the one before.
 //!
 //! Each form is a course, bought once. The practices are open to everyone
@@ -1479,7 +1479,7 @@ impl Course {
 
 /// Who is opening a lesson, as far as access to it goes.
 pub struct Learner<'a> {
-    /// Slugs of the forms owned as courses: bought, or all for a guest.
+    /// Slugs of the forms owned as courses, bought.
     pub courses: &'a HashSet<String>,
     /// Keys ("set/lesson") of the lessons passed.
     pub completed: &'a HashSet<String>,

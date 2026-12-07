@@ -14,10 +14,10 @@ Sähköposti: timo@taichichuan.mobi
   milloin viimeksi käytit oppitunteja.
   Niitä käytetään kirjautumiseen sähköpostilinkeillä ja oppituntien
   tarjoamiseen. Peruste: sopimuksemme (tilisi ja käyttöehdot).
-- **Vieraat:** jos sinut on kutsuttu vieraaksi, sähköpostiosoitteesi on
-  vieraiden luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään, jotta
-  voit rekisteröityä ennen avaamista ja saat kurssit maksutta. Peruste:
-  oikeutettu etu.
+- **Kehittäjät:** jos autat koulun kehittämisessä, sähköpostiosoitteesi on
+  kehittäjien luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään
+  kehitystyökalujen antamiseen tilillesi ja jotta voit rekisteröityä ennen
+  avaamista. Peruste: oikeutettu etu.
 - **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin sekä mihin
   niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin. Sitä
   käytetään oppituntien avaamiseen järjestyksessä ja uusien kysymysten
@@ -57,8 +57,8 @@ Sähköpostit lähetetään sivuston omalta sähköpostipalvelimelta EU:ssa.
 - Jos tiliä ei käytetä kahteen vuoteen, se poistetaan samalla tavalla, ellei
   sillä ole kurssia: kurssi on sinun pysyvästi, joten sen tili säilytetään.
   Sähköposti kertoo siitä kuukautta ennen; kirjautuminen säilyttää tilin.
-- Vieraan osoite säilyy vieraiden luettelossa, kunnes pyydät poistamaan sen
-  tai vieraskutsut päättyvät.
+- Kehittäjän osoite säilyy kehittäjien luettelossa, kunnes pyydät poistamaan
+  sen tai et enää auta koulun kehittämisessä.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua.
   Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
 

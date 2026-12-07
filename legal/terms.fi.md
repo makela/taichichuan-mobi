@@ -11,7 +11,6 @@ taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 - Tili on yhdelle henkilölle. Älä anna muiden käyttää tiliäsi.
 - Maksuttomat oppitunnit ja harjoitukset ovat avoinna kaikille
   rekisteröityneille.
-- Kutsutut vieraat saavat kaikki kurssit maksutta.
 
 ## Kurssit
 

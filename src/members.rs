@@ -48,16 +48,12 @@ pub struct Members {
     dev: bool,
     /// Payments; without them, courses can't be bought.
     stripe: Option<Stripe>,
-    /// Addresses whose accounts own every course, free.
-    guests: HashSet<String>,
     /// Addresses whose accounts have the development tools, as in
     /// development mode, without its other changes.
     developers: HashSet<String>,
-    /// Before the launch: only guests may register, and the lessons are
-    /// shown only to those logged in.
+    /// Before the launch: only developers may register, and the lessons
+    /// are shown only to those logged in.
     preview: bool,
-    /// The sets in which pauses don't hold back these addresses' accounts.
-    skip_pauses: HashMap<String, HashSet<String>>,
     /// Login links being emailed in the background, see `send_link`.
     sending: std::sync::atomic::AtomicUsize,
     /// Held while starting a checkout or recording a purchase, so that two
@@ -69,8 +65,8 @@ pub struct Members {
     admin: Option<Mailbox>,
     /// When each note last went out, so that one stuck goes once a day.
     notified: std::sync::Mutex<HashMap<String, std::time::Instant>>,
-    /// Developers only, see `Members::develops`: the sets, by user id, in which skipping pauses is
-    /// turned the other way than `skip_pauses` has it, until a restart.
+    /// Developers only, see `Members::develops`: the sets, by user id, in
+    /// which pauses don't hold them back, until a restart.
     dev_skip_pauses: std::sync::Mutex<HashSet<(i64, String)>>,
 }
 
@@ -144,22 +140,18 @@ impl Members {
         if admin.is_none() {
             tracing::info!("ADMIN_EMAIL isn't set: things to do by hand are only logged");
         }
-        let guests = addresses_from("GUESTS_FILE", setting("GUESTS_FILE"))?;
         let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
-        tracing::info!(guests = guests.len(), preview, "Guests read");
         let developers = addresses_from("DEVELOPERS_FILE", setting("DEVELOPERS_FILE"))?;
         if !developers.is_empty() {
             tracing::info!(developers = developers.len(), "Developers read");
         }
         let members = Self {
-            skip_pauses: skip_pauses_from(setting("SKIP_PAUSES_FILE"), &course)?,
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: tokio::sync::Mutex::new(()),
             notified: std::sync::Mutex::default(),
             stripe,
             admin,
-            guests,
             developers,
             preview,
             course,
@@ -254,57 +246,6 @@ fn load_course(content_dir: &Path) -> Result<Course, String> {
         "Loaded the course"
     );
     Ok(course)
-}
-
-/// The students in the file `SKIP_PAUSES_FILE`, if set, with the sets in
-/// which pauses don't hold them back.
-fn skip_pauses_from(
-    file: Option<String>,
-    course: &Course,
-) -> Result<HashMap<String, HashSet<String>>, String> {
-    let Some(file) = file else {
-        return Ok(HashMap::new());
-    };
-    let students = std::fs::read_to_string(&file)
-        .map_err(|error| error.to_string())
-        .and_then(|text| read_skip_pauses(&text, course))
-        .map_err(|error| format!("SKIP_PAUSES_FILE {file}: {error}"))?;
-    tracing::info!(students = students.len(), "Students skipping pauses read");
-    Ok(students)
-}
-
-/// Lines of an address and the slugs of the sets in which its pauses are
-/// skipped, e.g. "ann@example.fi slow-set"; addresses in lower case as they
-/// are compared, empty lines and lines starting with # skipped.
-fn read_skip_pauses(
-    text: &str,
-    course: &Course,
-) -> Result<HashMap<String, HashSet<String>>, String> {
-    let mut students: HashMap<String, HashSet<String>> = HashMap::new();
-    for line in text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
-        let mut words = line.split_whitespace();
-        let email = words
-            .next()
-            .and_then(accounts::parse_email)
-            .ok_or(format!("not an email address: {line}"))?
-            .to_lowercase();
-        let sets: Vec<&str> = words.collect();
-        if sets.is_empty() {
-            return Err(format!("no sets after the address: {line}"));
-        }
-        if let Some(missing) = sets.iter().find(|set| course.find_set(set).is_none()) {
-            return Err(format!("no set {missing:?} in the course: {line}"));
-        }
-        students
-            .entry(email)
-            .or_default()
-            .extend(sets.into_iter().map(String::from));
-    }
-    Ok(students)
 }
 
 pub fn router(members: Arc<Members>) -> Router {
@@ -664,15 +605,15 @@ async fn send_link(
             .into_response());
     };
     // Before the launch, others are answered the same, but get no email,
-    // so the answer tells nobody who is a guest.
-    let invited = !members.preview || kind == LinkKind::Login || members.is_guest_email(&email);
+    // so the answer tells nobody who is a developer.
+    let invited = !members.preview || kind == LinkKind::Login || members.is_developer(&email);
     let token = if invited {
         members
             .accounts
             .new_link(&email, language, kind, Utc::now())
             .await?
     } else {
-        tracing::info!("A registration before the launch, not by a guest");
+        tracing::info!("A registration before the launch, not by a developer");
         None
     };
     if let Some(token) = token {
@@ -860,7 +801,6 @@ async fn account_page(
         return Ok(redirect("/login", visit.language));
     };
     let (language, t) = (visit.language, &visit.t);
-    let guest = members.is_guest(user);
     let purchases = members.accounts.purchases(user.id).await?;
     let owned = members.courses(user).await?;
     let title = |slug: &str| {
@@ -888,9 +828,7 @@ async fn account_page(
                     button type="submit" { (t.logout) }
                 }
                 h2 #courses { (t.courses_title) }
-                @if guest {
-                    p { (t.guest_member) }
-                } @else if purchases.is_empty() {
+                @if purchases.is_empty() {
                     p { (linked_markup(t.no_courses, &[("courses", &href("/lessons", language), t.courses_link)])) }
                 } @else {
                     ul.courses {
@@ -2119,52 +2057,32 @@ impl Members {
         }))
     }
 
-    /// The sets in which pauses don't hold `user` back.
+    /// The sets in which pauses don't hold `user` back, by the development
+    /// tools.
     fn skips_pauses(&self, user: &User) -> HashSet<String> {
-        let listed = self
-            .skip_pauses
-            .get(&user.email.to_lowercase())
-            .cloned()
-            .unwrap_or_default();
-        let turned = self
-            .dev_skip_pauses
+        self.dev_skip_pauses
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let turned: HashSet<String> = turned
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|(id, _)| *id == user.id)
             .map(|(_, set)| set.clone())
-            .collect();
-        listed.symmetric_difference(&turned).cloned().collect()
+            .collect()
     }
 
-    fn is_guest(&self, user: &User) -> bool {
-        self.is_guest_email(&user.email)
-    }
-
-    fn is_guest_email(&self, email: &str) -> bool {
-        self.guests.contains(&email.to_lowercase())
-    }
-
-    /// The slugs of the forms `user` owns as courses: those bought, and
-    /// every form for a guest.
+    /// The slugs of the forms `user` owns as courses: those bought.
     async fn courses(&self, user: &User) -> Result<HashSet<String>, Failure> {
-        if !self.is_guest(user) {
-            return Ok(self.accounts.courses(user.id).await?);
-        }
-        Ok(self
-            .course
-            .sets()
-            .iter()
-            .filter(|set| set.kind == Kind::Form)
-            .map(|set| set.slug.clone())
-            .collect())
+        Ok(self.accounts.courses(user.id).await?)
     }
 
     /// Whether `user` has the development tools: everyone logged in, in
     /// development mode, and otherwise the developers.
     fn develops(&self, user: Option<&User>) -> bool {
-        user.is_some_and(|user| self.dev || self.developers.contains(&user.email.to_lowercase()))
+        user.is_some_and(|user| self.dev || self.is_developer(&user.email))
+    }
+
+    /// Whether `email` is a developer's, see `DEVELOPERS_FILE`.
+    fn is_developer(&self, email: &str) -> bool {
+        self.developers.contains(&email.to_lowercase())
     }
 
     fn access(&self, id: LessonId, progress: Option<&Progress>) -> Access {
@@ -3116,7 +3034,7 @@ fn dev_skip_pauses_button(set: &Set, skipping: bool, language: Language) -> Mark
 }
 
 /// Developers only, see `Members::develops`: turns skipping a set's pauses on or off for the user,
-/// until a restart, as if `SKIP_PAUSES_FILE` listed them for it or didn't.
+/// until a restart.
 async fn dev_skip_pauses(
     State(members): State<Arc<Members>>,
     UrlPath(set_slug): UrlPath<String>,
@@ -3681,10 +3599,8 @@ mod tests {
             site_url: "https://example.test".to_string(),
             dev,
             stripe,
-            guests: HashSet::new(),
             developers: HashSet::new(),
             preview: false,
-            skip_pauses: HashMap::new(),
             dev_skip_pauses: std::sync::Mutex::default(),
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: tokio::sync::Mutex::new(()),
@@ -3831,12 +3747,12 @@ mod tests {
         }
     }
 
-    /// A site before the launch, with ann@example.fi as the only guest.
+    /// A site before the launch, with ann@example.fi as the only developer.
     async fn preview_site() -> Result<Site, Box<dyn std::error::Error>> {
         let outbox = AsyncStubTransport::new_ok();
         let mut members =
             Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
-        members.guests = read_addresses("# Friends\n\nAnn@Example.fi\n")?;
+        members.developers = read_addresses("# Helping\n\nAnn@Example.fi\n")?;
         members.preview = true;
         let members = Arc::new(members);
         let app = crate::app(
@@ -3853,79 +3769,6 @@ mod tests {
     }
 
     #[test]
-    fn students_skipping_pauses_are_read_with_their_sets() -> TestResult {
-        let course = Course::load(Path::new("tests/lessons"))?;
-        let read = |text| read_skip_pauses(text, &course);
-        assert_eq!(
-            read(
-                "# Tung school\n\n Ann@Example.fi  slow-set fast-set\nbob@example.fi slow-set\nann@example.fi slow-set\n"
-            )?,
-            HashMap::from([
-                (
-                    "ann@example.fi".to_string(),
-                    HashSet::from(["slow-set".to_string(), "fast-set".to_string()])
-                ),
-                (
-                    "bob@example.fi".to_string(),
-                    HashSet::from(["slow-set".to_string()])
-                ),
-            ])
-        );
-        let error = |text| read(text).err().unwrap_or_default();
-        assert!(error("ann@example.fi\n").contains("no sets after the address"));
-        assert!(error("ann@example.fi slow-sets\n").contains("no set \"slow-sets\" in the course"));
-        assert!(error("ann slow-set\n").contains("not an email address"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn students_skipping_a_sets_pauses_go_on_at_once() -> TestResult {
-        let outbox = AsyncStubTransport::new_ok();
-        let mut members =
-            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
-        members.skip_pauses = read_skip_pauses("ann@example.fi slow-set\n", &members.course)?;
-        let members = Arc::new(members);
-        let app = crate::app(
-            Path::new("dist"),
-            false,
-            "https://example.test",
-            Some(members.clone()),
-        );
-        let site = Site {
-            app,
-            members,
-            outbox,
-        };
-        let session = site.register("ann@example.fi").await?;
-        let user = site
-            .members
-            .accounts
-            .user_by_email("ann@example.fi")
-            .await?
-            .ok_or("no user")?;
-        site.members.accounts.give_courses(user.id).await?;
-        for lesson in ["slow-set/preparation", "slow-set/opening"] {
-            site.members
-                .accounts
-                .complete(user.id, lesson, Utc::now())
-                .await?;
-        }
-
-        // Opening pauses, but not for Ann: no note, and Single Whip is open.
-        let reply = site
-            .get("/lessons/slow-set/opening?lang=en", Some(&session))
-            .await?;
-        assert!(!reply.body.contains("lesson-pause"));
-        assert!(reply.body.contains(r#"rel="next">Single Whip</a>"#));
-        let reply = site
-            .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
-            .await?;
-        assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains("Hook the hand"));
-        Ok(())
-    }
-
-    #[test]
     fn addresses_are_read_one_per_line() {
         assert_eq!(
             read_addresses("ann@example.fi\n  # a note\n\n BOB@example.fi \n"),
@@ -3938,7 +3781,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn before_the_launch_only_guests_register_and_see_the_lessons() -> TestResult {
+    async fn before_the_launch_only_developers_register_and_see_the_lessons() -> TestResult {
         let site = preview_site().await?;
         // The front page doesn't offer the course yet.
         let reply = site.get("/?lang=en", None).await?;
@@ -3946,7 +3789,8 @@ mod tests {
         assert!(reply.body.contains("I offer private online classes"));
 
         // Visitors see nothing of the course. Logging in still points to
-        // registering, as guests come to log in before they have an account.
+        // registering, as developers come to log in before they have an
+        // account.
         for uri in ["/lessons?lang=en", "/lessons/slow-set?lang=en"] {
             let reply = site.get(uri, None).await?;
             assert_eq!(reply.location(), "/login?lang=en", "{uri}");
@@ -3958,13 +3802,9 @@ mod tests {
                 .contains(r#"No account yet? <a href="/register?lang=en">"#)
         );
         let reply = site.get("/register?lang=en", None).await?;
-        assert!(
-            reply
-                .body
-                .contains("The classes are open only to invited guests for now.")
-        );
+        assert!(reply.body.contains("The classes aren't open to all yet."));
 
-        // Others are told the same as guests, but get no email.
+        // Others are told the same as developers, but get no email.
         let reply = site
             .post(
                 "/register?lang=en",
@@ -3980,7 +3820,8 @@ mod tests {
         );
         assert_eq!(site.sent_tokens().await.len(), 0);
 
-        // A guest registers, and has the members' lessons open, free.
+        // A developer registers, owns no course, and has the development
+        // tools.
         let session = site.register("ann@example.fi").await?;
         let user = site
             .members
@@ -3989,20 +3830,15 @@ mod tests {
             .await?
             .ok_or("no user")?;
         assert_eq!(site.members.accounts.courses(user.id).await?.len(), 0);
-        site.members
-            .accounts
-            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
-            .await?;
         let reply = site
             .get("/lessons/slow-set/single-whip?lang=en", Some(&session))
             .await?;
-        assert_eq!(reply.status, StatusCode::OK);
-        assert!(reply.body.contains("Hook the hand"));
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
-            reply
-                .body
-                .contains("You are a guest: all the classes are open to you, free.")
+            reply.body.contains("Development: own Slow Set"),
+            "{}",
+            reply.body
         );
         Ok(())
     }
@@ -6591,46 +6427,6 @@ mod tests {
             .count();
         assert_eq!(confirmations, 1);
         assert_eq!(site.members.accounts.purchases(user.id).await?.len(), 2);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn guests_arent_sold_the_courses_they_have() -> TestResult {
-        let fake = Arc::new(FakeStripe::default());
-        let api_url = serve_fake_stripe(&fake).await?;
-        let stripe = Stripe::connect(stripe_settings(api_url, "price_slow")).await?;
-        let outbox = AsyncStubTransport::new_ok();
-        let mut members =
-            Arc::try_unwrap(members(false, &outbox, Some(stripe)).await?).map_err(|_| "shared")?;
-        members.guests = read_addresses("ann@example.fi\n")?;
-        let members = Arc::new(members);
-        let app = crate::app(
-            Path::new("dist"),
-            false,
-            "https://example.test",
-            Some(members.clone()),
-        );
-        let site = Site {
-            app,
-            members,
-            outbox,
-        };
-        let session = site.register("ann@example.fi").await?;
-        let reply = site
-            .get("/lessons/slow-set?lang=en", Some(&session))
-            .await?;
-        assert!(!reply.body.contains("course-offer"));
-        let reply = site
-            .post(
-                "/lessons/slow-set/buy?lang=en",
-                Some(&session),
-                "withdrawal=yes",
-            )
-            .await?;
-        assert_eq!(reply.location(), "/lessons/slow-set?lang=en");
-        assert_eq!(fake.count("POST /v1/checkout/sessions "), 0);
-        let reply = site.get("/account?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains("You are a guest"));
         Ok(())
     }
 

@@ -19,9 +19,9 @@
 #         # Each form's course, by its slug in the content's course.toml.
 #         coursePrices = { slow-set = "price_..."; };
 #       };
-#       # Friends with every lesson open, free; with preview, only they can
+#       # Those with the development tools; with preview, only they can
 #       # register, before the launch.
-#       guestsFile = "/var/lib/secrets/taichichuan-mobi/guests";
+#       developersFile = "/var/lib/secrets/taichichuan-mobi/developers";
 #       preview = true;
 #       # Notes about things to do by hand, e.g. in Stripe's dashboard.
 #       adminEmail = "timo@taichichuan.mobi";
@@ -144,15 +144,19 @@ let
           '';
         };
 
+        # Removed, kept hidden so an older configuration is told what to
+        # change rather than that the option doesn't exist.
         guestsFile = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
-          example = "/var/lib/secrets/taichichuan-mobi/guests";
-          description = ''
-            File with guests' email addresses, one per line (# starts a
-            comment). Their accounts have every lesson open, free, as
-            members. Read when the service starts: restart it after a change.
-          '';
+          visible = false;
+          description = "Removed: guests are gone, see developersFile.";
+        };
+        skipPausesFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          visible = false;
+          description = "Removed: developers skip pauses with the development tools.";
         };
 
         developersFile = lib.mkOption {
@@ -164,21 +168,9 @@ let
             school, one per line (# starts a comment). Their accounts have
             the development tools: owning a course by a button, starting a
             form at any lesson, passing quizzes by a button, skipping and
-            waiting out pauses. Only their own progress changes. Read when
-            the service starts: restart it after a change.
-          '';
-        };
-
-        skipPausesFile = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          example = "/var/lib/secrets/taichichuan-mobi/skip-pauses";
-          description = ''
-            File of students whom pauses between lessons don't hold back:
-            on each line an email address and the slugs of the sets, e.g.
-            "ann@example.fi slow-set" (# starts a comment). They still take
-            the lessons in order. Read when the service starts: restart it
-            after a change.
+            waiting out pauses. Only their own progress changes. With
+            preview, only they can register. Read when the service starts:
+            restart it after a change.
           '';
         };
 
@@ -186,8 +178,8 @@ let
           type = lib.types.bool;
           default = false;
           description = ''
-            Before the launch: only the guests in guestsFile can register,
-            and the lessons are shown only to those logged in.
+            Before the launch: only the developers in developersFile can
+            register, and the lessons are shown only to those logged in.
           '';
         };
 
@@ -285,9 +277,7 @@ let
     let
       members = instance.contentDir != null;
       smtpPassword = members && instance.smtp.passwordFile != null;
-      guests = members && instance.guestsFile != null;
       developers = members && instance.developersFile != null;
-      skipPauses = members && instance.skipPausesFile != null;
       stripe = members && instance.stripe.secretKeyFile != null;
     in
     lib.nameValuePair "taichichuan-mobi-${name}" {
@@ -325,14 +315,8 @@ let
       // lib.optionalAttrs members {
         PREVIEW = if instance.preview then "true" else "false";
       }
-      // lib.optionalAttrs guests {
-        GUESTS_FILE = "%d/guests";
-      }
       // lib.optionalAttrs developers {
         DEVELOPERS_FILE = "%d/developers";
-      }
-      // lib.optionalAttrs skipPauses {
-        SKIP_PAUSES_FILE = "%d/skip-pauses";
       }
       // lib.optionalAttrs smtpPassword {
         # %d is the service's credentials directory, see LoadCredential.
@@ -393,9 +377,7 @@ let
         SupplementaryGroups = [ "taichichuan-mobi" ];
         LoadCredential =
           lib.optional smtpPassword "smtp-password:${instance.smtp.passwordFile}"
-          ++ lib.optional guests "guests:${instance.guestsFile}"
           ++ lib.optional developers "developers:${instance.developersFile}"
-          ++ lib.optional skipPauses "skip-pauses:${instance.skipPausesFile}"
           ++ lib.optionals stripe [
             "stripe-secret-key:${instance.stripe.secretKeyFile}"
             "stripe-webhook-secret:${instance.stripe.webhookSecretFile}"
@@ -433,16 +415,16 @@ let
         message = "${option}.stripe: monthlyPrice and yearlyPrice are gone with the membership; set coursePrices, e.g. { slow-set = \"price_...\"; }, to one-time prices in Stripe.";
       }
       {
-        assertion = instance.skipPausesFile == null || instance.contentDir != null;
-        message = "${option}: skipPausesFile is for the members' pages, which need contentDir.";
+        assertion = instance.guestsFile == null && instance.skipPausesFile == null;
+        message = "${option}: guestsFile and skipPausesFile are gone; list those who may register before the launch, and have the development tools, in developersFile.";
       }
       {
         assertion = instance.developersFile == null || instance.contentDir != null;
         message = "${option}: developersFile is for the members' pages, which need contentDir.";
       }
       {
-        assertion = (instance.guestsFile == null && !instance.preview) || instance.contentDir != null;
-        message = "${option}: guestsFile and preview are for the members' pages, which need contentDir.";
+        assertion = !instance.preview || instance.contentDir != null;
+        message = "${option}: preview is for the members' pages, which need contentDir.";
       }
       {
         assertion = stripe.secretKeyFile == null || instance.contentDir != null;
