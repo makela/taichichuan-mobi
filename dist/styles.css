@@ -805,6 +805,13 @@ header.compact .site-tagline {
   text-align: left;
 }
 
+/* The link to the page or section being read, in the text's color and
+   underlined */
+.member-nav a[aria-current] {
+  text-decoration: underline 2px;
+  text-underline-offset: 0.3em;
+}
+
 /* On a narrow screen, the name alone */
 @media (max-width: 30rem) {
   header.compact .site-tagline {

@@ -480,8 +480,25 @@ fn redirect(path: &str, language: Language) -> Response {
     Redirect::to(&href(path, language)).into_response()
 }
 
+/// Whether `path` is the page at `section` or one under it, for marking the
+/// link to the section the page is in: "page" on the section's own page,
+/// "true" on one under it, e.g. a lesson under Courses.
+fn current(path: &str, section: &str) -> Option<&'static str> {
+    let section = section.split('?').next().unwrap_or(section);
+    if path == section {
+        Some("page")
+    } else if path
+        .strip_prefix(section)
+        .is_some_and(|rest| rest.starts_with('/'))
+    {
+        Some("true")
+    } else {
+        None
+    }
+}
+
 /// A members' page: links to the other members' pages beside the logo,
-/// above `content`.
+/// the one the page is in marked, above `content`.
 fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
     let (language, t) = (visit.language, &visit.t);
     layout(
@@ -493,16 +510,16 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
-                    a href=(href("/courses", language)) { (t.lessons_title) }
+                    a href=(href("/courses", language)) aria-current=[current(path, "/courses")] { (t.lessons_title) }
                     @for (practices, title) in &visit.practices {
-                        " · " a href=(practices) { (title) }
+                        " · " a href=(practices) aria-current=[current(path, practices)] { (title) }
                     }
                     " · "
-                    a href=(href("/account", language)) { (t.account_title) }
+                    a href=(href("/account", language)) aria-current=[current(path, "/account")] { (t.account_title) }
                 } @else {
-                    a href=(href("/login", language)) { (t.login_title) }
+                    a href=(href("/login", language)) aria-current=[current(path, "/login")] { (t.login_title) }
                     " · "
-                    a href=(href("/register", language)) { (t.register_title) }
+                    a href=(href("/register", language)) aria-current=[current(path, "/register")] { (t.register_title) }
                 }
             }
         },
@@ -5077,6 +5094,18 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn current_marks_the_section_of_a_path() {
+        assert_eq!(current("/courses", "/courses"), Some("page"));
+        assert_eq!(current("/practices", "/practices?lang=en"), Some("page"));
+        assert_eq!(
+            current("/courses/slow-set/opening", "/courses"),
+            Some("true")
+        );
+        assert_eq!(current("/coursesx", "/courses"), None);
+        assert_eq!(current("/account", "/courses"), None);
+    }
+
     #[tokio::test]
     async fn practices_are_in_the_navigation_not_among_the_classes() -> TestResult {
         let site = site(false).await?;
@@ -5094,11 +5123,30 @@ mod tests {
             "{}",
             reply.body
         );
-        let nav = r#"<p class="member-nav"><a href="/courses?lang=fi">Kurssit</a> · <a href="/practices?lang=fi">Harjoitukset</a> · <a href="/account?lang=fi">Tili</a></p>"#;
-        for uri in ["/courses?lang=fi", "/practices?lang=fi", "/account?lang=fi"] {
+        // Each page has its own link marked.
+        let marked = r#" aria-current="page""#;
+        for (uri, [courses, practices, account]) in [
+            ("/courses?lang=fi", [marked, "", ""]),
+            ("/practices?lang=fi", ["", marked, ""]),
+            ("/account?lang=fi", ["", "", marked]),
+        ] {
+            let nav = format!(
+                r#"<p class="member-nav"><a href="/courses?lang=fi"{courses}>Kurssit</a> · <a href="/practices?lang=fi"{practices}>Harjoitukset</a> · <a href="/account?lang=fi"{account}>Tili</a></p>"#
+            );
             let reply = site.get(uri, Some(&session)).await?;
-            assert!(reply.body.contains(nav), "{uri}: {}", reply.body);
+            assert!(reply.body.contains(&nav), "{uri}: {}", reply.body);
         }
+        // A class is in Courses.
+        let reply = site
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply
+                .body
+                .contains(r#"<a href="/courses?lang=en" aria-current="true">"#),
+            "{}",
+            reply.body
+        );
         // Visitors who aren't logged in see the way to log in instead.
         let reply = site.get("/courses?lang=en", None).await?;
         assert!(
