@@ -3311,21 +3311,19 @@ fn new_questions<'a>(
         .collect()
 }
 
-/// A lesson's title, and its name in Chinese characters and pinyin if it
-/// has one.
+/// A lesson's title, and under it its name in pinyin and then in Chinese
+/// characters, each on a line of its own, if it has one.
 fn lesson_heading(lesson: &Lesson, language: Language) -> Markup {
-    html! {
-        h2 {
-            (lesson.title(language))
-            // On a line of its own, kept whole
-            @if let Some((chinese, pinyin)) = &lesson.chinese {
-                " "
-                span.lesson-chinese {
-                    span lang="zh" { (chinese) }
-                    " " em lang="zh-Latn-pinyin" { (pinyin) }
-                }
+    let title = html! { h2 { (lesson.title(language)) } };
+    match &lesson.chinese {
+        Some((chinese, pinyin)) => html! {
+            div.lesson-name {
+                (title)
+                p.lesson-pinyin lang="zh-Latn-pinyin" { (pinyin) }
+                p.lesson-chinese lang="zh" { (chinese) }
             }
-        }
+        },
+        None => title,
     }
 }
 
@@ -4496,7 +4494,7 @@ mod tests {
         // What the blog has on the movement, searched by its English name
         assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Preparation">Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)</a></p>"#), "{}", reply.body);
         // The name in Chinese characters and pinyin, by the title
-        assert!(reply.body.contains(r#"<h2>Valmistautuminen <span class="lesson-chinese"><span lang="zh">预备式</span> <em lang="zh-Latn-pinyin">Yùbèi shì</em></span></h2>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<div class="lesson-name"><h2>Valmistautuminen</h2><p class="lesson-pinyin" lang="zh-Latn-pinyin">Yùbèi shì</p><p class="lesson-chinese" lang="zh">预备式</p></div>"#), "{}", reply.body);
         // Passed by practice, it is passed once opened: no button, and the
         // way on at once.
         assert!(!reply.body.contains("/complete"), "{}", reply.body);

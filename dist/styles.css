@@ -785,15 +785,27 @@ header.compact .logo svg {
   }
 }
 
-/* A lesson's name in Chinese characters and pinyin, quieter than its title,
-   on a line of its own below it */
-.lesson-chinese {
-  display: block;
-  margin-top: 0.25rem;
-  opacity: 0.7;
-  font-family: "Nunito", sans-serif;
-  font-size: 1rem;
-  white-space: nowrap;
+/* A lesson's name under its title: in pinyin, then in Chinese characters,
+   each on a line of its own, a little smaller than the title */
+.lesson-name {
+  margin: 1rem 1.5rem 0.25rem;
+  padding: 0.25rem;
+}
+
+.lesson-name h2,
+.lesson-name p {
+  margin: 0;
+  padding: 0;
+}
+
+.lesson-name p {
+  margin-top: 0.2rem;
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+
+.lesson-name .lesson-chinese {
+  letter-spacing: 0.05em;
 }
 
 /* Practicing the names of the movements passed: the way there on a form's
