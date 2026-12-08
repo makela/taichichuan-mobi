@@ -912,6 +912,29 @@ header.compact .logo svg {
   margin-top: 0.75rem;
 }
 
+/* Numbered, the numbers in a column of their own so that the names line
+   up, dim as in the form's list of lessons */
+.lesson-name.numbered {
+  display: grid;
+  grid-template-columns: 1.5em 1fr;
+  column-gap: 0.75rem;
+  align-items: baseline;
+}
+
+.lesson-name .movement-number {
+  font-family: "Electrolize", sans-serif;
+  font-size: 1.25rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+/* Linked to the movement's lesson, a heading still, with the text links'
+   faint underline */
+.lesson-name h2 a {
+  color: inherit;
+}
+
 /* Practicing the names of the movements passed: the way there on a form's
    page, the round as a quiz, and how it went in a box of the same blue,
    right answers in the passed lessons' green and wrong ones in the error's

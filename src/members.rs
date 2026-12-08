@@ -2922,7 +2922,7 @@ async fn lesson_page(
         .flatten();
     let content = html! {
         (lesson_page_meta(t, set, lesson, visit.user.is_some(), language))
-        (lesson_heading(lesson, language))
+        (lesson_heading(set, lesson, language))
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
             (blog_link(t, set, lesson, language))
@@ -3235,17 +3235,42 @@ fn new_questions<'a>(
 
 /// A lesson's title, and under it its name in pinyin and then in Chinese
 /// characters, each on a line of its own, if it has one. A reiteration
-/// named after its movements has a block like this for each.
-fn lesson_heading(lesson: &Lesson, language: Language) -> Markup {
+/// named after its movements has a block like this for each, numbered, the
+/// name linked to where the lesson teaching it is on that movement.
+fn lesson_heading(set: &Set, lesson: &Lesson, language: Language) -> Markup {
     html! {
-        @for (title, chinese) in lesson.headings(language) {
-            @match chinese {
-                Some((chinese, pinyin)) => div.lesson-name {
-                    h2 { (title) }
+        @for heading in lesson.headings(language) {
+            @let teaching = heading.movement.and_then(|movement| {
+                set.lessons
+                    .iter()
+                    .find(|other| !other.reiteration && other.movements.contains(&movement))
+                    .map(|other| (movement, other))
+            });
+            @let name = html! {
+                @if let Some((movement, other)) = teaching {
+                    h2 {
+                        a href={ (set_href(set, Some(other), language)) "#movement-" (movement) } {
+                            (heading.title)
+                        }
+                    }
+                } @else {
+                    h2 { (heading.title) }
+                }
+                @if let Some((chinese, pinyin)) = heading.chinese {
                     p.lesson-pinyin lang="zh-Latn-pinyin" { (pinyin) }
                     p.lesson-chinese lang="zh" { (chinese) }
+                }
+            };
+            @match heading.movement {
+                Some(movement) => div.lesson-name.numbered {
+                    span.movement-number { (movement) }
+                    div { (name) }
                 },
-                None => h2 { (title) },
+                None => @if heading.chinese.is_some() {
+                    div.lesson-name { (name) }
+                } @else {
+                    (name)
+                },
             }
         }
     }
@@ -6024,11 +6049,16 @@ mod tests {
         );
         assert!(reply.body.contains(rows), "{}", reply.body);
         let reply = site.get("/courses/form/s?lang=fi", Some(&session)).await?;
-        assert!(
-            reply.body.contains("<h2>Aa</h2><h2>Cee</h2><h2>Aa</h2>"),
-            "{}",
-            reply.body
+        // Each numbered and linked to where its movement is taught.
+        let headings = concat!(
+            r#"<div class="lesson-name numbered"><span class="movement-number">3</span>"#,
+            r#"<div><h2><a href="/courses/form/a?lang=fi#movement-3">Aa</a></h2></div></div>"#,
+            r#"<div class="lesson-name numbered"><span class="movement-number">4</span>"#,
+            r#"<div><h2><a href="/courses/form/c?lang=fi#movement-4">Cee</a></h2></div></div>"#,
+            r#"<div class="lesson-name numbered"><span class="movement-number">5</span>"#,
+            r#"<div><h2><a href="/courses/form/a?lang=fi#movement-5">Aa</a></h2></div></div>"#,
         );
+        assert!(reply.body.contains(headings), "{}", reply.body);
         Ok(())
     }
 

@@ -587,6 +587,9 @@ pub struct Lesson {
     /// its own, those of its movements, each with its name in Chinese
     /// characters and in pinyin, if it has one.
     names: Vec<Name>,
+    /// The movements `names` are of, one for each, if they are its
+    /// movements'; none for a title of its own.
+    name_movements: Vec<u8>,
     /// Rendered from Markdown, in English and in Finnish.
     text: [Vec<Section>; 2],
     /// The lesson's directory, which has its videos.
@@ -596,6 +599,17 @@ pub struct Lesson {
     /// The videos of the places the lesson's movement comes in the form, in
     /// English and in Finnish: see `Lesson::video_groups`.
     video_groups: [Vec<VideoGroup>; 2],
+}
+
+/// One of the names heading a lesson's page, see `Lesson::headings`.
+#[derive(Debug, PartialEq)]
+pub struct Heading<'a> {
+    pub title: &'a str,
+    /// In Chinese characters and in pinyin, if it has one.
+    pub chinese: Option<&'a (String, String)>,
+    /// The movement it is the name of, in a reiteration named by its
+    /// movements.
+    pub movement: Option<u8>,
 }
 
 /// One of the names a lesson's title is made of, with its name in Chinese
@@ -729,16 +743,26 @@ impl Lesson {
             .collect()
     }
 
-    /// The names to head the lesson's page with, one under another, each
-    /// with its name in Chinese characters and in pinyin, if it has one:
-    /// the title, or a reiteration's movements without a title of its own.
-    pub fn headings(&self, language: Language) -> Vec<(&str, Option<&(String, String)>)> {
-        match self.names.as_slice() {
-            [(_, None)] => vec![(self.title(language), self.chinese.as_ref())],
-            names => names
+    /// The names to head the lesson's page with, one under another: the
+    /// title, or a reiteration's movements without a title of its own,
+    /// each with its number.
+    pub fn headings(&self, language: Language) -> Vec<Heading<'_>> {
+        if self.name_movements.is_empty() {
+            vec![Heading {
+                title: self.title(language),
+                chinese: self.chinese.as_ref(),
+                movement: None,
+            }]
+        } else {
+            self.names
                 .iter()
-                .map(|(names, chinese)| (names.get(language), chinese.as_ref()))
-                .collect(),
+                .zip(&self.name_movements)
+                .map(|((names, chinese), &movement)| Heading {
+                    title: names.get(language),
+                    chinese: chinese.as_ref(),
+                    movement: Some(movement),
+                })
+                .collect()
         }
     }
 
@@ -784,14 +808,21 @@ pub struct Section {
 
 /// The names a lesson's title is made of: its own title, or for a
 /// reiteration without one, the titles of its movements' lessons above
-/// (`lessons`).
-fn lesson_names(key: &str, lesson: &LessonEntry, lessons: &[Lesson]) -> Result<Vec<Name>, String> {
+/// (`lessons`), with the movements they are of.
+fn lesson_names(
+    key: &str,
+    lesson: &LessonEntry,
+    lessons: &[Lesson],
+) -> Result<(Vec<Name>, Vec<u8>), String> {
     match &lesson.title {
         Some(title) if title.any_empty() => Err(format!("lesson {key:?}: a title is empty")),
-        Some(title) => Ok(vec![(title.clone(), None)]),
-        None if lesson.reiteration => Ok(movement_lessons(lessons, &lesson.movements)
-            .map(|lesson| (lesson.titles.clone(), lesson.chinese.clone()))
-            .collect()),
+        Some(title) => Ok((vec![(title.clone(), None)], Vec::new())),
+        None if lesson.reiteration => Ok((
+            movement_lessons(lessons, &lesson.movements)
+                .map(|lesson| (lesson.titles.clone(), lesson.chinese.clone()))
+                .collect(),
+            lesson.movements.clone(),
+        )),
         None => Err(format!("lesson {key:?} has no title")),
     }
 }
@@ -1279,7 +1310,7 @@ impl Course {
                 if lessons.iter().any(|other| other.slug == lesson.slug) {
                     return Err(format!("lesson {key:?} is listed twice"));
                 }
-                let names = lesson_names(&key, &lesson, &lessons)?;
+                let (names, name_movements) = lesson_names(&key, &lesson, &lessons)?;
                 if lesson.free && !requires.is_empty() {
                     return Err(format!(
                         "lesson {key:?} is free, but its set requires another set"
@@ -1330,6 +1361,7 @@ impl Course {
                     after,
                     opens_after: None,
                     questions: Vec::new(),
+                    name_movements,
                     titles: lesson.title.unwrap_or_else(|| joined_names(&names)),
                     names,
                     text,
@@ -2786,19 +2818,24 @@ mod tests {
         assert_eq!(r.names(Language::Fi), ["Piiska", "Pilvikädet", "Örjy"]);
         // Its page is headed by each, with its Chinese name if it has one
         let chinese = ("单鞭".to_string(), "Dān biān".to_string());
+        let heading = |title, chinese, movement| Heading {
+            title,
+            chinese,
+            movement,
+        };
         assert_eq!(
             r.headings(Language::En),
             [
-                ("Single Whip", Some(&chinese)),
-                ("Cloud Hands", None),
-                ("Ärjy", None)
+                heading("Single Whip", Some(&chinese), Some(1)),
+                heading("Cloud Hands", None, Some(2)),
+                heading("Ärjy", None, Some(3))
             ]
         );
         // A title written out is kept
         let (_, s) = course.find("a", "s").ok_or("s")?;
         assert_eq!(s.title(Language::En), "E");
         assert_eq!(s.names(Language::En), ["E"]);
-        assert_eq!(s.headings(Language::En), [("E", None)]);
+        assert_eq!(s.headings(Language::En), [heading("E", None, None)]);
 
         // Other lessons need one
         let lessons = untitled.replace("reiteration = true\n", "");
