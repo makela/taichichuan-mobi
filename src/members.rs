@@ -486,6 +486,18 @@ fn current(path: &str, section: &str) -> Option<&'static str> {
     }
 }
 
+/// A link in the members' navigation to `target`, marked if the page at
+/// `path` is in it, see `current`. On the page itself it isn't a link, as
+/// it would only lead back to the same page.
+fn nav_link(path: &str, target: &str, title: &str) -> Markup {
+    html! {
+        @match current(path, target) {
+            Some("page") => span aria-current="page" { (title) },
+            marked => a href=(target) aria-current=[marked] { (title) },
+        }
+    }
+}
+
 /// A members' page: links to the other members' pages under the line,
 /// the one the page is in marked, above `content`.
 fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
@@ -499,16 +511,16 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         &html! {
             p.member-nav {
                 @if visit.user.is_some() {
-                    a href=(href("/account", language)) aria-current=[current(path, "/account")] { (t.account_title) }
+                    (nav_link(path, &href("/account", language), t.account_title))
                     " · "
-                    a href=(href("/courses", language)) aria-current=[current(path, "/courses")] { (t.lessons_title) }
+                    (nav_link(path, &href("/courses", language), t.lessons_title))
                     @for (practices, title) in &visit.practices {
-                        " · " a href=(practices) aria-current=[current(path, practices)] { (title) }
+                        " · " (nav_link(path, practices, title))
                     }
                 } @else {
-                    a href=(href("/login", language)) aria-current=[current(path, "/login")] { (t.login_title) }
+                    (nav_link(path, &href("/login", language), t.login_title))
                     " · "
-                    a href=(href("/register", language)) aria-current=[current(path, "/register")] { (t.register_title) }
+                    (nav_link(path, &href("/register", language), t.register_title))
                 }
             }
         },
@@ -4999,15 +5011,25 @@ mod tests {
             "{}",
             reply.body
         );
-        // Each page has its own link marked.
-        let marked = r#" aria-current="page""#;
+        // Each page is marked in the navigation, as text rather than a link
+        // back to itself.
+        let item = |path: &str, title: &str, here: bool| {
+            if here {
+                format!(r#"<span aria-current="page">{title}</span>"#)
+            } else {
+                format!(r#"<a href="{path}?lang=fi">{title}</a>"#)
+            }
+        };
         for (uri, [account, courses, practices]) in [
-            ("/account?lang=fi", [marked, "", ""]),
-            ("/courses?lang=fi", ["", marked, ""]),
-            ("/practices?lang=fi", ["", "", marked]),
+            ("/account?lang=fi", [true, false, false]),
+            ("/courses?lang=fi", [false, true, false]),
+            ("/practices?lang=fi", [false, false, true]),
         ] {
             let nav = format!(
-                r#"<p class="member-nav"><a href="/account?lang=fi"{account}>Tili</a> · <a href="/courses?lang=fi"{courses}>Kurssit</a> · <a href="/practices?lang=fi"{practices}>Harjoitukset</a></p>"#
+                r#"<p class="member-nav">{} · {} · {}</p>"#,
+                item("/account", "Tili", account),
+                item("/courses", "Kurssit", courses),
+                item("/practices", "Harjoitukset", practices),
             );
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(&nav), "{uri}: {}", reply.body);
