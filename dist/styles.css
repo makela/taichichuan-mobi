@@ -627,6 +627,18 @@ p.lesson-place {
   padding: 0;
 }
 
+/* A question answered wrong: a red line beside it, and a note under it */
+.quiz fieldset.wrong {
+  margin-left: -0.75rem;
+  padding-left: calc(0.75rem - 2px);
+  border-left: 2px solid rgb(252 165 165 / 0.6);
+}
+
+.quiz fieldset.wrong > .error {
+  margin: 0 0 0.5rem;
+  font-size: 0.875rem;
+}
+
 .quiz legend {
   padding: 0;
   margin-bottom: 0.5rem;

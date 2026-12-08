@@ -456,6 +456,8 @@ struct Translations {
     free: &'static str,
     quiz_answer: &'static str,
     quiz_wrong: &'static str,
+    /// Under a question answered wrong.
+    quiz_wrong_question: &'static str,
     quiz_right: &'static str,
     quiz_choose: &'static str,
     /// Questions added to a lesson after the member passed it: the heading
@@ -615,6 +617,7 @@ impl Translations {
                 free: "Free",
                 quiz_answer: "Answer",
                 quiz_wrong: "Not quite. Try again.",
+                quiz_wrong_question: "This one isn't right yet.",
                 quiz_right: "Right!",
                 quiz_choose: "Choose…",
                 new_question: "New question",
@@ -748,6 +751,7 @@ impl Translations {
                 free: "Maksuton",
                 quiz_answer: "Vastaa",
                 quiz_wrong: "Ei aivan. Yritä uudelleen.",
+                quiz_wrong_question: "Tämä ei ole vielä oikein.",
                 quiz_right: "Oikein!",
                 quiz_choose: "Valitse…",
                 new_question: "Uusi kysymys",

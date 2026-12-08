@@ -2926,8 +2926,12 @@ fn names_results(
 }
 
 /// `?quiz=wrong` or `?quiz=right` on a lesson page after an answer to its
-/// quiz; after a wrong one, also the answers to the questions answered
-/// right, as `answer_quiz` takes them, to choose them again in the form.
+/// quiz; after a wrong one, also the answers to choose again in the form,
+/// as `answer_quiz` takes them: those to the questions answered right, and
+/// the lists of a question with places, right or not, so that only what is
+/// out of place needs choosing again. Then `wrong=q1` and so on for each
+/// question answered wrong, to mark them.
+const QUIZ_WRONG_QUESTION: &str = "wrong";
 const QUIZ_WRONG: &str = "wrong";
 const QUIZ_RIGHT: &str = "right";
 
@@ -3447,8 +3451,8 @@ fn new_questions_note(
 }
 
 /// A quiz lesson's questions, each with its choices in a random order.
-/// After a wrong answer, `kept` has the answers to choose again: those to
-/// the questions answered right.
+/// After a wrong answer, `kept` has the answers to choose again and the
+/// questions answered wrong, see [`QUIZ_WRONG_QUESTION`].
 fn quiz_form(
     t: &Translations,
     set: &Set,
@@ -3472,9 +3476,13 @@ fn quiz_form(
             }
             @for &(number, question) in questions {
                 @let name = format!("q{number}");
+                @let wrong = kept_values(QUIZ_WRONG_QUESTION).contains(&name.as_str());
                 @let kept = kept_values(&name);
-                fieldset {
+                fieldset class=[wrong.then_some("wrong")] {
                     legend { (question.text(language)) }
+                    @if wrong {
+                        p.error { (t.quiz_wrong_question) }
+                    }
                     @if question.places().is_some() {
                         // One list per place, all of the same name: the
                         // form sends them in order. Numbered for an order;
@@ -3695,8 +3703,10 @@ async fn answer_quiz(
         // Locked, no quiz, or passed with nothing new: back to the lesson.
         return Ok(Redirect::to(&set_href(set, Some(lesson), language)).into_response());
     }
-    // The answers to the questions answered right, kept for the form.
+    // The answers to choose again in the form, and the questions to mark,
+    // see QUIZ_WRONG_QUESTION.
     let mut kept = Vec::new();
+    let mut wrong = Vec::new();
     let mut answered = Vec::new();
     let mut right = true;
     for (number, question) in asked {
@@ -3706,7 +3716,13 @@ async fn answer_quiz(
             .filter(|(key, _)| *key == name)
             .map(|(_, value)| value.as_str())
             .collect();
-        if set.is_right(question, &values) {
+        let right_here = set.is_right(question, &values);
+        if right_here || question.places().is_some() {
+            for value in &values {
+                kept.push(format!("&{name}={}", urlencoding::encode(value)));
+            }
+        }
+        if right_here {
             if review {
                 members
                     .accounts
@@ -3714,19 +3730,19 @@ async fn answer_quiz(
                     .await?;
             }
             answered.push(&question.key);
-            for value in values {
-                kept.push(format!("&{name}={}", urlencoding::encode(value)));
-            }
         } else {
             right = false;
+            wrong.push(format!("&{QUIZ_WRONG_QUESTION}={name}"));
         }
     }
     if !right {
         let link = set_href(set, Some(lesson), language);
-        return Ok(
-            Redirect::to(&format!("{link}&quiz={QUIZ_WRONG}{}#quiz", kept.concat()))
-                .into_response(),
-        );
+        return Ok(Redirect::to(&format!(
+            "{link}&quiz={QUIZ_WRONG}{}{}#quiz",
+            kept.concat(),
+            wrong.concat()
+        ))
+        .into_response());
     }
     if !review {
         let now = Utc::now();
@@ -4659,14 +4675,17 @@ mod tests {
         // The question answered right is kept, chosen again in the form.
         assert_eq!(
             reply.location(),
-            "/courses/slow-set/opening?lang=en&quiz=wrong&q1=To%20shoulder%20height#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q1=To%20shoulder%20height&wrong=q0#quiz"
         );
         let reply = site
             .get(
-                "/courses/slow-set/opening?lang=fi&quiz=wrong&q1=To%20shoulder%20height",
+                "/courses/slow-set/opening?lang=fi&quiz=wrong&q1=To%20shoulder%20height&wrong=q0",
                 Some(&session),
             )
             .await?;
+        // The question answered wrong is marked, the other not.
+        assert!(reply.body.contains(r#"<fieldset class="wrong"><legend>Mikä on seuraavan liikkeen nimi?</legend><p class="error">Tämä ei ole vielä oikein.</p>"#), "{}", reply.body);
+        assert_eq!(reply.body.matches(r#"class="wrong""#).count(), 1);
         assert!(
             reply
                 .body
@@ -4695,7 +4714,7 @@ mod tests {
             .await?;
         assert_eq!(
             reply.location(),
-            "/courses/slow-set/opening?lang=en&quiz=wrong#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&wrong=q0&wrong=q1#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
 
@@ -4920,19 +4939,29 @@ mod tests {
                 order,
             )
         };
-        // The question answered right is kept for the form.
-        let wrong = "/courses/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation#quiz";
+        // The question answered right is kept for the form, and so is the
+        // order, wrong as it is, to change only what is out of place.
+        let wrong = answer("q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A")
+            .await?
+            .location()
+            .to_string();
         assert_eq!(
-            answer("q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A")
-                .await?
-                .location(),
-            wrong
+            wrong,
+            "/courses/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation&q1=P%C3%A9ng&q1=P%C3%A9ng&q1=L%C7%9A&wrong=q1#quiz"
         );
+        let reply = site.get(&wrong, Some(&session)).await?;
+        assert_eq!(
+            reply.body.matches(" selected>").count(),
+            3,
+            "{}",
+            reply.body
+        );
+        assert_eq!(reply.body.matches(r#"class="wrong""#).count(), 1);
         assert_eq!(
             answer("q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A")
                 .await?
                 .location(),
-            wrong
+            "/courses/slow-set/single-whip?lang=en&quiz=wrong&q0=preparation&q1=P%C3%A9ng&q1=L%C7%9A&wrong=q1#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 2);
         // An order answered right is kept place by place.
@@ -4942,7 +4971,7 @@ mod tests {
             .to_string();
         assert_eq!(
             kept,
-            "/courses/slow-set/single-whip?lang=en&quiz=wrong&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng#quiz"
+            "/courses/slow-set/single-whip?lang=en&quiz=wrong&q1=P%C3%A9ng&q1=L%C7%9A&q1=P%C3%A9ng&wrong=q0#quiz"
         );
         let reply = site.get(&kept, Some(&session)).await?;
         let selected = reply.body.matches(" selected>").count();
@@ -5065,7 +5094,7 @@ mod tests {
         let reply = answer("q0=single-whip&q1=Above+the+head").await?;
         assert_eq!(
             reply.location(),
-            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip&wrong=q1#quiz"
         );
         let reply = site.get(reply.location(), Some(&session)).await?;
         assert!(reply.body.contains(r#"<h3 id="new">New question</h3>"#));
@@ -5147,7 +5176,7 @@ mod tests {
             .await?;
         assert_eq!(
             reply.location(),
-            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip#quiz"
+            "/courses/slow-set/opening?lang=en&quiz=wrong&q0=single-whip&wrong=q1#quiz"
         );
         assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         Ok(())
