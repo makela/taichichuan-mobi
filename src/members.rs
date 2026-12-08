@@ -1988,17 +1988,21 @@ fn listing_rows<'a>(
             .map(|(movement, name)| (Some(movement.to_string()), name))
             .collect()
     } else {
-        // A lesson teaching a movement by its first place: the later ones
-        // are in the reiterations' rows, in the form's order.
-        let numbers = (set.kind == Kind::Form).then(|| {
-            if lesson.reiteration {
-                movement_numbers(&lesson.movements)
-            } else {
-                movement_numbers(&lesson.movements[..lesson.movements.len().min(1)])
-            }
-        });
-        vec![(numbers, lesson.title(language))]
+        vec![(lesson_numbers(set, lesson), lesson.title(language))]
     }
+}
+
+/// The numbers of a form's lesson by its title, none for a practice. A
+/// lesson teaching a movement goes by its first place: the later ones are
+/// in the reiterations, in the form's order.
+fn lesson_numbers(set: &Set, lesson: &Lesson) -> Option<String> {
+    (set.kind == Kind::Form).then(|| {
+        if lesson.reiteration {
+            movement_numbers(&lesson.movements)
+        } else {
+            movement_numbers(&lesson.movements[..lesson.movements.len().min(1)])
+        }
+    })
 }
 
 /// "← After: X, Y": links to the lessons a lesson starts after, at the
@@ -3234,9 +3238,10 @@ fn new_questions<'a>(
 }
 
 /// A lesson's title, and under it its name in pinyin and then in Chinese
-/// characters, each on a line of its own, if it has one. A reiteration
-/// named after its movements has a block like this for each, numbered, the
-/// name linked to where the lesson teaching it is on that movement.
+/// characters, each on a line of its own, if it has one; in a form,
+/// numbered as in the form's list. A reiteration named after its movements
+/// has a block like this for each, the name linked to where the lesson
+/// teaching it is on that movement.
 fn lesson_heading(set: &Set, lesson: &Lesson, language: Language) -> Markup {
     html! {
         @for heading in lesson.headings(language) {
@@ -3261,16 +3266,19 @@ fn lesson_heading(set: &Set, lesson: &Lesson, language: Language) -> Markup {
                     p.lesson-chinese lang="zh" { (chinese) }
                 }
             };
-            @match heading.movement {
-                Some(movement) => div.lesson-name.numbered {
-                    span.movement-number { (movement) }
+            @let number = match heading.movement {
+                Some(movement) => Some(movement.to_string()),
+                None => lesson_numbers(set, lesson),
+            };
+            @if let Some(number) = number {
+                div.lesson-name.numbered {
+                    span.movement-number { (number) }
                     div { (name) }
-                },
-                None => @if heading.chinese.is_some() {
-                    div.lesson-name { (name) }
-                } @else {
-                    (name)
-                },
+                }
+            } @else if heading.chinese.is_some() {
+                div.lesson-name { (name) }
+            } @else {
+                (name)
             }
         }
     }
@@ -4371,7 +4379,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><h2>Opening</h2><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
         ));
         assert!(
             reply
@@ -4435,8 +4443,9 @@ mod tests {
         assert!(reply.body.contains("<h3>Jalat</h3>"));
         // What the blog has on the movement, searched by its English name
         assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Preparation">Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)</a></p>"#), "{}", reply.body);
-        // The name in Chinese characters and pinyin, by the title
-        assert!(reply.body.contains(r#"<div class="lesson-name"><h2>Valmistautuminen</h2><p class="lesson-pinyin" lang="zh-Latn-pinyin">Yùbèi shì</p><p class="lesson-chinese" lang="zh">预备式</p></div>"#), "{}", reply.body);
+        // The name in Chinese characters and pinyin, by the title, which is
+        // numbered as in the form's list
+        assert!(reply.body.contains(r#"<div class="lesson-name numbered"><span class="movement-number">1</span><div><h2>Valmistautuminen</h2><p class="lesson-pinyin" lang="zh-Latn-pinyin">Yùbèi shì</p><p class="lesson-chinese" lang="zh">预备式</p></div></div>"#), "{}", reply.body);
         // Passed by practice, it is passed once opened: no button, and the
         // way on at once.
         assert!(!reply.body.contains("/complete"), "{}", reply.body);

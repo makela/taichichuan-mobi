@@ -912,11 +912,11 @@ header.compact .logo svg {
   margin-top: 0.75rem;
 }
 
-/* Numbered, the numbers in a column of their own so that the names line
-   up, dim as in the form's list of lessons */
+/* A form's lessons numbered, the numbers in a column of their own so that
+   a reiteration's names line up, dim as in the form's list of lessons */
 .lesson-name.numbered {
   display: grid;
-  grid-template-columns: 1.5em 1fr;
+  grid-template-columns: minmax(1.5em, auto) 1fr;
   column-gap: 0.75rem;
   align-items: baseline;
 }
