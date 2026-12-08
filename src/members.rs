@@ -1963,7 +1963,15 @@ fn places_shown(t: &Translations, places: &[&PlaceVideo], notice: bool) -> Marku
                 },
                 Shown::Reiteration { href, title, movements } => p.form-place {
                     (t.in_the_form) " "
-                    a href=(href) { (movements_text(t, movements)) ": " (title) }
+                    a href=(href) {
+                        (movements_text(t, movements)) ": "
+                        // This lesson's movement in bold, to find it among
+                        // the others there.
+                        @for (index, (name, own)) in title.iter().enumerate() {
+                            @if index > 0 { ", " }
+                            @if *own { strong { (name) } } @else { (name) }
+                        }
+                    }
                 },
             }
         }
@@ -6016,7 +6024,7 @@ mod tests {
         }
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        let fifth = r#"In the form: <a href="/courses/form/s?lang=en">Movements 3–5: A, C, A</a>"#;
+        let fifth = r#"In the form: <a href="/courses/form/s?lang=en">Movements 3–5: <strong>A</strong>, C, <strong>A</strong></a>"#;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let from_c = body.find("From C.").ok_or("no section on C")?;
         let third_at = body.find(third).ok_or("movement 3 not shown")?;

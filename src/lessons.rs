@@ -724,7 +724,10 @@ pub enum Shown {
     /// next: its address, title and movements. Its page has the video.
     Reiteration {
         href: String,
-        title: String,
+        /// The title's names, each with whether it is the name of a
+        /// movement of the lesson linking to it; a title of the
+        /// reiteration's own is one part, not the lesson's.
+        title: Vec<(String, bool)>,
         movements: Vec<u8>,
     },
 }
@@ -850,25 +853,28 @@ fn movement_lessons<'a>(
 /// Names one after another as one title, separated by commas. Finnish
 /// writes a title's first word only with a capital.
 fn joined_names(names: &[Name]) -> Titles {
-    let fi: Vec<String> = names
+    Titles {
+        en: title_parts(names, Language::En).join(", "),
+        fi: title_parts(names, Language::Fi).join(", "),
+    }
+}
+
+/// The names as written one after another in a title, see `joined_names`.
+fn title_parts(names: &[Name], language: Language) -> Vec<String> {
+    names
         .iter()
         .enumerate()
         .map(|(index, (names, _))| {
-            let mut chars = names.fi.chars();
+            let name = names.get(language);
+            let mut chars = name.chars();
             match chars.next() {
-                Some(first) if index > 0 => first.to_lowercase().chain(chars).collect(),
-                _ => names.fi.clone(),
+                Some(first) if index > 0 && language == Language::Fi => {
+                    first.to_lowercase().chain(chars).collect()
+                }
+                _ => name.to_string(),
             }
         })
-        .collect();
-    Titles {
-        en: names
-            .iter()
-            .map(|(names, _)| names.en.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-        fi: fi.join(", "),
-    }
+        .collect()
 }
 
 fn check_slug(slug: &str, what: &str) -> Result<(), String> {
@@ -1760,6 +1766,15 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
                 .iter()
                 .map(|&(movement, position)| {
                     let reiteration = &lessons[position];
+                    let title = if reiteration.name_movements.is_empty() {
+                        vec![(reiteration.title(language).to_string(), false)]
+                    } else {
+                        title_parts(&reiteration.names, language)
+                            .into_iter()
+                            .zip(&reiteration.name_movements)
+                            .map(|(name, other)| (name, lessons[index].movements.contains(other)))
+                            .collect()
+                    };
                     PlaceVideo {
                         movement,
                         reached_with: Some(position),
@@ -1769,7 +1784,7 @@ fn add_reiteration_places(set: &str, lessons: &mut [Lesson]) {
                                 reiteration.slug,
                                 language.code()
                             ),
-                            title: reiteration.title(language).to_string(),
+                            title,
                             movements: reiteration.movements.clone(),
                         },
                     }
@@ -3788,12 +3803,14 @@ mod tests {
         assert!(
             matches!(&groups[0].videos[0].shown, Shown::Video(player) if !player.contains("video-notice"))
         );
-        // The later places are links to the reiterations, by their titles
+        // The later places are links to the reiterations, by their titles,
+        // the lesson's own movements marked
+        let part = |name: &str, own| (name.to_string(), own);
         assert_eq!(
             groups[0].videos[2].shown,
             Shown::Reiteration {
                 href: "/courses/form/s?lang=en".to_string(),
-                title: "A, C, A".to_string(),
+                title: vec![part("A", true), part("C", false), part("A", true)],
                 movements: vec![3, 4, 5],
             }
         );
