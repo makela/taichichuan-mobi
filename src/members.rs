@@ -1916,7 +1916,8 @@ fn lesson_status(t: &Translations, access: Access) -> (&'static str, &'static st
         | Access::NeedsPrevious
         | Access::NeedsSet(_)
         | Access::NeedsLesson(_) => ("locked", t.locked, ICON_LOCKED),
-        Access::NeedsTomorrow => ("tomorrow", t.opens_tomorrow, ICON_TOMORROW),
+        // A label: the plain word, not the time the page shows in the text.
+        Access::NeedsTomorrow => ("tomorrow", t.opens_tomorrow_label, ICON_TOMORROW),
     }
 }
 
@@ -2474,7 +2475,9 @@ impl Members {
                 )
             }
             Access::NeedsPrevious => html! { (t.needs_previous) },
-            Access::NeedsTomorrow => html! { (t.needs_tomorrow) (next_day_reload(Utc::now())) },
+            Access::NeedsTomorrow => {
+                html! { (with_when(t.needs_tomorrow, t)) (next_day_reload(Utc::now())) }
+            }
             Access::Open | Access::Done | Access::NeedsLogin => html! {},
         }
     }
@@ -2484,12 +2487,33 @@ impl Members {
 /// once the next day for pauses has begun, at [`day_start`]'s time, so
 /// that one left open overnight opens the class without a refresh.
 fn next_day_reload(now: chrono::DateTime<Utc>) -> Markup {
-    // A day from 4:00 to 4:00 is 23 to 25 hours long: 26 hours after one
-    // begins is always in the next.
-    let next = day_start(day_start(now) + Duration::hours(26));
+    let next = next_day(now);
     // A second late, so that the page reloaded is surely of the new day.
     let seconds = (next - now).num_seconds() + 1;
     html! { script src=(crate::assets::url("next-day.js")) data-in=(seconds) defer {} }
+}
+
+/// When the next day for pauses begins after `now`.
+fn next_day(now: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+    // A day from 4:00 to 4:00 is 23 to 25 hours long: 26 hours after one
+    // begins is always in the next.
+    day_start(day_start(now) + Duration::hours(26))
+}
+
+/// `text` with its `{when}`: "tomorrow" as the server says it, marked with
+/// the time the next day begins, which next-day.js shows in the reader's
+/// own time, "today at 21:00" or "tomorrow at 4:00": the day begins at
+/// 4:00 Finnish time, which is still today in America, or today again for
+/// one practicing past midnight in Finland.
+fn with_when(text: &str, t: &Translations) -> Markup {
+    let (before, after) = text.split_once("{when}").unwrap_or((text, ""));
+    let next = next_day(Utc::now());
+    html! {
+        (before)
+        time.opens datetime=(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            data-today=(t.when_today) data-tomorrow=(t.when_tomorrow) { (t.tomorrow) }
+        (after)
+    }
 }
 
 fn needs_login(t: &Translations, language: Language) -> Markup {
@@ -2562,6 +2586,11 @@ async fn course_page(
                     div.lesson-text.course-intro { (PreEscaped(intro)) }
                 }
                 (new_questions_note(t, members.course.sets(), progress.as_ref(), language))
+                // A course waiting for tomorrow: the script that shows when
+                // it opens, and reloads the page then.
+                @if members.course.sets().iter().enumerate().any(|(position, set)| set.kind == Kind::Form && members.waits_tomorrow(position, progress.as_ref())) {
+                    (next_day_reload(Utc::now()))
+                }
                 // The practices are in the navigation.
                 ul.lessons {
                     @for (position, set) in members.course.sets().iter().enumerate().filter(|(_, set)| set.kind == Kind::Form) {
@@ -3032,7 +3061,7 @@ async fn lesson_page(
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done && passing == Passing::Practice {
                     @if paused {
-                        (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
+                        (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
                     }
                     @if set_passed {
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
@@ -3040,7 +3069,7 @@ async fn lesson_page(
                 } @else if access == Access::Done {
                     (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     @if paused {
-                        (pause_note(&html! { (t.pause_today) (next_day_reload(Utc::now())) }))
+                        (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
                     }
                     @if set_passed {
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
@@ -3195,7 +3224,7 @@ fn lesson_meta(
             span.lesson-meta { " · " (t.free) }
         }
         @if access == Access::NeedsTomorrow {
-            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+            span.lesson-meta.tomorrow { " · " (with_when(t.opens_tomorrow, t)) }
         }
         @if developer && questions > 0 {
             span.lesson-meta {
@@ -3243,7 +3272,7 @@ fn next_up_line(
         (t.next_lesson) ": "
         @if waiting {
             (next.title(language))
-            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+            span.lesson-meta.tomorrow { " · " (with_when(t.opens_tomorrow, t)) }
         } @else {
             a href=(set_href(set, Some(next), language)) { (next.title(language)) }
             " →"
@@ -4836,7 +4865,11 @@ mod tests {
         let reply = site
             .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens tomorrow.<script"#)));
+        let body = untimed(&reply.body);
+        assert!(body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens <time>tomorrow</time>.<script"#)), "{body}");
+        // The page shows the time it opens in the reader's own time.
+        let next = next_day(Utc::now()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert!(reply.body.contains(&format!(r#"<time class="opens" datetime="{next}" data-today="today at {{time}}" data-tomorrow="tomorrow at {{time}}">tomorrow</time>"#)), "{}", reply.body);
         assert!(
             reply
                 .body
@@ -4852,9 +4885,8 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert!(
-            reply
-                .body
-                .contains("</span><span>Tämä oppitunti avautuu huomenna.")
+            untimed(&reply.body)
+                .contains("</span><span>Tämä oppitunti avautuu <time>huomenna</time>.")
         );
         assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/courses/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
         assert!(!reply.body.contains("Hook the hand"));
@@ -4871,26 +4903,44 @@ mod tests {
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#)));
-        assert!(reply.body.contains("/static/next-day.js"));
+        let body = untimed(&reply.body);
+        assert!(body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span>"#)), "{body}");
+        assert!(body.contains("/static/next-day.js"));
         // Above the list and in the list of courses, what comes next.
-        let waiting =
-            r#"Next: Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#;
-        assert!(reply.body.contains(&format!(
+        let waiting = r#"Next: Single Whip<span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span>"#;
+        assert!(body.contains(&format!(
             r#"<p class="lesson-nav lesson-next set-next">{waiting}</p>"#
         )));
         let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let body = untimed(&reply.body);
         assert!(
-            reply
-                .body
-                .contains(&format!(r#"<span class="course-next">{waiting}</span>"#))
+            body.contains(&format!(r#"<span class="course-next">{waiting}</span>"#)),
+            "{body}"
         );
+        // There too, the time is shown in the reader's own time.
+        assert!(body.contains("/static/next-day.js"));
         // A page with nothing waiting for tomorrow doesn't reload.
         let reply = site
             .get("/courses/slow-set/preparation?lang=en", Some(&session))
             .await?;
         assert!(!reply.body.contains("next-day.js"));
         Ok(())
+    }
+
+    /// `body` with the times of `with_when` as plain `<time>`, as they
+    /// change with the day the test runs.
+    fn untimed(body: &str) -> String {
+        let mut out = String::new();
+        let mut rest = body;
+        while let Some(start) = rest.find(r#"<time class="opens""#) {
+            out.push_str(&rest[..start]);
+            let tag = &rest[start..];
+            let end = tag.find('>').map_or(tag.len(), |end| end + 1);
+            out.push_str("<time>");
+            rest = &tag[end..];
+        }
+        out.push_str(rest);
+        out
     }
 
     #[test]

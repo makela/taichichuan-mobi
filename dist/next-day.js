@@ -27,3 +27,20 @@
   // Back to the page from the browser's memory, without loading it again.
   window.addEventListener("pageshow", (event) => event.persisted && reload());
 })();
+
+// When the next day begins, in the reader's own time: "today at 21:00" in
+// America, "tomorrow at 4:00" in Finland, rather than the server's plain
+// "tomorrow".
+for (const when of document.querySelectorAll("time.opens")) {
+  const at = new Date(when.dateTime);
+  const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((day(at) - day(new Date())) / (24 * 60 * 60 * 1000));
+  const text = { 0: when.dataset.today, 1: when.dataset.tomorrow }[days];
+  if (text && !Number.isNaN(at.getTime())) {
+    const time = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(at);
+    when.textContent = text.replace("{time}", time);
+  }
+}
