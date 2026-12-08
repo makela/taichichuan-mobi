@@ -3271,7 +3271,8 @@ fn next_up_line(
     html! {
         (t.next_lesson) ": "
         @if waiting {
-            (next.title(language))
+            // Linked all the same, to see what comes, without the arrow on.
+            a href=(set_href(set, Some(next), language)) { (next.title(language)) }
             span.lesson-meta.tomorrow { " · " (with_when(t.opens_tomorrow, t)) }
         } @else {
             a href=(set_href(set, Some(next), language)) { (next.title(language)) }
@@ -3289,9 +3290,7 @@ fn next_link(
 ) -> Markup {
     html! {
         @if paused {
-            p.lesson-nav.lesson-next.waiting {
-                (t.next_lesson) ": " (next.title(language))
-            }
+            p.lesson-nav.lesson-next.waiting { (next_up_line(t, set, (next, true), language)) }
         } @else {
             p.lesson-nav.lesson-next {
                 (t.next_lesson) ": "
@@ -4870,11 +4869,8 @@ mod tests {
         // The page shows the time it opens in the reader's own time.
         let next = next_day(Utc::now()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         assert!(reply.body.contains(&format!(r#"<time class="opens" datetime="{next}" data-today="today at {{time}}" data-tomorrow="tomorrow at {{time}}">tomorrow</time>"#)), "{}", reply.body);
-        assert!(
-            reply
-                .body
-                .contains(r#"<p class="lesson-nav lesson-next waiting">Next: Single Whip</p>"#)
-        );
+        // The next lesson is linked, to see what comes, with when it opens.
+        assert!(body.contains(r#"<p class="lesson-nav lesson-next waiting">Next: <a href="/courses/slow-set/single-whip?lang=en">Single Whip</a><span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span></p>"#), "{body}");
         assert!(!reply.body.contains(r#"rel="next""#));
         // Left open, the page reloads itself the next day.
         assert!(reply.body.contains("/static/next-day.js"));
@@ -4907,7 +4903,7 @@ mod tests {
         assert!(body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span>"#)), "{body}");
         assert!(body.contains("/static/next-day.js"));
         // Above the list and in the list of courses, what comes next.
-        let waiting = r#"Next: Single Whip<span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span>"#;
+        let waiting = r#"Next: <a href="/courses/slow-set/single-whip?lang=en">Single Whip</a><span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span>"#;
         assert!(body.contains(&format!(
             r#"<p class="lesson-nav lesson-next set-next">{waiting}</p>"#
         )));
