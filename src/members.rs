@@ -394,9 +394,18 @@ struct Visit {
     session: Option<String>,
     /// Before the launch, see `Members::preview`.
     preview: bool,
-    /// The sets of practices, as links after the account and the classes
-    /// in the navigation: their address and title.
+    /// The sets of practices, as links after the courses in the
+    /// navigation: their address and title.
     practices: Vec<(String, String)>,
+}
+
+impl Visit {
+    /// Whether the navigation links the courses and the practices: for
+    /// visitors too, so they can see what there is, except before the
+    /// launch, when only those logged in see the classes.
+    fn shows_sections(&self) -> bool {
+        self.user.is_some() || !self.preview
+    }
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -512,7 +521,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
             // The sections on the left, the account's links on the right.
             p.member-nav {
                 span.member-sections {
-                    @if visit.user.is_some() {
+                    @if visit.shows_sections() {
                         (nav_link(path, &href("/courses", language), t.lessons_title))
                         @for (practices, title) in &visit.practices {
                             " · " (nav_link(path, practices, title))
@@ -2547,7 +2556,7 @@ async fn course_page(
             t.lessons_title,
             &html! {
                 // Logged in, the link to the page above says the same, big.
-                h2 class=[visit.user.is_some().then_some("visually-hidden")] { (t.lessons_title) }
+                h2 class=[visit.shows_sections().then_some("visually-hidden")] { (t.lessons_title) }
                 @let intro = members.course.intro(language, visit.user.is_some());
                 @if !intro.is_empty() {
                     div.lesson-text.course-intro { (PreEscaped(intro)) }
@@ -2642,7 +2651,7 @@ async fn set_page(
             &html! {
                 // A set of practices has its link above, the same, big; a
                 // form is under Courses.
-                h2 class=[(visit.user.is_some() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
+                h2 class=[(visit.shows_sections() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
                 (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
                 @if visit.user.is_none() {
@@ -2936,16 +2945,16 @@ const QUIZ_WRONG: &str = "wrong";
 const QUIZ_RIGHT: &str = "right";
 
 /// The line above a lesson's name: its set, its movements and whether it is
-/// free. A practice's set is linked big in the navigation just above for
-/// those `logged_in`, so the line leaves it out, and is left out if empty.
+/// free. A practice's set is linked big in the navigation just above when
+/// it `shows_sections`, so the line leaves it out, and is left out if empty.
 fn lesson_page_meta(
     t: &Translations,
     set: &Set,
     lesson: &Lesson,
-    logged_in: bool,
+    shows_sections: bool,
     language: Language,
 ) -> Markup {
-    let set_link = set.kind == Kind::Form || !logged_in;
+    let set_link = set.kind == Kind::Form || !shows_sections;
     html! {
         @if set_link || lesson.free {
             // The set's name like a heading, a step below the lesson's
@@ -3010,7 +3019,7 @@ async fn lesson_page(
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
     let content = html! {
-        (lesson_page_meta(t, set, lesson, visit.user.is_some(), language))
+        (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
         (lesson_heading(set, lesson, language))
         @if access.is_open() {
             div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
@@ -3991,6 +4000,12 @@ mod tests {
             reply
                 .body
                 .contains(r#"No account yet? <a href="/register?lang=en">"#)
+        );
+        // Nor are they in the navigation.
+        assert!(
+            reply
+                .body
+                .contains(r#"<span class="member-sections"></span>"#)
         );
         let reply = site.get("/register?lang=en", None).await?;
         assert!(reply.body.contains("The classes aren't open to all yet."));
@@ -5952,11 +5967,13 @@ mod tests {
         let reply = site.get("/courses?lang=en", None).await?;
         assert!(
             reply.body.contains(
-                r#"<h2>Courses</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
+                r#"<h2 class="visually-hidden">Courses</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
             ),
             "{}",
             reply.body
         );
+        // Visitors have the courses and practices in the navigation too.
+        assert!(reply.body.contains(r#"<p class="member-nav"><span class="member-sections"><span aria-current="page">Courses</span> · <a href="/practices?lang=en">Practices</a></span> <span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#), "{}", reply.body);
         assert!(!reply.body.contains("<video"));
         let reply = site
             .get("/courses/videos/welcome.mp4?lang=en", None)
