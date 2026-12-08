@@ -3517,6 +3517,9 @@ fn quiz_form(
                 }
             }
             button type="submit" { (t.quiz_answer) }
+            @if kept.is_some() {
+                script src=(crate::assets::url("quiz.js")) defer {}
+            }
         }
     }
 }
@@ -4664,6 +4667,7 @@ mod tests {
                 .contains(r#"value="preparation" required> Preparation</label>"#)
         );
         assert!(!reply.body.contains("Not quite"));
+        assert!(!reply.body.contains("quiz.js"));
         // A wrong answer leads back to the quiz, the lesson not passed.
         let reply = site
             .post(
@@ -4686,6 +4690,8 @@ mod tests {
         // The question answered wrong is marked, the other not.
         assert!(reply.body.contains(r#"<fieldset class="wrong"><legend>Mikä on seuraavan liikkeen nimi?</legend><p class="error">Tämä ei ole vielä oikein.</p>"#), "{}", reply.body);
         assert_eq!(reply.body.matches(r#"class="wrong""#).count(), 1);
+        // Changing that answer takes the mark away at once.
+        assert!(reply.body.contains("/static/quiz."));
         assert!(
             reply
                 .body
