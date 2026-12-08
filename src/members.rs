@@ -2363,6 +2363,29 @@ impl Members {
         })
     }
 
+    /// In a form, the lesson a member takes next: the first one open and
+    /// not passed, or waiting for tomorrow (`true`). None for practices,
+    /// whose lessons have no order, nor when the next lesson needs the
+    /// course bought or an earlier set finished.
+    fn next_up(&self, set: usize, progress: Option<&Progress>) -> Option<(&Lesson, bool)> {
+        let form = self.course.sets().get(set)?;
+        if form.kind != Kind::Form {
+            return None;
+        }
+        (0..form.lessons.len()).find_map(|position| {
+            let id = LessonId {
+                set,
+                lesson: position,
+            };
+            let waiting = match self.access(id, progress) {
+                Access::Open => false,
+                Access::NeedsTomorrow => true,
+                _ => return None,
+            };
+            Some((self.course.lesson(id)?, waiting))
+        })
+    }
+
     /// The visitor's progress and access to the lesson `id` as its page
     /// opens. A lesson passed by practice is passed once opened: the way on
     /// shows at once, or after a pause, tomorrow.
@@ -2526,6 +2549,9 @@ async fn course_page(
                         li {
                             a href=(set_href(set, None, language)) { (set.title(language)) }
                             span.lesson-meta { " · " (status(position, set)) }
+                            @if let Some(next) = members.next_up(position, progress.as_ref()) {
+                                span.course-next { (next_up_line(t, set, next, language)) }
+                            }
                         }
                     }
                 }
@@ -2611,6 +2637,9 @@ async fn set_page(
                 (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
                 @if visit.user.is_none() {
                     (needs_login(t, language))
+                }
+                @if let Some(next) = members.next_up(position, progress.as_ref()) {
+                    p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
                 (members.course_offer(&visit, set, progress.as_ref()))
                 @if let Some(required) = missing {
@@ -3174,6 +3203,26 @@ fn waiting_lesson(
 
 /// "Next: X →" under a passed lesson; X isn't linked while it waits for
 /// tomorrow, as in the list of lessons.
+/// On a form's page and in the list of courses, the lesson to take next,
+/// see [`Members::next_up`]: linked, or with the day it opens.
+fn next_up_line(
+    t: &Translations,
+    set: &Set,
+    (next, waiting): (&Lesson, bool),
+    language: Language,
+) -> Markup {
+    html! {
+        (t.next_lesson) ": "
+        @if waiting {
+            (next.title(language))
+            span.lesson-meta.tomorrow { " · " (t.opens_tomorrow) }
+        } @else {
+            a href=(set_href(set, Some(next), language)) { (next.title(language)) }
+            " →"
+        }
+    }
+}
+
 fn next_link(
     t: &Translations,
     set: &Set,
@@ -4465,6 +4514,30 @@ mod tests {
             .ok_or("no user")?;
         site.members.accounts.give_courses(user.id).await?;
 
+        // The form's page and the list of courses link the first lesson.
+        let next = r#"Next: <a href="/courses/slow-set/preparation?lang=en">Preparation</a> →"#;
+        let reply = site
+            .get("/courses/slow-set?lang=en", Some(&session))
+            .await?;
+        assert!(
+            reply.body.contains(&format!(
+                r#"<p class="lesson-nav lesson-next set-next">{next}</p>"#
+            )),
+            "{}",
+            reply.body
+        );
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains(&format!(r#"<span class="course-next">{next}</span>"#)),
+            "{}",
+            reply.body
+        );
+        // Visitors have nothing to take next.
+        let reply = site.get("/courses/slow-set?lang=en", None).await?;
+        assert!(!reply.body.contains("set-next"));
+
         let reply = site
             .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
@@ -4744,6 +4817,18 @@ mod tests {
             .await?;
         assert!(reply.body.contains(&format!(r#"<span class="lesson-status tomorrow" role="img" aria-label="Opens tomorrow" title="Opens tomorrow">{ICON_TOMORROW}</span>Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#)));
         assert!(reply.body.contains("/static/next-day.js"));
+        // Above the list and in the list of courses, what comes next.
+        let waiting =
+            r#"Next: Single Whip<span class="lesson-meta tomorrow"> · Opens tomorrow</span>"#;
+        assert!(reply.body.contains(&format!(
+            r#"<p class="lesson-nav lesson-next set-next">{waiting}</p>"#
+        )));
+        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains(&format!(r#"<span class="course-next">{waiting}</span>"#))
+        );
         // A page with nothing waiting for tomorrow doesn't reload.
         let reply = site
             .get("/courses/slow-set/preparation?lang=en", Some(&session))

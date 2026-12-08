@@ -430,6 +430,12 @@ p.lesson-place {
   margin-top: 1rem;
 }
 
+/* In the list of courses, the lesson to take next on a line of its own
+   under the course */
+.course-next {
+  display: block;
+}
+
 /* The next lesson, not linked while it waits for tomorrow */
 .lesson-nav.waiting {
   opacity: 0.55;
