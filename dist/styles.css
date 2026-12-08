@@ -837,7 +837,7 @@ header.compact .logo svg {
 .masthead .member-nav {
   margin: 0 0 0 1rem;
   padding: 0;
-  text-align: left;
+  text-align: right;
   opacity: 1;
   color: rgb(227 230 232 / 0.8);
 }
@@ -943,6 +943,18 @@ header.compact .logo svg {
    red. */
 .names-link {
   margin: 0.5rem 2.25rem 1rem;
+}
+
+/* A set's intro, folded once the set is started: opened by its name in
+   the text's links' color, the marker turning as it opens */
+.set-intro-toggle summary {
+  margin: 0.5rem 2.25rem;
+  color: #93c5fd;
+  cursor: pointer;
+}
+
+.set-intro-toggle summary:hover {
+  color: #bfdbfe;
 }
 
 .name-chinese {

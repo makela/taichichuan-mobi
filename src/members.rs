@@ -1978,6 +1978,36 @@ fn places_shown(t: &Translations, places: &[&PlaceVideo], notice: bool) -> Marku
     }
 }
 
+/// A set's intro, if it has one, with its videos for those `logged_in`.
+/// Folded once a lesson of the set is passed: those coming back are here
+/// for the lessons, but can open it again.
+fn set_intro(
+    t: &Translations,
+    set: &Set,
+    logged_in: bool,
+    progress: Option<&Progress>,
+    language: Language,
+) -> Markup {
+    let intro = set.intro(language, logged_in);
+    let started = progress.is_some_and(|progress| {
+        set.lessons
+            .iter()
+            .any(|lesson| progress.completed.contains(&lesson.key))
+    });
+    html! {
+        @if !intro.is_empty() {
+            @if started {
+                details.set-intro-toggle {
+                    summary { (t.set_intro_toggle) }
+                    div.lesson-text.set-intro { (PreEscaped(intro)) }
+                }
+            } @else {
+                div.lesson-text.set-intro { (PreEscaped(intro)) }
+            }
+        }
+    }
+}
+
 /// A lesson's rows in a list of lessons, each with its movement numbers
 /// for a form's lesson. A form's lessons are numbered by the movements they
 /// have, one teaching a movement by its first; a lesson named after its
@@ -2571,10 +2601,7 @@ async fn set_page(
                 // form is under Courses.
                 h2 class=[(visit.user.is_some() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
-                @let intro = set.intro(language, visit.user.is_some());
-                @if !intro.is_empty() {
-                    div.lesson-text.set-intro { (PreEscaped(intro)) }
-                }
+                (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
                 @if visit.user.is_none() {
                     (needs_login(t, language))
                 }
@@ -5733,6 +5760,18 @@ mod tests {
             .await?;
         assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/videos/intro.mp4?lang=fi">"#));
         assert!(reply.body.contains("<figcaption>Koko sarja</figcaption>"));
+        assert!(!reply.body.contains("<details"));
+        // Once a lesson of the set is passed, the intro is folded, to open.
+        site.get("/courses/slow-set/preparation?lang=fi", Some(&session))
+            .await?;
+        let reply = site
+            .get("/courses/slow-set?lang=fi", Some(&session))
+            .await?;
+        assert!(
+            reply.body.contains(r#"<details class="set-intro-toggle"><summary>Johdanto</summary><div class="lesson-text set-intro">"#),
+            "{}",
+            reply.body
+        );
         let reply = site
             .get("/courses/slow-set/videos/intro.mp4?lang=en", Some(&session))
             .await?;

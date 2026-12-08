@@ -468,6 +468,8 @@ struct Translations {
     /// Practicing the names of the movements passed, see names.rs; {name}
     /// is a movement's name in the form shown
     names_title: &'static str,
+    /// What opens a set's intro, folded once the set is started.
+    set_intro_toggle: &'static str,
     names_link: &'static str,
     names_intro: &'static str,
     names_too_few: &'static str,
@@ -620,6 +622,7 @@ impl Translations {
                 new_question_in: "There's a new question for you in {lesson}.",
                 new_questions_from: "There are {count} new questions for you. Start from {lesson}.",
                 names_title: "Practice the names",
+                set_intro_toggle: "Introduction",
                 names_link: "Practice the names of the movements you've learned",
                 names_intro: "The names of the movements you've passed, in English, in Chinese characters and in pinyin.",
                 names_too_few: "Pass a few more movements first, then practice their names here.",
@@ -752,6 +755,7 @@ impl Translations {
                 new_question_in: "Sinulle on uusi kysymys oppitunnilla {lesson}.",
                 new_questions_from: "Sinulle on {count} uutta kysymystä. Aloita oppitunnista {lesson}.",
                 names_title: "Harjoittele nimiä",
+                set_intro_toggle: "Johdanto",
                 names_link: "Harjoittele oppimiesi liikkeiden nimiä",
                 names_intro: "Läpäisemiesi liikkeiden nimet suomeksi, kiinalaisin merkein ja pinyinillä.",
                 names_too_few: "Läpäise ensin vielä muutama liike, niin voit harjoitella niiden nimiä täällä.",
