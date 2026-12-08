@@ -4866,7 +4866,7 @@ mod tests {
             .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
         let body = untimed(&reply.body);
-        assert!(body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for today. Practice these movements; the next class opens <time>tomorrow</time>.<script"#)), "{body}");
+        assert!(body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for now. Practice these movements; the next class opens <time>tomorrow</time>.<script"#)), "{body}");
         // The page shows the time it opens in the reader's own time.
         let next = next_day(Utc::now()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         assert!(reply.body.contains(&format!(r#"<time class="opens" datetime="{next}" data-today="today at {{time}}" data-tomorrow="tomorrow at {{time}}">tomorrow</time>"#)), "{}", reply.body);
@@ -6215,7 +6215,7 @@ mod tests {
         let (site, session) = course_site("tests/practice-pause").await?;
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        assert!(body.contains("That's all for today."), "{body}");
+        assert!(body.contains("That's all for now."), "{body}");
         assert!(!body.contains(r#"rel="next""#), "{body}");
         let reply = site.get("/courses/form/b?lang=en", Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
