@@ -2697,7 +2697,8 @@ const BLOG_SEARCH: &str = "https://www.taichiwayfarer.com/search?q=";
 
 /// Under a movement's own lesson in a form, or an exercise, a link to what
 /// the blog has written about it: a search for its English name, the blog's
-/// language.
+/// language, linked from the name in a sentence, like a text's own links to
+/// the blog.
 fn blog_link(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -> Markup {
     let name = lesson.title(Language::En);
     let text = if set.kind == Kind::Form {
@@ -2707,10 +2708,9 @@ fn blog_link(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -
     };
     html! {
         @if !lesson.reiteration {
+            @let search = format!("{BLOG_SEARCH}{}", urlencoding::encode(name));
             p.blog-link {
-                a href={ (BLOG_SEARCH) (urlencoding::encode(name)) } {
-                    (text.replace("{name}", lesson.title(language)))
-                }
+                (linked_markup(text, &[("name", search.as_str(), lesson.title(language))]))
             }
         }
     }
@@ -4606,7 +4606,8 @@ mod tests {
             .await?;
         assert!(reply.body.contains("<h3>Jalat</h3>"));
         // What the blog has on the movement, searched by its English name
-        assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Preparation">Lue liikkeestä lisää Tai Chi Wayfarer -blogista (englanniksi)</a></p>"#), "{}", reply.body);
+        // The blog's name kept on one line with "-blogista"
+        assert!(reply.body.contains(concat!(r#"<p class="blog-link">Lue lisää liikkeestä <a href="https://www.taichiwayfarer.com/search?q=Preparation">Valmistautuminen</a> Tai Chi Wayfarer"#, "\u{a0}-\u{2060}", "blogista (englanniksi).</p>")), "{}", reply.body);
         // The name in Chinese characters and pinyin, by the title, which is
         // numbered as in the form's list
         assert!(reply.body.contains(r#"<div class="lesson-name numbered"><span class="movement-number">1</span><div><h2>Valmistautuminen</h2><p class="lesson-pinyin" lang="zh-Latn-pinyin">Yùbèi shì</p><p class="lesson-chinese" lang="zh">预备式</p></div></div>"#), "{}", reply.body);
@@ -5323,14 +5324,14 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         // An exercise links to the blog too.
-        assert!(reply.body.contains(r#"<p class="blog-link"><a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">Read about Silk Reeling in the Tai Chi Wayfarer blog</a></p>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="blog-link">Read about <a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">Silk Reeling</a> in the Tai Chi Wayfarer blog.</p>"#), "{}", reply.body);
         let reply_fi = site
             .get("/practices/silk-reeling?lang=fi", Some(&session))
             .await?;
         assert!(
             reply_fi
                 .body
-                .contains(">Lue harjoituksesta lisää Tai Chi Wayfarer -blogista (englanniksi)</a>")
+                .contains(r#"<p class="blog-link">Lue lisää harjoituksesta <a href="https://www.taichiwayfarer.com/search?q=Silk%20Reeling">"#)
         );
         // Practices aren't in an order: no way on, though Standing before it
         // is open, only back to their set by the navigation above, which a
@@ -6239,7 +6240,7 @@ mod tests {
         let reply = site.get("/courses/form/r?lang=en", Some(&session)).await?;
         assert!(!reply.body.contains("blog-link"), "{}", reply.body);
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains(r#"<a href="https://www.taichiwayfarer.com/search?q=A">Read about A in the Tai Chi Wayfarer blog</a>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"Read about <a href="https://www.taichiwayfarer.com/search?q=A">A</a> in the Tai Chi Wayfarer blog."#), "{}", reply.body);
         // A text linking to the blog itself has no blog link of ours.
         let reply = site.get("/courses/form/b?lang=en", Some(&session)).await?;
         assert!(
