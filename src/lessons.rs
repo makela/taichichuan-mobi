@@ -54,6 +54,11 @@
 //! Other headings that name movements, like "### Movement 12" or "### Liikkeet
 //! 17 ja 50", are where links to those land.
 //!
+//! Under the text, the page links to what the Tai Chi Wayfarer blog has on
+//! the lesson's movement, a search for its English name, unless the text
+//! links to the blog's search itself: then the text has the say, as in a
+//! sentence linking the movement and its parts together.
+//!
 //! A set's intro is written like a lesson text, with videos and links to
 //! movements, in both languages or neither. Its videos are for those logged
 //! in; others see the text without them. The course's intro is written the

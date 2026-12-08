@@ -3022,8 +3022,13 @@ async fn lesson_page(
         (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
         (lesson_heading(set, lesson, language))
         @if access.is_open() {
-            div.lesson-text { (members.lesson_text(t, id, lesson, progress.as_ref(), language)) }
-            (blog_link(t, set, lesson, language))
+            @let text = members.lesson_text(t, id, lesson, progress.as_ref(), language);
+            // A text with its own links to the blog leaves no room for ours.
+            @let own_blog_links = text.0.contains(&format!(r#"href="{BLOG_SEARCH}"#));
+            div.lesson-text { (text) }
+            @if !own_blog_links {
+                (blog_link(t, set, lesson, language))
+            }
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done && passing == Passing::Practice {
                     @if paused {
@@ -6235,6 +6240,16 @@ mod tests {
         assert!(!reply.body.contains("blog-link"), "{}", reply.body);
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(r#"<a href="https://www.taichiwayfarer.com/search?q=A">Read about A in the Tai Chi Wayfarer blog</a>"#), "{}", reply.body);
+        // A text linking to the blog itself has no blog link of ours.
+        let reply = site.get("/courses/form/b?lang=en", Some(&session)).await?;
+        assert!(
+            reply.body.contains(
+                r#"<a href="https://www.taichiwayfarer.com/search?q=B">B and its parts</a>"#
+            ),
+            "{}",
+            reply.body
+        );
+        assert!(!reply.body.contains("blog-link"), "{}", reply.body);
         // The way on from a passed lesson to a reiteration, by its title
         let reply = site.get("/courses/form/c?lang=en", Some(&session)).await?;
         assert!(
