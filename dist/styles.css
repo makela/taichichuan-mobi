@@ -313,6 +313,33 @@ p {
    line up with the first, after its status icon. */
 .lessons .lesson-entry.continued {
   text-indent: 0;
+  position: relative;
+}
+
+/* A line in the icon's column joins them to the first, as one lesson:
+   down from the row above and across to the name, ending at the last. */
+.lessons .lesson-entry.continued::before {
+  content: "";
+  position: absolute;
+  left: 0.45em;
+  top: -0.3em;
+  bottom: 0;
+  width: 0.55em;
+  border-left: 1px solid rgb(227 230 232 / 0.45);
+}
+
+.lessons .lesson-entry.continued::after {
+  content: "";
+  position: absolute;
+  left: 0.45em;
+  top: 0.75em;
+  width: 0.55em;
+  border-top: 1px solid rgb(227 230 232 / 0.45);
+}
+
+.lessons .lesson-entry.continued:last-child::before {
+  bottom: auto;
+  height: 1.05em;
 }
 
 .lesson-meta {
