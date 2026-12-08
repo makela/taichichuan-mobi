@@ -122,8 +122,10 @@ main a:hover {
   animation: spin 62s linear infinite;
 }
 
+/* Its top level with the heading above the text beside it, so that it
+   goes along the whole section */
 .profile {
-  margin: 0 2.5rem 0 0.75rem;
+  margin: -1.75rem 2.5rem 0 0.75rem;
   width: 9rem;
   height: auto;
   border-radius: 50%;
