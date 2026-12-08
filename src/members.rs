@@ -3193,9 +3193,14 @@ async fn dev_progress(
         }
         _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
     };
+    // Passed yesterday at the latest, also those passed today already,
+    // so that no pause holds back the lesson started at.
     let yesterday = Utc::now() - Duration::days(1);
     for key in &to_pass {
-        members.accounts.complete(user.id, key, yesterday).await?;
+        members
+            .accounts
+            .complete_by(user.id, key, yesterday)
+            .await?;
     }
     let to_unpass: Vec<&str> = to_unpass.iter().map(String::as_str).collect();
     members.accounts.uncomplete(user.id, &to_unpass).await?;
@@ -5713,6 +5718,17 @@ mod tests {
         let completed = site.members.accounts.completed(user.id).await?;
         assert_eq!(completed.len(), 2);
         assert!(!completed.contains("slow-set/single-whip"));
+        assert_eq!(status(whip).await?, StatusCode::OK);
+
+        // A lesson before it passed today, with a pause after it, doesn't
+        // hold it back: it counts as passed yesterday.
+        dev("opening", DEV_START_HERE).await?;
+        site.members
+            .accounts
+            .complete(user.id, "slow-set/opening", Utc::now())
+            .await?;
+        assert_eq!(status(whip).await?, StatusCode::FORBIDDEN);
+        dev("single-whip", DEV_START_HERE).await?;
         assert_eq!(status(whip).await?, StatusCode::OK);
 
         // Starting at an earlier one undoes the later ones.

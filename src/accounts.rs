@@ -817,6 +817,23 @@ impl Accounts {
         Ok(())
     }
 
+    /// Development: `slug` passed by `at` at the latest, an earlier time
+    /// kept; one passed later, today say, moved back to `at`, so that a
+    /// pause after it no longer holds back the next lesson.
+    pub async fn complete_by(&self, user_id: i64, slug: &str, at: DateTime<Utc>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO completed_lessons (user_id, slug, completed_at) VALUES (?, ?, ?)
+             ON CONFLICT (user_id, slug) DO UPDATE SET completed_at = excluded.completed_at
+             WHERE completed_lessons.completed_at > excluded.completed_at",
+        )
+        .bind(user_id)
+        .bind(slug)
+        .bind(timestamp(at))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Development only: moves the times `user_id` passed lessons a day
     /// back, as if a day had gone by.
     pub async fn complete_a_day_earlier(&self, user_id: i64) -> Result<()> {
