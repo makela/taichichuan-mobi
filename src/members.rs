@@ -1721,10 +1721,10 @@ async fn course_welcome(
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
-    let Some(user) = &visit.user else {
+    if visit.user.is_none() {
         return Ok(redirect("/login", language));
-    };
-    let Some((_, set)) = members.course.find_set(&set_slug) else {
+    }
+    let Some((position, set)) = members.course.find_set(&set_slug) else {
         return Ok(not_found(language));
     };
     let session = welcome.ok().and_then(|Query(welcome)| welcome.session);
@@ -1741,7 +1741,14 @@ async fn course_welcome(
             Err(error) => tracing::error!(%error, "Failed to look up a checkout"),
         }
     }
-    let owned = members.courses(user).await?.contains(&set.slug);
+    let progress = members.progress(&visit).await?;
+    let owned = progress
+        .as_ref()
+        .is_some_and(|progress| progress.courses.contains(&set.slug));
+    // Bought, the class to take next, one step from what was paid for.
+    let next = owned
+        .then(|| members.next_up(position, progress.as_ref()))
+        .flatten();
     let t = &visit.t;
     Ok((
         page_headers(),
@@ -1757,6 +1764,9 @@ async fn course_welcome(
                     } @else {
                         (t.course_pending)
                     }
+                }
+                @if let Some(next) = next {
+                    p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
                 p.lesson-nav { a href=(set_href(set, None, language)) { (set.title(language)) } }
             },
@@ -6636,6 +6646,7 @@ mod tests {
         let reply = site.get(welcome, Some(&session)).await?;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         assert!(reply.body.contains("Your payment is being processed."));
+        assert!(!reply.body.contains("set-next"));
         // Paid, the course opens without waiting for Stripe's webhook.
         fake.set_checkout("cs_test_1", "cus_1", user.id, "slow-set", "paid");
         let reply = site.get(welcome, Some(&session)).await?;
@@ -6646,6 +6657,8 @@ mod tests {
             "{}",
             reply.body
         );
+        // It leads on to the class to take next.
+        assert!(reply.body.contains(r#"<p class="lesson-nav lesson-next set-next">Next: <a href="/courses/slow-set/preparation?lang=en">Preparation</a> →</p>"#), "{}", reply.body);
         let reply = site
             .get("/courses/slow-set/single-whip?lang=en", Some(&session))
             .await?;
