@@ -774,7 +774,10 @@ header.compact {
   margin-inline: 0.75rem;
   margin-bottom: 0.5rem;
   padding: 0 0.25rem 0.375rem;
+  /* The line under it, in the dimmed gray of the language links and the
+     tagline on the left, fading into the background on the right */
   border-bottom: 2px solid #d1d5db;
+  border-image: linear-gradient(to right, rgb(227 230 232 / 0.7), rgb(227 230 232 / 0)) 1;
 }
 
 /* Its letters, mostly above the line's middle, a little lower to look
