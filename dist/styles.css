@@ -764,6 +764,7 @@ h3#new {
 /* The site's name on a line, the page's own content starting near the top;
    the language links closer above it. */
 body:has(header.compact) > nav {
+  margin-right: 1rem;
   padding-top: 1.25rem;
   padding-bottom: 0.75rem;
 }
@@ -835,9 +836,14 @@ header.compact .logo svg {
 
 /* The members' links, lined up with the heading below on the left */
 .masthead .member-nav {
-  margin: 0 0 0 1rem;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 1rem;
+  margin: 0 0.25rem 0 1rem;
   padding: 0;
-  text-align: right;
   opacity: 1;
   color: rgb(227 230 232 / 0.8);
 }
@@ -852,6 +858,12 @@ header.compact .logo svg {
    the pages without one */
 .masthead:has(.member-nav) + main > h2:first-child {
   margin-top: 0.5rem;
+}
+
+/* The account's links on the right, also when they wrap to a line of
+   their own */
+.masthead .member-account {
+  margin-left: auto;
 }
 
 .masthead .member-nav a:not([aria-current]) {

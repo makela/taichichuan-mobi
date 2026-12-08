@@ -509,18 +509,25 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         title,
         (&html! {}, false),
         &html! {
+            // The sections on the left, the account's links on the right.
             p.member-nav {
-                @if visit.user.is_some() {
-                    (nav_link(path, &href("/account", language), t.account_title))
-                    " · "
-                    (nav_link(path, &href("/courses", language), t.lessons_title))
-                    @for (practices, title) in &visit.practices {
-                        " · " (nav_link(path, practices, title))
+                span.member-sections {
+                    @if visit.user.is_some() {
+                        (nav_link(path, &href("/courses", language), t.lessons_title))
+                        @for (practices, title) in &visit.practices {
+                            " · " (nav_link(path, practices, title))
+                        }
                     }
-                } @else {
-                    (nav_link(path, &href("/login", language), t.login_title))
-                    " · "
-                    (nav_link(path, &href("/register", language), t.register_title))
+                }
+                " "
+                span.member-account {
+                    @if visit.user.is_some() {
+                        (nav_link(path, &href("/account", language), t.account_title))
+                    } @else {
+                        (nav_link(path, &href("/login", language), t.login_title))
+                        " · "
+                        (nav_link(path, &href("/register", language), t.register_title))
+                    }
                 }
             }
         },
@@ -5095,10 +5102,10 @@ mod tests {
             ("/practices?lang=fi", [false, false, true]),
         ] {
             let nav = format!(
-                r#"<p class="member-nav">{} · {} · {}</p>"#,
-                item("/account", "Tili", account),
+                r#"<p class="member-nav"><span class="member-sections">{} · {}</span> <span class="member-account">{}</span></p>"#,
                 item("/courses", "Kurssit", courses),
                 item("/practices", "Harjoitukset", practices),
+                item("/account", "Tili", account),
             );
             let reply = site.get(uri, Some(&session)).await?;
             assert!(reply.body.contains(&nav), "{uri}: {}", reply.body);
