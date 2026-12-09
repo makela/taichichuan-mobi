@@ -2314,10 +2314,47 @@ impl Members {
             .collect()
     }
 
+    /// Above a lesson's names, so that the page reads in the form's order:
+    /// if it is open and its text has no sections on how its movement
+    /// starts after another, links to the lessons it starts after; if it
+    /// waits for tomorrow, a link back to the lesson passed today.
+    fn after_line(
+        &self,
+        t: &Translations,
+        id: LessonId,
+        lesson: &Lesson,
+        access: Access,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Markup {
+        let Some(set) = self.course.sets().get(id.set) else {
+            return html! {};
+        };
+        if access == Access::NeedsTomorrow {
+            return previous_line(t, set, id, language);
+        }
+        if !access.is_open() {
+            return html! {};
+        }
+        let has_starts = lesson
+            .text(language)
+            .iter()
+            .any(|section| section.starts_after);
+        let after = if has_starts {
+            Vec::new()
+        } else {
+            self.after_lessons(id, lesson, progress)
+        };
+        html! {
+            @if !after.is_empty() {
+                p.lesson-after { (after_links(t, set, &after, language)) }
+            }
+        }
+    }
+
     /// A lesson's text, first the ways into its movement: the sections on
     /// how it starts after another, without those waiting for later lessons
-    /// not passed yet, or if the text has none, links to the lessons it
-    /// starts after. Then the rest of the text.
+    /// not passed yet. Then the rest of the text.
     fn lesson_text(
         &self,
         t: &Translations,
@@ -2326,19 +2363,10 @@ impl Members {
         progress: Option<&Progress>,
         language: Language,
     ) -> Markup {
-        let Some(set) = self.course.sets().get(id.set) else {
-            return html! {};
-        };
         let sections = lesson.text(language);
         let shown = |section: &&Section| {
             self.unpassed(id.set, section.opens_after, progress)
                 .is_none()
-        };
-        let has_starts = sections.iter().any(|section| section.starts_after);
-        let after = if has_starts {
-            Vec::new()
-        } else {
-            self.after_lessons(id, lesson, progress)
         };
         let starts: Vec<&Section> = sections
             .iter()
@@ -2347,9 +2375,6 @@ impl Members {
             .collect();
         let placed = self.place_videos(id, lesson, &starts, progress, language);
         html! {
-            @if !after.is_empty() {
-                p.lesson-after { (after_links(t, set, &after, language)) }
-            }
             @for (section, places) in starts.iter().zip(&placed.in_starts) {
                 (PreEscaped(&section.heading))
                 (PreEscaped(with_videos(t, &section.body, &placed.groups)))
@@ -3139,6 +3164,7 @@ async fn lesson_page(
         .flatten();
     let content = html! {
         (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
+        (members.after_line(t, id, lesson, access, progress.as_ref(), language))
         (lesson_heading(set, lesson, language))
         @if access.is_open() {
             @let text = members.lesson_text(t, id, lesson, progress.as_ref(), language);
@@ -3173,7 +3199,7 @@ async fn lesson_page(
             }
         } @else {
             @if access == Access::NeedsTomorrow {
-                (waiting_lesson(t, set, id, &members.lock_text(t, language, access), language))
+                (pause_note(&members.lock_text(t, language, access)))
             } @else {
                 p { (members.lock_text(t, language, access)) }
             }
@@ -3334,15 +3360,9 @@ fn lesson_meta(
     }
 }
 
-/// What a lesson waiting for tomorrow shows: a link back to the lesson
-/// passed today, before the pause, and `note` on why it waits.
-fn waiting_lesson(
-    t: &Translations,
-    set: &Set,
-    id: LessonId,
-    note: &Markup,
-    language: Language,
-) -> Markup {
+/// Above the names of a lesson waiting for tomorrow: a link back to the
+/// lesson passed today.
+fn previous_line(t: &Translations, set: &Set, id: LessonId, language: Language) -> Markup {
     let previous = id
         .lesson
         .checked_sub(1)
@@ -3354,7 +3374,6 @@ fn waiting_lesson(
                 a href=(set_href(set, Some(previous), language)) rel="prev" { (previous.title(language)) }
             }
         }
-        (pause_note(note))
     }
 }
 
@@ -4719,13 +4738,8 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text"><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p>"#
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text"><p>Raise the arms.</p>"#
         ));
-        assert!(
-            reply
-                .body
-                .contains("Preparation</a></p><p>Raise the arms.</p>")
-        );
         assert!(reply.body.contains(r#"<form class="quiz""#));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
         assert!(!reply.body.contains("Mark as practiced"));
@@ -5155,7 +5169,8 @@ mod tests {
             untimed(&reply.body)
                 .contains("</span><span>Tämä oppitunti avautuu <time>huomenna</time>.")
         );
-        assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/courses/slow-set/opening?lang=fi" rel="prev">Avaus</a></p>"#));
+        // Above the lesson's name
+        assert!(reply.body.contains(r#"<p class="lesson-after">← Edeltävä liike: <a href="/courses/slow-set/opening?lang=fi" rel="prev">Avaus</a></p><div class="lesson-name numbered">"#));
         assert!(!reply.body.contains("Hook the hand"));
         assert!(reply.body.contains("/static/next-day.js"));
         let reply = site

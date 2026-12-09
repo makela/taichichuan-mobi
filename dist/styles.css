@@ -470,15 +470,19 @@ p.lesson-place {
   opacity: 0.7;
 }
 
-/* The title close under it */
+/* The title close under it, and the line on the lessons it comes after
+   between them */
 .lesson-place + h2,
-.lesson-place + .lesson-name {
+.lesson-place + .lesson-name,
+.lesson-place + .lesson-after,
+.lesson-after + h2,
+.lesson-after + .lesson-name {
   margin-top: 0.5rem;
 }
 
 /* The ways into a lesson's movement, and on to the next lesson, alike */
 .lesson-text h3,
-.lesson-text .lesson-after,
+.lesson-after,
 .lesson-nav.lesson-next {
   margin: 1rem 1.75rem 0.25rem;
   font-family: "Electrolize", sans-serif;
