@@ -354,7 +354,7 @@ impl IntoResponse for Failure {
                 &en,
                 "/",
                 en.server_error_title,
-                (&html! {}, false),
+                (&html! {}, false, false),
                 &html! {},
                 &html! {
                     h2 { (en.server_error_title) }
@@ -516,7 +516,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         t,
         path,
         title,
-        (&html! {}, false),
+        (&html! {}, false, true),
         &html! {
             // The sections on the left, the account's links on the right.
             p.member-nav {
@@ -540,14 +540,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
                 }
             }
         },
-        &html! {
-            (content)
-            p.legal-links {
-                a href=(href("/terms", language)) { (t.terms_title) }
-                " · "
-                a href=(href("/privacy", language)) { (t.privacy_title) }
-            }
-        },
+        content,
     )
 }
 
@@ -7054,7 +7047,7 @@ mod tests {
         }
         // Every members' page links to both.
         let reply = site.get("/courses?lang=fi", None).await?;
-        assert!(reply.body.contains(r#"<p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p>"#));
+        assert!(reply.body.contains(r#"<footer><p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></footer>"#));
         Ok(())
     }
 

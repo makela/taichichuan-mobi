@@ -954,7 +954,7 @@ fn layout(
     t: &Translations,
     path: &str,
     page_title: &str,
-    (head, front_page): (&Markup, bool),
+    (head, front_page, legal): (&Markup, bool, bool),
     under_line: &Markup,
     content: &Markup,
 ) -> Markup {
@@ -1006,8 +1006,17 @@ fn layout(
                 main {
                     (content)
                 }
+                // On the right: the terms and the privacy notice, where the
+                // site has them (they come with the course), and who runs it.
                 footer {
-                    p { "Taiji-Timo · " (t.business_id_label) " 2212553-3" }
+                    @if legal {
+                        p.legal-links {
+                            a href={ "/terms?lang=" (language.code()) } { (t.terms_title) }
+                            " · "
+                            a href={ "/privacy?lang=" (language.code()) } { (t.privacy_title) }
+                        }
+                    }
+                    p.operator { "Taiji-Timo · " (t.business_id_label) " 2212553-3" }
                 }
             }
         }
@@ -1042,15 +1051,21 @@ fn who_am_i(t: &Translations) -> Markup {
         ("association", "https://taichichuan.fi", t.association_link),
         ("master", "http://tungtaichi.com", t.master_link),
     ];
+    // The text in a column of its own, the photo beside it at the bottom
+    // right, so that no text goes under the photo.
     html! {
-        h2 { (t.who) }
-        // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
-        img .profile
-            src=(assets::url("img/profile.jpg"))
-            srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
-            width="288" height="288" alt=(t.profile_alt);
-        p { (linked_markup(t.bio, &bio_links)) }
-        p { (linked_markup(t.teachers, &teacher_links)) }
+        div.who {
+            div {
+                h2 { (t.who) }
+                p { (linked_markup(t.bio, &bio_links)) }
+                p { (linked_markup(t.teachers, &teacher_links)) }
+            }
+            // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
+            img .profile
+                src=(assets::url("img/profile.jpg"))
+                srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
+                width="288" height="288" alt=(t.profile_alt);
+        }
     }
 }
 
@@ -1116,6 +1131,8 @@ async fn index(
                     meta property="og:image:alt" content=(t.profile_alt);
                 },
                 true,
+                // The terms and the privacy notice are served with the course.
+                members.is_some(),
             ),
             &html! {
                 figure.quote {
@@ -1154,14 +1171,6 @@ async fn index(
                 //p { (t.price) }
                 p { (linked_markup(t.booking, &booking_links)) }
                 (who_am_i(&t))
-                // The terms and the privacy notice are served with the course.
-                @if members.is_some() {
-                    p.legal-links {
-                        a href={ "/terms?lang=" (language.code()) } { (t.terms_title) }
-                        " · "
-                        a href={ "/privacy?lang=" (language.code()) } { (t.privacy_title) }
-                    }
-                }
             },
         ),
     )
@@ -1190,7 +1199,7 @@ fn not_found(language: Language) -> Response {
             &t,
             "/",
             t.not_found_title,
-            (&html! {}, false),
+            (&html! {}, false, false),
             &html! {},
             &html! {
                 h2 { (t.not_found_title) }
@@ -1462,7 +1471,9 @@ mod tests {
         );
         assert!(body.contains(r#"<html lang="en">"#));
         assert!(body.contains("<title>Online Tai Chi Teaching ☯ taichichuan.mobi</title>"));
-        assert!(body.contains("<footer><p>Taiji-Timo · Business ID 2212553-3</p></footer>"));
+        assert!(body.contains(
+            r#"<footer><p class="operator">Taiji-Timo · Business ID 2212553-3</p></footer>"#
+        ));
         assert!(
             !body.contains("role='banner'"),
             "<header> is already the banner landmark"
@@ -1489,7 +1500,9 @@ mod tests {
                 "{uri} {accept:?}"
             );
             assert!(
-                body.contains("<footer><p>Taiji-Timo · Y-tunnus 2212553-3</p></footer>"),
+                body.contains(
+                    r#"<footer><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></footer>"#
+                ),
                 "{uri} {accept:?}"
             );
             assert!(

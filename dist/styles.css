@@ -80,14 +80,33 @@ nav {
   padding-bottom: 1.5rem;
 }
 
-/* Quieter than the navigation, but still above the 4.5:1 contrast needed
-   for small text (55% gives about 4.6:1 on this background). */
+/* On the right, lined up with the end of the header's line: the legal
+   links, then who runs the site, quieter than the navigation but still
+   above the 4.5:1 contrast needed for small text (55% gives about 4.6:1 on
+   this background). */
 footer {
-  opacity: 0.55;
+  opacity: 1;
+  margin-left: 1rem;
+  margin-right: 1rem;
   font-size: 0.8125rem;
+  text-align: right;
   padding-top: 1.5rem;
   padding-bottom: 3rem;
   margin-top: auto;
+}
+
+footer p {
+  margin: 0;
+  padding: 0;
+}
+
+footer .legal-links {
+  margin-bottom: 0.25rem;
+  opacity: 0.7;
+}
+
+footer .operator {
+  opacity: 0.55;
 }
 
 a {
@@ -114,30 +133,40 @@ main a:hover {
   text-decoration-color: currentColor;
 }
 
-.profile {
-  float: right;
-}
-
 .logo {
   animation: spin 62s linear infinite;
 }
 
-/* Its top level with the heading above the text beside it, so that it
-   goes along the whole section */
+/* Who teaches: the heading and the text in a column of their own, the
+   photo beside them in the bottom right corner, so no text goes under it */
+.who {
+  display: flex;
+  align-items: flex-end;
+}
+
+.who > div {
+  flex: 1;
+  min-width: 0;
+}
+
 .profile {
-  margin: -1.75rem 2.5rem 0 0.75rem;
+  flex: none;
+  margin: 0 2.5rem 0.5rem 0.75rem;
   width: 9rem;
   height: auto;
   border-radius: 50%;
 }
 
-/* On the narrowest phones the text beside the photo would be only a couple
-   of words wide, so the photo goes above the text instead. */
-@media (max-width: 24rem) {
-  .profile {
-    float: none;
+/* On phones the text beside the photo would be only a couple of words
+   wide, so the photo goes under the text, on the right. */
+@media (max-width: 30rem) {
+  .who {
     display: block;
-    margin: 0.5rem auto 1rem;
+  }
+
+  .profile {
+    display: block;
+    margin: 0.25rem 2.5rem 1rem auto;
   }
 }
 
@@ -761,11 +790,7 @@ p.lesson-place {
   opacity: 0.7;
 }
 
-.legal-links {
-  margin-top: 2rem;
-  font-size: 0.8125rem;
-  opacity: 0.7;
-}
+
 
 .email-form .checkbox {
   align-items: flex-start;
@@ -908,8 +933,14 @@ header.compact .logo svg {
 
 /* A page's own heading under the links, as close to them as the text on
    the pages without one */
-.masthead:has(.member-nav) + main > h2:first-child {
+.masthead:has(.member-nav:not(.front-account)) + main > h2:first-child {
   margin-top: 0.5rem;
+}
+
+/* The front page's first heading as far below the quote as the next
+   heading is below the paragraph before it */
+.masthead:has(.quote) + main > h2:first-child {
+  margin-top: 2rem;
 }
 
 /* On the front page, the account's links on the right of the quote,
