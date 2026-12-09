@@ -2384,7 +2384,7 @@ impl Members {
         html! {
             (self.after_line(t, id, lesson, access, progress, language))
             @if access.is_open() && let Some((intro, _)) = intro(lesson, language) {
-                (PreEscaped(intro))
+                div.lesson-intro { (PreEscaped(intro)) }
             }
         }
     }
@@ -4829,7 +4829,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><p>Raise the arms.</p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text">
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><div class="lesson-intro"><p>Raise the arms.</p></div><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text">
 <figure class="lesson-video">"#
         ), "{}", reply.body);
         assert!(reply.body.contains(r#"<form class="quiz""#));

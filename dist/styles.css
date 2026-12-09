@@ -480,6 +480,17 @@ p.lesson-place {
   margin-top: 0.5rem;
 }
 
+/* The paragraphs a lesson starts with, above its names: apart from the
+   line on where it comes from, and close over the names they lead to */
+.lesson-after + .lesson-intro {
+  margin-top: 0.75rem;
+}
+
+.lesson-intro + h2,
+.lesson-intro + .lesson-name {
+  margin-top: 0.25rem;
+}
+
 /* The ways into a lesson's movement, and on to the next lesson, alike */
 .lesson-text h3,
 .lesson-after,
