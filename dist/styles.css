@@ -786,6 +786,11 @@ p.lesson-place {
   color: #fcd34d;
 }
 
+/* Developers only: a lesson of a form without questions yet, in red. */
+.lesson-meta.no-questions {
+  color: #fca5a5;
+}
+
 p.new-questions {
   margin: 0.5rem 2.25rem 1rem;
   padding: 0.5rem 0.9rem;

@@ -3209,8 +3209,8 @@ async fn dev_progress(
 
 /// What follows a lesson's name in the list of lessons: whether it has
 /// questions new to the member, whether it's free or opens tomorrow, and
-/// for developers, how many questions its quiz has,
-/// to see where quizzes are still missing.
+/// for developers, how many questions its quiz has, or in red that a
+/// lesson of a form has none, to see where questions are still missing.
 fn lesson_meta(
     t: &Translations,
     lesson: &Lesson,
@@ -3235,6 +3235,8 @@ fn lesson_meta(
             span.lesson-meta {
                 " · " (questions) @if questions == 1 { " question" } @else { " questions" }
             }
+        } @else if developer && lesson.passing.is_some() {
+            span.lesson-meta.no-questions { " · No questions" }
         }
     }
 }
@@ -5639,6 +5641,13 @@ mod tests {
             reply
                 .body
                 .contains("<span class=\"lesson-meta\"> · 2 questions</span>"),
+            "{}",
+            reply.body
+        );
+        assert!(
+            reply
+                .body
+                .contains("Preparation</a><span class=\"lesson-meta\"> · Free</span><span class=\"lesson-meta no-questions\"> · No questions</span>"),
             "{}",
             reply.body
         );
