@@ -944,8 +944,8 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 
 /// `path` is the page's own path, for the links to it in each language.
 /// Every page starts with the choice of language, as all else depends on
-/// it, then the same one-line header: the site's name on the left, the logo
-/// on the right; on the `front_page`, the name is the page's heading. Under
+/// it, then the same one-line header: the logo and the site's name on the
+/// left; on the `front_page`, the name is the page's heading. Under
 /// the line, `under_line`: the quote on the front page, the links on
 /// members' pages, both with the account's links on the right, under the
 /// logo.
@@ -984,16 +984,21 @@ fn layout(
                     " · "
                     a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
                 }
-                // One line with the site's name and the logo; the front page
+                // One line with the logo and the site's name; the front page
                 // has the name as its heading. Under the line, `under_line`.
                 header.compact {
+                    // The logo before the name, leading to the front page as
+                    // the name does; the name's link is the one for keyboards
+                    // and screen readers. The same file is the favicon, so
+                    // the logo is kept in one place.
+                    a.logo-link href={ "/?lang=" (language.code()) } tabindex="-1" aria-hidden="true" {
+                        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                    }
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
                     } @else {
                         p.site-name { (site_name(language, t)) }
                     }
-                    // The same file is the favicon, so the logo is kept in one place.
-                    div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
                 }
                 div.masthead {
                     (under_line)
