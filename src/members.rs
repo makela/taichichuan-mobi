@@ -2151,6 +2151,17 @@ fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: L
     }
 }
 
+/// The h3 heading of a section on how a movement starts after another as
+/// the line above a lesson's names, keeping its anchors; none for another
+/// heading.
+fn after_heading_line(heading: &str) -> Option<String> {
+    let inner = heading
+        .trim_end()
+        .strip_prefix("<h3")?
+        .strip_suffix("</h3>")?;
+    Some(format!(r#"<p class="lesson-after"{inner}</p>"#))
+}
+
 /// E.g. "Movement 1" or "Movements 5, 30".
 fn movements_text(t: &Translations, movements: &[u8]) -> String {
     let label = if movements.len() == 1 {
@@ -2314,10 +2325,32 @@ impl Members {
             .collect()
     }
 
+    /// The text's first section on how the lesson's movement starts after
+    /// another, if shown, whose heading goes above the lesson's names: the
+    /// section the lesson's own video is under.
+    fn first_start<'a>(
+        &self,
+        id: LessonId,
+        lesson: &'a Lesson,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Option<&'a Section> {
+        lesson
+            .text(language)
+            .iter()
+            .find(|section| section.starts_after)
+            .filter(|section| after_heading_line(&section.heading).is_some())
+            .filter(|section| {
+                self.unpassed(id.set, section.opens_after, progress)
+                    .is_none()
+            })
+    }
+
     /// Above a lesson's names, so that the page reads in the form's order:
-    /// if it is open and its text has no sections on how its movement
-    /// starts after another, links to the lessons it starts after; if it
-    /// waits for tomorrow, a link back to the lesson passed today.
+    /// if it is open, the heading of its first section on how its movement
+    /// starts after another, or if the text has none, links to the lessons
+    /// it starts after; if it waits for tomorrow, a link back to the lesson
+    /// passed today.
     fn after_line(
         &self,
         t: &Translations,
@@ -2335,6 +2368,12 @@ impl Members {
         }
         if !access.is_open() {
             return html! {};
+        }
+        if let Some(line) = self
+            .first_start(id, lesson, progress, language)
+            .and_then(|section| after_heading_line(&section.heading))
+        {
+            return PreEscaped(line);
         }
         let has_starts = lesson
             .text(language)
@@ -2374,9 +2413,13 @@ impl Members {
             .filter(shown)
             .collect();
         let placed = self.place_videos(id, lesson, &starts, progress, language);
+        // Its heading is above the lesson's names.
+        let lifted = self.first_start(id, lesson, progress, language);
         html! {
             @for (section, places) in starts.iter().zip(&placed.in_starts) {
-                (PreEscaped(&section.heading))
+                @if !lifted.is_some_and(|lifted| std::ptr::eq(lifted, *section)) {
+                    (PreEscaped(&section.heading))
+                }
                 (PreEscaped(with_videos(t, &section.body, &placed.groups)))
                 (places_shown(t, places))
             }
@@ -6519,6 +6562,14 @@ mod tests {
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let link = body.find(third).ok_or("no link to movement 3")?;
         assert!(from_b < link, "{body}");
+        // The first section's heading is above the lesson's name, with its
+        // anchor, the second's stays in the text.
+        let after_b = body
+            .find(r#"<p class="lesson-after" id="movement-3">← After: <a "#)
+            .ok_or("no line on B")?;
+        let name = body.find("<h2").ok_or("no name")?;
+        assert!(after_b < name && name < from_b, "{body}");
+        assert!(!body.contains("<h3 id=\"movement-3\">"), "{body}");
         assert!(!body.contains("/courses/form/r/videos/"), "{body}");
         assert_eq!(body.matches("<video").count(), 2, "{body}");
         let reply = site.get("/courses/form/a?lang=fi", Some(&session)).await?;
