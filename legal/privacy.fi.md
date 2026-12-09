@@ -1,4 +1,4 @@
-Päivitetty 7.12.2026
+Päivitetty 9.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -18,10 +18,12 @@ Sähköposti: timo@taichichuan.mobi
   kehittäjien luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään
   kehitystyökalujen antamiseen tilillesi ja jotta voit rekisteröityä ennen
   avaamista. Peruste: oikeutettu etu.
-- **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin sekä mihin
-  niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin. Sitä
-  käytetään oppituntien avaamiseen järjestyksessä ja uusien kysymysten
-  näyttämiseen. Peruste: sopimus.
+- **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin, mihin
+  niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin sekä
+  minkä oppituntien videot olet katsonut loppuun ja milloin (selaimesi
+  ilmoittaa sen). Sitä käytetään oppituntien avaamiseen järjestyksessä,
+  uusien kysymysten näyttämiseen ja oppitunnin kysymysten näyttämiseen,
+  kun olet katsonut sen videon. Peruste: sopimus.
 - **Kurssit:** mitkä kurssit olet ostanut, milloin ja millä summalla sekä
   milloin, jos jokin on hyvitetty, ja asiakkuutesi ja maksujesi tunnisteet
   Stripessä. Niitä käytetään kurssien avaamiseen sinulle ja kunkin oston

@@ -1,4 +1,4 @@
-Updated 7 December 2026
+Updated 9 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -17,9 +17,12 @@ Email: timo@taichichuan.mobi
   a list of developers, also before you register. It is used to give your
   account the development tools, and to let you register before the launch.
   Basis: legitimate interest.
-- **Progress:** which classes you have passed, and when, and which questions
-  added to them since you have answered, and when. It is used to open the
-  classes in order and to show you the new questions. Basis: contract.
+- **Progress:** which classes you have passed, and when; which questions
+  added to them since you have answered, and when; and which classes' videos
+  you have watched to the end, and when (your browser reports it). It is
+  used to open the classes in order, to show you the new questions, and to
+  show a class's questions once you have watched its video. Basis:
+  contract.
 - **Courses:** which courses you have bought, when, and the amount paid, and
   if one was refunded, when; and the identifiers of your customer and
   payments at Stripe. They are used to open the courses for you and to

@@ -223,6 +223,7 @@ const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 /// course redirects there, and browsers check those redirects against
 /// `form-action` too.
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
+    connect-src 'self'; \
     font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; \
     form-action 'self' https://checkout.stripe.com; \
     frame-ancestors 'none'";
@@ -539,6 +540,12 @@ struct Translations {
     needs_tomorrow: &'static str,
     opens_tomorrow: &'static str,
     pause_today: &'static str,
+    /// In place of a class's questions, or its way on, until its video has
+    /// been watched to the end
+    watch_first_quiz: &'static str,
+    watch_first_practice: &'static str,
+    /// Without scripts, saying a class's video is watched
+    watched_button: &'static str,
     tomorrow: &'static str,
     /// "Opens tomorrow" without a time, for the label of an icon.
     opens_tomorrow_label: &'static str,
@@ -693,6 +700,9 @@ impl Translations {
                 needs_tomorrow: "This class opens {when}. Until then, practice the movements you have learned.",
                 opens_tomorrow: "Opens {when}",
                 pause_today: "That's all for now. Practice these movements; the next class opens {when}.",
+                watch_first_quiz: "The questions appear here once you've watched the video to the end.",
+                watch_first_practice: "The class is passed once you've watched the video to the end.",
+                watched_button: "I've watched the video",
                 tomorrow: "tomorrow",
                 opens_tomorrow_label: "Opens tomorrow",
                 when_today: "today at {time}",
@@ -830,6 +840,9 @@ impl Translations {
                 needs_tomorrow: "Tämä oppitunti avautuu {when}. Harjoittele siihen asti oppimiasi liikkeitä.",
                 opens_tomorrow: "Avautuu {when}",
                 pause_today: "Tämä riittää tältä erää. Harjoittele näitä liikkeitä; seuraava oppitunti avautuu {when}.",
+                watch_first_quiz: "Kysymykset tulevat tähän, kun olet katsonut videon loppuun.",
+                watch_first_practice: "Oppitunti merkitään läpäistyksi, kun olet katsonut videon loppuun.",
+                watched_button: "Olen katsonut videon",
                 tomorrow: "huomenna",
                 opens_tomorrow_label: "Avautuu huomenna",
                 when_today: "tänään klo {time}",

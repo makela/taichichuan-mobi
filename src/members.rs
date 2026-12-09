@@ -284,12 +284,14 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/courses/{set}/{lesson}", get(lesson_page))
         .route("/courses/{set}/{lesson}/complete", post(complete_lesson))
         .route("/courses/{set}/{lesson}/answer", post(answer_quiz))
+        .route("/courses/{set}/{lesson}/watched", post(watched_video))
         .route("/courses/{set}/{lesson}/videos/{file}", get(lesson_video))
         .route("/{set}", get(set_page))
         .route("/{set}/videos/{file}", get(set_video))
         .route("/{set}/{lesson}", get(lesson_page))
         .route("/{set}/{lesson}/complete", post(complete_lesson))
         .route("/{set}/{lesson}/answer", post(answer_quiz))
+        .route("/{set}/{lesson}/watched", post(watched_video))
         .route("/{set}/{lesson}/videos/{file}", get(lesson_video))
         // Each answers only developers, see `Members::develops`.
         .route("/courses/{set}/{lesson}/dev", post(dev_progress))
@@ -1994,6 +1996,7 @@ fn set_href(set: &Set, lesson: Option<&Lesson>, language: Language) -> String {
 // Status icons in the lesson listing, drawn in the text color that the
 // status's class sets.
 const ICON_DONE: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const ICON_PLAY_SMALL: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.5 5v6l4.5-3z" fill="currentColor"/></svg>"#;
 const ICON_OPEN: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
 const ICON_TOMORROW: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5z" fill="currentColor"/></svg>"#;
 const ICON_LOCKED: &str = r#"<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>"#;
@@ -2509,21 +2512,37 @@ impl Members {
         visit: &Visit,
         id: LessonId,
         lesson: &Lesson,
-    ) -> Result<(Option<Progress>, Access), Failure> {
+    ) -> Result<(Option<Progress>, Access, bool), Failure> {
         let progress = self.progress(visit).await?;
         let access = self.access(id, progress.as_ref());
         let Some(user) = &visit.user else {
-            return Ok((progress, access));
+            return Ok((progress, access, false));
         };
-        if access != Access::Open || lesson.passing != Some(Passing::Practice) {
-            return Ok((progress, access));
+        if access != Access::Open || lesson.passing.is_none() {
+            return Ok((progress, access, false));
+        }
+        if self.needs_watching(user, lesson).await? {
+            return Ok((progress, access, true));
+        }
+        if lesson.passing != Some(Passing::Practice) {
+            return Ok((progress, access, false));
         }
         self.accounts
             .complete(user.id, &lesson.key, Utc::now())
             .await?;
         let progress = self.progress(visit).await?;
         let access = self.access(id, progress.as_ref());
-        Ok((progress, access))
+        Ok((progress, access, false))
+    }
+
+    /// Whether `user` has yet to watch the lesson's own video to the end:
+    /// until then its questions wait, and a lesson passed by practice
+    /// isn't passed by opening it. Not a check anyone can't get around (a
+    /// script reports it, see dist/watched.js), only a nudge to watch the
+    /// video, which is the lesson.
+    async fn needs_watching(&self, user: &User, lesson: &Lesson) -> Result<bool, Failure> {
+        Ok(lesson.video(OWN_VIDEO).is_some()
+            && !self.accounts.watched(user.id, &lesson.key).await?)
     }
 
     /// Whether `user` can pass a lesson of a form by posting to its
@@ -3131,7 +3150,7 @@ async fn lesson_page(
         return Ok(not_found(language));
     };
     let set = &members.course.sets()[id.set];
-    let (progress, access) = members.open_lesson_page(&visit, id, lesson).await?;
+    let (progress, access, waiting) = members.open_lesson_page(&visit, id, lesson).await?;
     if access == Access::NeedsLogin {
         return Ok(redirect("/login", language));
     }
@@ -3180,6 +3199,8 @@ async fn lesson_page(
                     @if set_passed {
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
                     }
+                } @else if waiting {
+                    (watch_first(t, set, lesson, passing, language))
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, &all_questions(lesson), language, wrong_answer.then_some(given.as_slice())))
                 }
@@ -3233,9 +3254,9 @@ fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Lang
         html! { button type="submit" name="action" value=(value) { (label) } }
     };
     // Passing a lesson as its quiz would, today, so that a pause after it
-    // holds back the next one; a lesson passed by practice is passed
-    // already, by opening it.
-    let today = access == Access::Open && lesson.passing != Some(Passing::Practice);
+    // holds back the next one; also one passed by practice whose video
+    // hasn't been watched yet, which opening it doesn't pass.
+    let today = access == Access::Open;
     html! {
         form.email-form.dev-tools method="post" action=(action) {
             @if today {
@@ -3471,6 +3492,72 @@ fn set_passed_note(
 }
 
 /// A note on a pause between lessons, with a moon.
+/// The lesson's own video, which a lesson's questions wait for, see
+/// `Members::needs_watching`.
+const OWN_VIDEO: &str = "video.mp4";
+
+/// In place of the questions, or the way on from a lesson passed by
+/// practice, until the lesson's video has been watched to the end: a note,
+/// and the script that reports the video watched and shows the page again.
+/// Without scripts, the questions, or a button saying the video is watched.
+fn watch_first(
+    t: &Translations,
+    set: &Set,
+    lesson: &Lesson,
+    passing: Passing,
+    language: Language,
+) -> Markup {
+    let path = format!("{}/{}", set.path(), lesson.slug);
+    html! {
+        p.watch-first {
+            span.lesson-status.open { (PreEscaped(ICON_PLAY_SMALL)) }
+            span {
+                @if passing == Passing::Quiz { (t.watch_first_quiz) } @else { (t.watch_first_practice) }
+            }
+        }
+        noscript {
+            @if passing == Passing::Quiz {
+                (quiz_form(t, set, lesson, &all_questions(lesson), language, None))
+            } @else {
+                form.email-form method="post" action=(href(&format!("{path}/complete"), language)) {
+                    button type="submit" { (t.watched_button) }
+                }
+            }
+        }
+        script
+            src=(crate::assets::url("watched.js"))
+            data-video={ (path) "/videos/" (OWN_VIDEO) }
+            data-post=(href(&format!("{path}/watched"), language))
+            defer {}
+    }
+}
+
+/// Records that the member watched the lesson's own video to the end, as
+/// dist/watched.js reports it, see `Members::needs_watching`.
+async fn watched_video(
+    State(members): State<Arc<Members>>,
+    UrlPath((set_slug, lesson_slug)): UrlPath<(String, String)>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> Page {
+    let visit = members.visit(query, &headers).await?;
+    let Some((id, lesson)) = members.course.find(&set_slug, &lesson_slug) else {
+        return Ok(not_found(visit.language));
+    };
+    let Some(user) = &visit.user else {
+        return Ok(StatusCode::UNAUTHORIZED.into_response());
+    };
+    let progress = members.progress(&visit).await?;
+    if lesson.video(OWN_VIDEO).is_none() || !members.access(id, progress.as_ref()).is_open() {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+    members
+        .accounts
+        .watch(user.id, &lesson.key, Utc::now())
+        .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 fn pause_note(text: &Markup) -> Markup {
     html! {
         p.lesson-pause {
@@ -4811,6 +4898,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_questions_wait_for_the_video() -> TestResult {
+        // A lesson passed by practice isn't passed by opening it before its
+        // video is watched: a note says so, and a script reports the video
+        // watched. Without scripts, a button says it is.
+        let (site, session) = places_site().await?;
+        let user = site
+            .members
+            .accounts
+            .session_user(&session, Utc::now())
+            .await?
+            .ok_or("no user")?;
+        let lesson = "/courses/form/a?lang=en";
+        let reply = site.get(lesson, Some(&session)).await?;
+        let body = &reply.body;
+        assert!(
+            body.contains("The class is passed once you've watched the video to the end."),
+            "{body}"
+        );
+        assert!(body.contains("watched.js"), "{body}");
+        assert!(
+            body.contains(r#"data-video="/courses/form/a/videos/video.mp4" data-post="/courses/form/a/watched?lang=en""#),
+            "{body}"
+        );
+        assert!(body.contains(r#"<noscript><form class="email-form" method="post" action="/courses/form/a/complete?lang=en"><button type="submit">I've watched the video</button></form></noscript>"#), "{body}");
+        assert!(site.members.accounts.completed(user.id).await?.is_empty());
+
+        // Reporting it needs a login, and a lesson that is open.
+        let watched = "/courses/form/a/watched?lang=en";
+        assert_eq!(
+            site.post(watched, None, "").await?.status,
+            StatusCode::UNAUTHORIZED
+        );
+        let locked = site
+            .post("/courses/form/r/watched?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(locked.status, StatusCode::FORBIDDEN);
+        let reply = site.post(watched, Some(&session), "").await?;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT);
+        // Then opening it passes it, the note gone.
+        let reply = site.get(lesson, Some(&session)).await?;
+        assert!(!reply.body.contains("watched.js"), "{}", reply.body);
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
+        let data = site
+            .members
+            .accounts
+            .personal_data(user.id)
+            .await?
+            .ok_or("no data")?;
+        assert_eq!(data["videos_watched"][0]["lesson"], "form/a");
+
+        let site = site_with(false, AsyncStubTransport::new_ok(), None).await?;
+        let session = site.register("ann@example.fi").await?;
+        let quiz = r#"<form class="quiz" id="quiz""#;
+        // A quiz lesson's questions wait for its video: without scripts,
+        // they are there all the same. A lesson without a video of its own
+        // is passed by opening it, as before.
+        site.get("/courses/slow-set/preparation?lang=en", Some(&session))
+            .await?;
+        let opening = "/courses/slow-set/opening?lang=en";
+        let reply = site.get(opening, Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains("The questions appear here once you've watched the video to the end."),
+            "{}",
+            reply.body
+        );
+        assert!(
+            reply.body.contains(&format!("<noscript>{quiz}")),
+            "{}",
+            reply.body
+        );
+        site.post(
+            "/courses/slow-set/opening/watched?lang=en",
+            Some(&session),
+            "",
+        )
+        .await?;
+        let reply = site.get(opening, Some(&session)).await?;
+        assert!(reply.body.contains(quiz), "{}", reply.body);
+        assert!(!reply.body.contains("<noscript>"), "{}", reply.body);
+        assert!(!reply.body.contains("watched.js"), "{}", reply.body);
+
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn quiz_lessons_pass_with_the_right_answer() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
@@ -4823,6 +4997,11 @@ mod tests {
         site.members
             .accounts
             .complete(user.id, "slow-set/preparation", Utc::now())
+            .await?;
+        // Its video watched, see `the_questions_wait_for_the_video`.
+        site.members
+            .accounts
+            .watch(user.id, "slow-set/opening", Utc::now())
             .await?;
 
         // A quiz lesson asks its questions, its answer among other lessons.

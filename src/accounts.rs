@@ -539,6 +539,13 @@ impl Accounts {
         .bind(user_id)
         .fetch_all(&self.pool)
         .await?;
+        let watched: Vec<(String, String)> = sqlx::query_as(
+            "SELECT lesson, watched_at FROM watched_videos WHERE user_id = ?
+             ORDER BY watched_at, lesson",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
         let purchases = self.purchases(user_id).await?;
         let logins: Vec<(String, String)> = sqlx::query_as(
             "SELECT created_at, expires_at FROM sessions WHERE user_id = ? ORDER BY created_at",
@@ -569,6 +576,10 @@ impl Accounts {
             "lessons_passed": lessons
                 .into_iter()
                 .map(|(lesson, passed)| serde_json::json!({ "lesson": lesson, "passed": passed }))
+                .collect::<Vec<_>>(),
+            "videos_watched": watched
+                .into_iter()
+                .map(|(lesson, watched)| serde_json::json!({ "lesson": lesson, "watched": watched }))
                 .collect::<Vec<_>>(),
             "new_questions_answered": questions
                 .into_iter()
@@ -803,6 +814,32 @@ impl Accounts {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Records that `user_id` watched the video of the lesson `lesson` to
+    /// the end, the first time only.
+    pub async fn watch(&self, user_id: i64, lesson: &str, now: DateTime<Utc>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO watched_videos (user_id, lesson, watched_at) VALUES (?, ?, ?)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user_id)
+        .bind(lesson)
+        .bind(timestamp(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether `user_id` has watched the video of the lesson `lesson` to the end.
+    pub async fn watched(&self, user_id: i64, lesson: &str) -> Result<bool> {
+        let found: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM watched_videos WHERE user_id = ? AND lesson = ?")
+                .bind(user_id)
+                .bind(lesson)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(found.is_some())
     }
 
     /// Development only: forgets that `user_id` passed the lessons `slugs`.

@@ -530,6 +530,23 @@ p.lesson-place {
 /* Under a passed lesson before a pause, practice now, more tomorrow, and
    on the lesson waiting for tomorrow: a note edged in the text's color,
    with a moon. */
+/* A class's questions wait for its video, see watch_first in members.rs:
+   a note like the pause's, in the blue of the open classes */
+.watch-first {
+  display: flex;
+  align-items: baseline;
+  margin: 0 2.25rem 1rem;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid rgb(147 197 253 / 0.6);
+  border-radius: 0.375rem;
+  background: rgb(147 197 253 / 0.06);
+}
+
+.watch-first .lesson-status {
+  flex: none;
+  align-self: center;
+}
+
 .lesson-pause {
   display: flex;
   align-items: baseline;
