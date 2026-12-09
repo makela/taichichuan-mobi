@@ -2151,6 +2151,29 @@ fn after_links(t: &Translations, set: &Set, after: &[(&Lesson, u8)], language: L
     }
 }
 
+/// The paragraphs a lesson's text starts with, if a video follows them,
+/// and the rest of its first section: the paragraphs go above the lesson's
+/// names, the video under them.
+fn intro(lesson: &Lesson, language: Language) -> Option<(&str, &str)> {
+    let first = lesson
+        .text(language)
+        .first()
+        .filter(|section| section.heading.is_empty() && !section.starts_after)?;
+    let body = first.body.as_str();
+    let mut end = 0;
+    loop {
+        let rest = body[end..].trim_start();
+        let Some(close) = rest.strip_prefix("<p>").and_then(|_| rest.find("</p>")) else {
+            break;
+        };
+        end = body.len() - rest.len() + close + "</p>".len();
+    }
+    let (intro, rest) = body.split_at(end);
+    let video = rest.trim_start();
+    (!intro.is_empty() && (video.starts_with("<figure") || video.starts_with("<!--videos:")))
+        .then_some((intro, rest))
+}
+
 /// The h3 heading of a section on how a movement starts after another as
 /// the line above a lesson's names, keeping its anchors; none for another
 /// heading.
@@ -2346,6 +2369,26 @@ impl Members {
             })
     }
 
+    /// What goes above a lesson's names: the line on where it comes from,
+    /// see `after_line`, and if it is open, the paragraphs its text starts
+    /// with, which lead to the names, as "You know these movements…".
+    fn above_names(
+        &self,
+        t: &Translations,
+        id: LessonId,
+        lesson: &Lesson,
+        access: Access,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Markup {
+        html! {
+            (self.after_line(t, id, lesson, access, progress, language))
+            @if access.is_open() && let Some((intro, _)) = intro(lesson, language) {
+                (PreEscaped(intro))
+            }
+        }
+    }
+
     /// Above a lesson's names, so that the page reads in the form's order:
     /// if it is open, the heading of its first section on how its movement
     /// starts after another, or if the text has none, links to the lessons
@@ -2423,9 +2466,14 @@ impl Members {
                 (PreEscaped(with_videos(t, &section.body, &placed.groups)))
                 (places_shown(t, places))
             }
-            @for section in sections.iter().filter(|section| !section.starts_after) {
+            @for (index, section) in sections.iter().enumerate().filter(|(_, section)| !section.starts_after) {
                 (PreEscaped(&section.heading))
-                (PreEscaped(with_videos(t, &section.body, &placed.groups)))
+                // Without the paragraphs above the names
+                @let body = match intro(lesson, language) {
+                    Some((_, rest)) if index == 0 => rest,
+                    _ => section.body.as_str(),
+                };
+                (PreEscaped(with_videos(t, body, &placed.groups)))
             }
         }
     }
@@ -3207,7 +3255,7 @@ async fn lesson_page(
         .flatten();
     let content = html! {
         (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
-        (members.after_line(t, id, lesson, access, progress.as_ref(), language))
+        (members.above_names(t, id, lesson, access, progress.as_ref(), language))
         (lesson_heading(set, lesson, language))
         @if access.is_open() {
             @let text = members.lesson_text(t, id, lesson, progress.as_ref(), language);
@@ -4781,8 +4829,9 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text"><p>Raise the arms.</p>"#
-        ));
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><p>Raise the arms.</p><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text">
+<figure class="lesson-video">"#
+        ), "{}", reply.body);
         assert!(reply.body.contains(r#"<form class="quiz""#));
         // Quizzes aren't made yet, so outside development there is no way to pass it.
         assert!(!reply.body.contains("Mark as practiced"));
