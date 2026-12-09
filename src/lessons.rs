@@ -697,9 +697,6 @@ impl Question {
 #[derive(Debug, Default, PartialEq)]
 pub struct VideoGroup {
     pub videos: Vec<PlaceVideo>,
-    /// Whether the notice on sharing the videos goes under it, as the
-    /// text's first videos.
-    pub notice: bool,
 }
 
 impl VideoGroup {
@@ -2137,8 +2134,7 @@ fn split_sections(events: Vec<Event>, after: &[Option<usize>], starts: &[Vec<u8>
 /// A lesson text to HTML, as `render_markdown`, with its videos in their
 /// places and its links to movements made: an image of an .mp4 file on a
 /// line of its own becomes a player of the file at `videos_url` + its name,
-/// with the brackets' text as its caption, and the first one has the notice
-/// under it that the videos are for the member's own practice; a link to
+/// with the brackets' text as its caption; a link to
 /// `movement:<number>` goes to the movement in the lesson that teaches it,
 /// see `MovementLinks`, and a heading of a movement gets its anchor. In
 /// sections, see `split_sections`. Also gives the videos' file names.
@@ -2232,11 +2228,11 @@ fn render_text(
                 let video = PlaceVideo {
                     movement,
                     reached_with: None,
-                    shown: Shown::Video(video_player(&src, &caption, false, language)),
+                    shown: Shown::Video(video_player(&src, &caption, language)),
                 };
-                add_place_video(&mut out, &mut groups, video, names.is_empty());
+                add_place_video(&mut out, &mut groups, video);
             } else {
-                let player = video_player(&src, &caption, names.is_empty(), language);
+                let player = video_player(&src, &caption, language);
                 out.push(Event::Html(player.into()));
             }
         } else {
@@ -2267,24 +2263,15 @@ fn render_text(
 }
 
 /// Adds `video` to the group of the videos just before it in `out`, or to a
-/// new group whose marker it puts there, with the notice under it if it is
-/// the text's `first` video.
-fn add_place_video(
-    out: &mut Vec<Event>,
-    groups: &mut Vec<VideoGroup>,
-    video: PlaceVideo,
-    first: bool,
-) {
+/// new group whose marker it puts there.
+fn add_place_video(out: &mut Vec<Event>, groups: &mut Vec<VideoGroup>, video: PlaceVideo) {
     let last_marker = groups.len().checked_sub(1).map(VideoGroup::marker);
     let continues = matches!(
         (out.last(), &last_marker),
         (Some(Event::Html(last)), Some(marker)) if last.as_ref() == marker
     );
     if !continues {
-        groups.push(VideoGroup {
-            videos: Vec::new(),
-            notice: first,
-        });
+        groups.push(VideoGroup::default());
         out.push(Event::Html(VideoGroup::marker(groups.len() - 1).into()));
     }
     if let Some(group) = groups.last_mut() {
@@ -2349,9 +2336,8 @@ fn video_placeholder(caption: &str, language: Language) -> String {
 
 const ICON_PLAY: &str = r#"<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 15v18l15-9z" fill="currentColor"/></svg>"#;
 
-/// A lesson's video player, with its caption and, under the first one, the
-/// notice on sharing.
-fn video_player(src: &str, caption: &str, first: bool, language: Language) -> String {
+/// A lesson's video player, with its caption.
+fn video_player(src: &str, caption: &str, language: Language) -> String {
     let t = crate::Translations::for_language(language);
     html! {
         figure.lesson-video {
@@ -2361,9 +2347,6 @@ fn video_player(src: &str, caption: &str, first: bool, language: Language) -> St
             @if !caption.is_empty() {
                 figcaption { (caption) }
             }
-        }
-        @if first {
-            p.video-notice { (t.video_notice) }
         }
     }
     .into_string()
@@ -2718,10 +2701,8 @@ mod tests {
         };
         let (html, names) = joined_text(source, "/courses/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
-        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure><p class=\"video-notice\">"), "{html}");
-        assert!(html.contains("</p>\n<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
-        // The notice once, under the first video
-        assert_eq!(html.matches("video-notice").count(), 1);
+        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure>\n<p>Between.</p>\n"), "{html}");
+        assert!(html.contains("<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
         // Other images stay images
         assert!(
             html.contains(r#"<img src="p.png" alt="A picture" />"#),
@@ -3695,7 +3676,6 @@ mod tests {
             html.contains(r#"src="/courses/a/videos/intro.mp4?lang=en""#),
             "{html}"
         );
-        assert!(html.contains("video-notice"), "{html}");
         let html = set.intro(Language::En, false);
         assert!(
             html.starts_with(
@@ -3804,11 +3784,6 @@ mod tests {
         // Movements 3 and 5 are reached with the reiterations, each once
         // though s goes over 3 too
         assert_eq!(places, [(1, None), (3, Some(2)), (5, Some(4))]);
-        // other.mp4 comes first in the text, and has the notice.
-        assert!(!groups[0].notice);
-        assert!(
-            matches!(&groups[0].videos[0].shown, Shown::Video(player) if !player.contains("video-notice"))
-        );
         // The later places are links to the reiterations, by their titles,
         // the lesson's own movements marked
         let part = |name: &str, own| (name.to_string(), own);

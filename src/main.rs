@@ -561,7 +561,6 @@ struct Translations {
     server_error_title: &'static str,
     server_error: &'static str,
     /// Under a lesson's first video, see `lessons::render_lesson_text`
-    video_notice: &'static str,
     video_unsupported: &'static str,
     /// In place of a video for visitors not logged in, see
     /// `lessons::video_placeholder`
@@ -713,7 +712,6 @@ impl Translations {
                 set_passed_short: "You've passed the whole set.",
                 server_error_title: "Something went wrong",
                 server_error: "Please try again in a while.",
-                video_notice: "The videos are for your own practice only. Downloading or sharing them is against the terms of use.",
                 video_unsupported: "Your browser can't play this video.",
                 video_placeholder: "{login} or {register} to watch the video.",
                 in_the_form: "In the form:",
@@ -853,7 +851,6 @@ impl Translations {
                 set_passed_short: "Olet läpäissyt koko sarjan.",
                 server_error_title: "Jokin meni vikaan",
                 server_error: "Yritä hetken päästä uudelleen.",
-                video_notice: "Videot ovat vain omaa harjoitteluasi varten. Niiden lataaminen tai jakaminen on käyttöehtojen vastaista.",
                 video_unsupported: "Selaimesi ei pysty toistamaan tätä videota.",
                 video_placeholder: "{login} tai {register} katsoaksesi videon.",
                 in_the_form: "Sarjassa:",
