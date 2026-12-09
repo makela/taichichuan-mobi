@@ -807,19 +807,13 @@ h3#new {
   color: #fcd34d;
 }
 
-/* The site's name on a line, the page's own content starting near the top;
-   the language links closer above it. */
-body:has(header.compact) > nav {
-  margin-right: 1rem;
-  padding-top: 1.25rem;
-  padding-bottom: 0.75rem;
-}
-
+/* The site's name on a line, the page's own content starting near the top */
 header.compact {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  margin-top: 1.5rem;
   margin-inline: 0.75rem;
   margin-bottom: 0.5rem;
   padding: 0 0.25rem 0.375rem;
@@ -854,6 +848,32 @@ header.compact .site-name a:hover {
 header.compact .site-tagline {
   opacity: 0.7;
   font-size: 1rem;
+}
+
+/* On the right, the link to the other language (and on the front page,
+   to logging in) before the logo, in the dimmed gray of the tagline */
+header.compact .header-end {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+header.compact .header-links {
+  margin: 0;
+  padding: 0;
+  position: relative;
+  top: 0.1875rem;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+/* The language link's nav on the same line, without the page-wide nav's
+   space around it */
+header.compact .header-links nav {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  opacity: 1;
 }
 
 header.compact .logo {
@@ -935,9 +955,37 @@ header.compact .logo svg {
   text-decoration-color: currentColor;
 }
 
-/* On a narrow screen, the name alone */
+/* On a narrow screen, the tagline on a line of its own under the name,
+   and the header's links one above the other, so that all fits on the
+   narrowest phones (320 px) */
 @media (max-width: 30rem) {
   header.compact .site-tagline {
+    display: block;
+    font-size: 0.875rem;
+  }
+
+  header.compact {
+    gap: 0.5rem;
+  }
+
+  header.compact .header-end {
+    gap: 0.5rem;
+  }
+
+  header.compact .header-links {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    top: 0;
+    font-size: 0.875rem;
+    line-height: 1.35;
+  }
+
+  header.compact .link-separator {
+    display: none;
+  }
+
+  header.compact .tagline-separator {
     display: none;
   }
 }

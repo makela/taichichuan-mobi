@@ -354,7 +354,7 @@ impl IntoResponse for Failure {
                 &en,
                 "/",
                 en.server_error_title,
-                (&html! {}, false),
+                (&html! {}, false, None),
                 &html! {},
                 &html! {
                     h2 { (en.server_error_title) }
@@ -516,7 +516,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         t,
         path,
         title,
-        (&html! {}, false),
+        (&html! {}, false, None),
         &html! {
             // The sections on the left, the account's links on the right.
             p.member-nav {
@@ -1642,6 +1642,19 @@ impl Members {
             .iter()
             .find(|set| set.kind == Kind::Form)?;
         Some(set.title(language).to_string())
+    }
+
+    /// Whether the request comes from someone logged in, for the front
+    /// page's link to logging in or to the account. A failure to look the
+    /// session up counts as logged out: the link still leads on.
+    pub async fn logged_in(&self, headers: &HeaderMap) -> bool {
+        match session_token(headers) {
+            Some(token) => matches!(
+                self.accounts.session_user(&token, Utc::now()).await,
+                Ok(Some(_))
+            ),
+            None => false,
+        }
     }
 }
 
@@ -6671,12 +6684,12 @@ mod tests {
         assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Slow Set: 89 €</h3><p>Buy the course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
         let reply = site.get("/courses?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
-        // The front page offers the first course, without its price,
-        // before the private classes.
+        // The front page offers the courses, without their prices, before
+        // the private classes.
         let reply = site.get("/?lang=en", None).await?;
         let body = &reply.body;
         assert!(
-            body.contains("<p>I teach the Slow Set online as a course you take at your own pace."),
+            body.contains("<p>I teach Tai Chi online as courses you take at your own pace."),
             "{body}"
         );
         assert!(
@@ -6693,7 +6706,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains("<p>Verkkokurssilla Hidas sarja etenet omaan tahtiisi."),
+                .contains("<p>Opetan taijia verkkokursseilla, joilla etenet omaan tahtiisi."),
             "{}",
             reply.body
         );

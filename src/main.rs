@@ -421,7 +421,7 @@ struct Translations {
     description: &'static str,
     /// The description when the front page offers the course
     description_courses: &'static str,
-    /// The front page's course, {set} its title
+    /// The front page's words on the courses, once they are on offer
     course_intro: &'static str,
     course_free_classes: &'static str,
     /// The private classes after the course
@@ -489,6 +489,8 @@ struct Translations {
     after_lessons: &'static str,
     next_lesson: &'static str,
     login_title: &'static str,
+    /// The same, short enough for the header on a narrow screen
+    login_short: &'static str,
     register_title: &'static str,
     email_label: &'static str,
     login_intro: &'static str,
@@ -593,7 +595,7 @@ impl Translations {
                 site_title: "Online Tai Chi Teaching",
                 description: "Private online Tai Chi teaching. Book a free introductory session.",
                 description_courses: "Learn Tai Chi online at your own pace: a course with videos, the first classes free. Private online classes too.",
-                course_intro: "I teach the {set} online as a course you take at your own pace. Each class has a video and a few questions, and the next class opens once you've passed the one before, often the next day, so you have time to practice.",
+                course_intro: "I teach Tai Chi online as courses you take at your own pace. Each class has a video and a few questions, and the next class opens once you've passed the one before, often the next day, so you have time to practice.",
                 course_free_classes: "The first classes are free to try.",
                 classes_also: "I also offer private online classes that we can personalize to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 quote_first_line: "Practice Tai Chi.",
@@ -649,6 +651,7 @@ impl Translations {
                 after_lessons: "After",
                 next_lesson: "Next",
                 login_title: "Log in",
+                login_short: "Log in",
                 register_title: "Register",
                 email_label: "Email address",
                 login_intro: "Enter your email address, and I'll send you a link to log in.",
@@ -731,9 +734,9 @@ impl Translations {
                 site_title: "Taijiopetusta verkossa",
                 description: "Yksityistä taijiopetusta verkossa. Varaa maksuton tutustumistunti.",
                 description_courses: "Opi taijia verkossa omaan tahtiisi: videokurssi, jonka ensimmäiset oppitunnit ovat maksuttomia. Myös yksityisiä verkkotunteja.",
-                course_intro: "Verkkokurssilla {set} etenet omaan tahtiisi. Jokaisella oppitunnilla on video ja muutama kysymys, ja seuraava oppitunti aukeaa, kun olet läpäissyt edellisen, usein seuraavana päivänä, jotta ehdit harjoitella.",
+                course_intro: "Opetan taijia verkkokursseilla, joilla etenet omaan tahtiisi. Jokaisella oppitunnilla on video ja muutama kysymys, ja seuraava oppitunti aukeaa, kun olet läpäissyt edellisen, usein seuraavana päivänä, jotta ehdit harjoitella.",
                 course_free_classes: "Ensimmäiset oppitunnit voit kokeilla maksutta.",
-                classes_also: "Tarjoan myös yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain riittävästi tilaa harjoitteluun ja mahdollisuuden videopuheluun samanaikaisesti.",
+                classes_also: "Tarjoan myös yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain tarpeeksi tilaa, jotta voit harjoitella ja olla samalla videopuhelussa.",
                 quote_first_line: "Harjoittele taijia.",
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
@@ -747,9 +750,9 @@ impl Translations {
                 association_link: "Tai Chi Chuan ry",
                 master_link: "Tung Chen Wei",
                 what: "Mitä teen?",
-                classes: "Tarjoan yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain riittävästi tilaa harjoitteluun ja mahdollisuuden videopuheluun samanaikaisesti.",
+                classes: "Tarjoan yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain tarpeeksi tilaa, jotta voit harjoitella ja olla samalla videopuhelussa.",
                 price: "Yksi oppitunti on yhden tunnin pituinen. Oppitunti maksaa 30 € tai neljän oppitunnin paketti 100 €.",
-                booking: "Varaa maksuton tutustumisvideopuhelu lähettämällä minulle {email}!",
+                booking: "Lähetä minulle {email}, niin sovitaan maksuton tutustumistunti!",
                 email_link: "sähköpostia",
                 email_subject: "Kiinnostusta taijiopetuksesta",
                 profile_alt: "Timo harjoittelee taijia puutarhassa",
@@ -787,6 +790,7 @@ impl Translations {
                 after_lessons: "Edeltävä liike",
                 next_lesson: "Seuraava",
                 login_title: "Kirjaudu sisään",
+                login_short: "Kirjaudu",
                 register_title: "Rekisteröidy",
                 email_label: "Sähköpostiosoite",
                 login_intro: "Anna sähköpostiosoitteesi, niin lähetän sinulle linkin, jolla kirjaudut sisään.",
@@ -938,23 +942,34 @@ fn logo_phase(now: std::time::SystemTime) -> String {
 fn site_name(language: Language, t: &Translations) -> Markup {
     html! {
         a href={ "/?lang=" (language.code()) } { (SITE_NAME) }
-        span.site-tagline { " · " (t.site_title) }
+        span.site-tagline { span.tagline-separator { " · " } (t.site_title) }
     }
 }
 
-/// `path` is the page's own path, for the links to it in the other languages.
-/// Every page has the same one-line header; on the `front_page`, the site's
-/// name is the page's heading, the logo on the right of it. Under the line,
-/// `under_line`: the quote on the front page, the links on members' pages.
+/// `path` is the page's own path, for the link to it in the other language.
+/// Every page has the same one-line header: the site's name on the left, the
+/// link to the other language and the logo on the right; on the
+/// `front_page`, the name is the page's heading, and `account_link`, as
+/// `(href, title)`, comes before the logo, as the front page has no
+/// members' links. Under the line, `under_line`: the quote on the front
+/// page, the links on members' pages.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
-    (head, front_page): (&Markup, bool),
+    (head, front_page, account_link): (&Markup, bool, Option<(&str, &str)>),
     under_line: &Markup,
     content: &Markup,
 ) -> Markup {
+    let other = match language {
+        Language::En => Language::Fi,
+        Language::Fi => Language::En,
+    };
+    let other_name = match other {
+        Language::En => "in English",
+        Language::Fi => "suomeksi",
+    };
     html! {
         (DOCTYPE)
         html lang=(language.code()) {
@@ -975,21 +990,28 @@ fn layout(
                 (head)
             }
             body {
-                nav aria-label=(t.language_label) {
-                    a href={ (path) "?lang=en" } lang="en" aria-current=[(language == Language::En).then_some("page")] { "In English" }
-                    " · "
-                    a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
-                }
-                // One line with the site's name and the logo; the front page
-                // has the name as its heading. Under the line, `under_line`.
+                // One line with the site's name, the links and the logo; the
+                // front page has the name as its heading. Under the line,
+                // `under_line`.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
                     } @else {
                         p.site-name { (site_name(language, t)) }
                     }
-                    // The same file is the favicon, so the logo is kept in one place.
-                    div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                    div.header-end {
+                        div.header-links {
+                            nav aria-label=(t.language_label) {
+                                a href={ (path) "?lang=" (other.code()) } lang=(other.code()) { (other_name) }
+                            }
+                            @if let Some((href, title)) = account_link {
+                                span.link-separator { " · " }
+                                a href=(href) { (title) }
+                            }
+                        }
+                        // The same file is the favicon, so the logo is kept in one place.
+                        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
+                    }
                 }
                 div.masthead {
                     (under_line)
@@ -1013,13 +1035,9 @@ struct Front {
     members: Option<Arc<Members>>,
 }
 
-async fn index(
-    State(Front { site_url, members }): State<Front>,
-    query: Result<Query<LanguageQuery>, QueryRejection>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let language = Language::from_request(&LanguageQuery::or_default(query), &headers);
-    let t = Translations::for_language(language);
+/// The front page's section on who teaches: the photo, the blog and the
+/// teachers.
+fn who_am_i(t: &Translations) -> Markup {
     let bio_links = [
         (
             "tai_chi",
@@ -1037,6 +1055,41 @@ async fn index(
         ("association", "https://taichichuan.fi", t.association_link),
         ("master", "http://tungtaichi.com", t.master_link),
     ];
+    html! {
+        h2 { (t.who) }
+        // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
+        img .profile
+            src=(assets::url("img/profile.jpg"))
+            srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
+            width="288" height="288" alt=(t.profile_alt);
+        p { (linked_markup(t.bio, &bio_links)) }
+        p { (linked_markup(t.teachers, &teacher_links)) }
+    }
+}
+
+async fn index(
+    State(Front { site_url, members }): State<Front>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let language = Language::from_request(&LanguageQuery::or_default(query), &headers);
+    let t = Translations::for_language(language);
+    // Logging in, or the account for those logged in, as the front page
+    // has no members' links under the line.
+    let logged_in = match &members {
+        Some(members) => Some(members.logged_in(&headers).await),
+        None => None,
+    };
+    let account_link = logged_in.map(|logged_in| {
+        if logged_in {
+            (
+                format!("/account?lang={}", language.code()),
+                t.account_title,
+            )
+        } else {
+            (format!("/login?lang={}", language.code()), t.login_short)
+        }
+    });
     let email_subject = urlencoding::encode(t.email_subject);
     let mailto = format!("mailto:timo@taichichuan.mobi?subject={email_subject}");
     let booking_links = [("email", mailto.as_str(), t.email_link)];
@@ -1082,6 +1135,9 @@ async fn index(
                     meta property="og:image:alt" content=(t.profile_alt);
                 },
                 true,
+                account_link
+                    .as_ref()
+                    .map(|(href, title)| (href.as_str(), *title)),
             ),
             &html! {
                 figure.quote {
@@ -1090,21 +1146,14 @@ async fn index(
                         " "
                         span.keep-together { (t.quote_second_line) }
                     }
-                    figcaption { "- " (t.quote_attribution) }
+                    figcaption { "— " (t.quote_attribution) }
                 }
             },
             &html! {
-                h2 { (t.who) }
-                // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
-                img .profile
-                    src=(assets::url("img/profile.jpg"))
-                    srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
-                    width="288" height="288" alt=(t.profile_alt);
-                p { (linked_markup(t.bio, &bio_links)) }
-                p { (linked_markup(t.teachers, &teacher_links)) }
+                // What's on offer first, then who teaches it.
                 h2 { (t.what) }
-                @if let Some(set) = &course {
-                    p { (t.course_intro.replace("{set}", set)) }
+                @if course.is_some() {
+                    p { (t.course_intro) }
                     p { (t.course_free_classes) }
                     p { a.button href=(courses_href) { (t.courses_link) } }
                     p { (t.classes_also) }
@@ -1113,6 +1162,15 @@ async fn index(
                 }
                 //p { (t.price) }
                 p { (linked_markup(t.booking, &booking_links)) }
+                (who_am_i(&t))
+                // The terms and the privacy notice are served with the course.
+                @if members.is_some() {
+                    p.legal-links {
+                        a href={ "/terms?lang=" (language.code()) } { (t.terms_title) }
+                        " · "
+                        a href={ "/privacy?lang=" (language.code()) } { (t.privacy_title) }
+                    }
+                }
             },
         ),
     )
@@ -1141,7 +1199,7 @@ fn not_found(language: Language) -> Response {
             &t,
             "/",
             t.not_found_title,
-            (&html! {}, false),
+            (&html! {}, false, None),
             &html! {},
             &html! {
                 h2 { (t.not_found_title) }
@@ -1409,7 +1467,7 @@ mod tests {
             )
         );
         assert!(
-            body.contains("</blockquote><figcaption>- Master Tung Chen Wei</figcaption></figure>")
+            body.contains("</blockquote><figcaption>— Master Tung Chen Wei</figcaption></figure>")
         );
         assert!(body.contains(r#"<html lang="en">"#));
         assert!(body.contains("<title>Online Tai Chi Teaching ☯ taichichuan.mobi</title>"));
@@ -1448,15 +1506,16 @@ mod tests {
                 "{uri} {accept:?}"
             );
             assert!(
-                body.contains("<figcaption>- Mestari Tung Chen Wei</figcaption>"),
+                body.contains("<figcaption>— Mestari Tung Chen Wei</figcaption>"),
+                "{uri} {accept:?}"
+            );
+            // Only the other language is linked.
+            assert!(
+                !body.contains(r#"<a href="/?lang=fi" lang="fi">"#),
                 "{uri} {accept:?}"
             );
             assert!(
-                body.contains(r#"<a href="/?lang=fi" lang="fi" aria-current="page">"#),
-                "{uri} {accept:?}"
-            );
-            assert!(
-                body.contains(r#"<a href="/?lang=en" lang="en">"#),
+                body.contains(r#"<a href="/?lang=en" lang="en">in English</a>"#),
                 "{uri} {accept:?}"
             );
         }
