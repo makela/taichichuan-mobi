@@ -607,7 +607,7 @@ impl Translations {
                 quote_second_line: "It's good for you.",
                 quote_attribution: "Master Tung Chen Wei",
                 language_label: "Language",
-                bio: "My name is Timo, and {tai_chi} is my passion. I write a {blog} about my own experiences with the art.",
+                bio: "My name is Timo, and {tai_chi} is my passion. I write a {blog} about my own experience with the art.",
                 blog_link: "blog",
                 tai_chi: "Tai Chi",
                 teachers: "{rami} is my teacher from {association}, and my master is {master}.",
@@ -744,7 +744,7 @@ impl Translations {
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
                 language_label: "Kieli",
-                bio: "Nimeni on Timo, ja intohimoni on {tai_chi}. Kirjoitan {blog} omista kokemuksistani lajin tiimoilta.",
+                bio: "Nimeni on Timo, ja intohimoni on {tai_chi}. Kirjoitan {blog} omasta kokemuksestani lajin tiimoilta.",
                 blog_link: "blogia",
                 tai_chi: "taiji",
                 teachers: "{rami} on opettajani {association}:stä, ja mestarini on {master}.",
@@ -1065,8 +1065,7 @@ fn who_am_i(t: &Translations) -> Markup {
         ("master", "http://tungtaichi.com", t.master_link),
     ];
     html! {
-        p { (linked_markup(t.bio, &bio_links)) }
-        p { (linked_markup(t.teachers, &teacher_links)) }
+        p { (linked_markup(t.bio, &bio_links)) " " (linked_markup(t.teachers, &teacher_links)) }
     }
 }
 
