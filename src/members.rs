@@ -6796,7 +6796,7 @@ mod tests {
         let reply = site.get("/about?lang=en", None).await?;
         let body = &reply.body;
         assert!(
-            body.contains(r#"<p>I teach Tai Chi online as <a href="/?lang=en">courses</a> you take at your own pace. The first classes are free to try. Each class"#),
+            body.contains(r#"<p>I teach Tai Chi online as <a href="/?lang=en">courses</a> you take at your own pace. Each class"#),
             "{body}"
         );
         assert!(!body.contains("89 €"), "{body}");
@@ -6808,7 +6808,7 @@ mod tests {
         assert!(!body.contains("See the courses"), "{body}");
         assert!(
             body.contains(
-                "so you have time to practice.</p><p>I also offer private online classes"
+                "so you have time to practice. The first classes are free to try.</p><p>I also offer private online classes"
             ),
             "{body}"
         );
@@ -6820,7 +6820,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"<p>Opetan taijia <a href="/?lang=fi">verkkokursseilla</a>, joilla etenet omaan tahtiisi. Ensimmäiset oppitunnit voit kokeilla maksutta. Jokaisella"#),
+                .contains(r#"<p>Opetan taijia <a href="/?lang=fi">verkkokursseilla</a>, joilla etenet omaan tahtiisi. Jokaisella"#),
             "{}",
             reply.body
         );
