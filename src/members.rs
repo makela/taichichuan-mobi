@@ -246,7 +246,18 @@ fn load_course(content_dir: &Path) -> Result<Course, String> {
 }
 
 pub fn router(members: Arc<Members>) -> Router {
-    let router = Router::new()
+    // After the launch the courses are the front page, and their old
+    // address leads there; before it, they are at /courses, the front page
+    // being the introduction, see `Members::courses_path`.
+    let courses = if members.preview {
+        Router::new().route("/courses", get(course_page))
+    } else {
+        Router::new()
+            .route("/", get(course_page))
+            .route("/courses", get(old_courses_url))
+            .route("/about", get(about_page))
+    };
+    let router = courses
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
         .route("/login/confirm", get(confirm_page).post(confirm))
@@ -254,7 +265,6 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account", get(account_page))
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
-        .route("/courses", get(course_page))
         .route("/courses/videos/{file}", get(course_video))
         // The courses were at /lessons until 2026-12-07: links sent before
         // that, such as in emails, still lead to them.
@@ -406,6 +416,63 @@ impl Visit {
     fn shows_sections(&self) -> bool {
         self.user.is_some() || !self.preview
     }
+
+    /// The courses' page, see `Members::courses_path`.
+    fn courses_path(&self) -> &'static str {
+        courses_path(self.preview)
+    }
+}
+
+/// The courses' page: the front page after the launch, /courses before it.
+fn courses_path(preview: bool) -> &'static str {
+    if preview { "/courses" } else { "/" }
+}
+
+/// The introduction (who teaches, what, the private classes): the front
+/// page before the launch, /about after it.
+fn about_path(preview: bool) -> &'static str {
+    if preview { "/" } else { "/about" }
+}
+
+/// After the launch, the introduction that was the front page: what's on
+/// offer and who teaches it, among the members' pages.
+async fn about_page(
+    State(members): State<Arc<Members>>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> Page {
+    let visit = members.visit(query, &headers).await?;
+    let (language, t) = (visit.language, &visit.t);
+    let path = "/about";
+    let head = crate::sharing_head(
+        &members.site_url,
+        language,
+        t,
+        (path, t.about_title, t.description_courses),
+    );
+    let offered = members.front_course(language).is_some();
+    Ok((
+        page_headers(),
+        page_with_head(
+            &visit,
+            (path, t.about_title),
+            &head,
+            &html! {
+                (crate::intro_sections(t, language, offered))
+            },
+        ),
+    )
+        .into_response())
+}
+
+/// The courses' old address, after the launch: to the front page, where
+/// they are now, in the language asked for.
+async fn old_courses_url(
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> Response {
+    let language = Language::from_request(&LanguageQuery::or_default(query), &headers);
+    Redirect::permanent(&href("/", language)).into_response()
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -483,6 +550,13 @@ fn redirect(path: &str, language: Language) -> Response {
 /// "true" on one under it, e.g. a lesson under Courses.
 fn current(path: &str, section: &str) -> Option<&'static str> {
     let section = section.split('?').next().unwrap_or(section);
+    // The courses as the front page: their forms are still under /courses.
+    if section == "/" && path.starts_with("/courses/") {
+        return Some("true");
+    }
+    if section == "/" && path != "/" {
+        return None;
+    }
     if path == section {
         Some("page")
     } else if path
@@ -510,21 +584,37 @@ fn nav_link(path: &str, target: &str, title: &str) -> Markup {
 /// A members' page: links to the other members' pages under the line,
 /// the one the page is in marked, above `content`.
 fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
+    page_with_head(visit, (path, title), &html! {}, content)
+}
+
+/// A members' page with `head`, such as the front page's tags for search
+/// engines; at / it is the front page, the site's name its heading.
+fn page_with_head(
+    visit: &Visit,
+    (path, title): (&str, &str),
+    head: &Markup,
+    content: &Markup,
+) -> Markup {
     let (language, t) = (visit.language, &visit.t);
     layout(
         language,
         t,
         path,
         title,
-        (&html! {}, false, true),
+        (head, path == "/", true),
         &html! {
             // The sections on the left, the account's links on the right.
             p.member-nav {
                 span.member-sections {
                     @if visit.shows_sections() {
-                        (nav_link(path, &href("/courses", language), t.lessons_title))
+                        (nav_link(path, &href(visit.courses_path(), language), t.lessons_title))
                         @for (practices, title) in &visit.practices {
                             " · " (nav_link(path, practices, title))
+                        }
+                        // After the launch the introduction has a page of
+                        // its own; before it, it is the front page.
+                        @if !visit.preview {
+                            " · " (nav_link(path, &href("/about", language), t.about_title))
                         }
                     }
                 }
@@ -639,7 +729,7 @@ async fn show_email_page(
 ) -> Page {
     let visit = members.visit(query, headers).await?;
     if visit.user.is_some() {
-        return Ok(redirect("/courses", visit.language));
+        return Ok(redirect(visit.courses_path(), visit.language));
     }
     Ok((page_headers(), email_page(&visit, kind, "", None)).into_response())
 }
@@ -853,7 +943,7 @@ async fn confirm(
     tracing::info!(user = user.id, "Logged in");
     Ok((
         [(header::SET_COOKIE, members.session_cookie(&token))],
-        redirect("/courses", visit.language),
+        redirect(courses_path(members.preview), visit.language),
     )
         .into_response())
 }
@@ -919,7 +1009,7 @@ async fn account_page(
                 }
                 h2 #courses { (t.courses_title) }
                 @if purchases.is_empty() {
-                    p { (linked_markup(t.no_courses, &[("courses", &href("/courses", language), t.courses_link)])) }
+                    p { (linked_markup(t.no_courses, &[("courses", &href(visit.courses_path(), language), t.courses_link)])) }
                 } @else {
                     ul.courses {
                         @for purchase in &purchases {
@@ -1556,12 +1646,12 @@ impl Members {
             page_headers(),
             page(
                 visit,
-                "/courses",
+                visit.courses_path(),
                 t.courses_title,
                 &html! {
                     h2 { (t.courses_title) }
                     p.error role="alert" { (t.payment_unavailable) }
-                    p.lesson-nav { a href=(href("/courses", visit.language)) { (t.lessons_title) } }
+                    p.lesson-nav { a href=(href(visit.courses_path(), visit.language)) { (t.lessons_title) } }
                 },
             ),
         )
@@ -2583,12 +2673,26 @@ async fn course_page(
             @if let Some(price) = &price { " · " (price) }
         }
     };
+    // As the front page: the site's title, and what search engines and
+    // link previews show of it.
+    let path = visit.courses_path();
+    let (title, head) = if path == "/" {
+        let head = crate::sharing_head(
+            &members.site_url,
+            language,
+            t,
+            (path, t.site_title, t.description_courses),
+        );
+        (t.site_title, head)
+    } else {
+        (t.lessons_title, html! {})
+    };
     Ok((
         page_headers(),
-        page(
+        page_with_head(
             &visit,
-            "/courses",
-            t.lessons_title,
+            (path, title),
+            &head,
             &html! {
                 // Logged in, the link to the page above says the same, big.
                 h2 class=[visit.shows_sections().then_some("visually-hidden")] { (t.lessons_title) }
@@ -2615,7 +2719,7 @@ async fn course_page(
                     }
                 }
                 p.private-class {
-                    (linked_markup(t.private_class, &[("class", &href("/", language), t.private_class_link)]))
+                    (linked_markup(t.private_class, &[("class", &href(about_path(visit.preview), language), t.private_class_link)]))
                 }
             },
         ),
@@ -2723,7 +2827,7 @@ async fn set_page(
                 // Back to the forms; practices are in the navigation.
                 @if set.kind == Kind::Form {
                     p.lesson-nav {
-                        a href=(href("/courses", language)) { (t.lessons_title) }
+                        a href=(href(courses_path(members.preview), language)) { (t.lessons_title) }
                     }
                 }
             },
@@ -3993,7 +4097,10 @@ mod tests {
                 .post("/login/confirm?lang=en", None, &format!("token={token}"))
                 .await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER);
-            assert_eq!(reply.location(), "/courses?lang=en");
+            assert_eq!(
+                reply.location(),
+                href(courses_path(self.members.preview), Language::En)
+            );
             Ok(reply.session().ok_or("no session cookie")?)
         }
     }
@@ -4343,7 +4450,7 @@ mod tests {
             .post("/login/confirm?lang=fi", None, &format!("token={token}"))
             .await?;
         assert_eq!(reply.status, StatusCode::SEE_OTHER);
-        assert_eq!(reply.location(), "/courses?lang=fi");
+        assert_eq!(reply.location(), "/?lang=fi");
         let cookie = reply.headers[header::SET_COOKIE].to_str()?;
         assert!(
             cookie.ends_with("; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"),
@@ -4485,9 +4592,9 @@ mod tests {
     #[tokio::test]
     async fn visitors_see_the_lessons_but_must_log_in_to_open_them() -> TestResult {
         let site = site(false).await?;
-        let reply = site.get("/courses?lang=en", None).await?;
+        let reply = site.get("/?lang=en", None).await?;
         assert!(reply.body.contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
-        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/about?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
         // The courses' list doesn't ask them to log in; a course's page does.
         let login = r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#;
@@ -4624,7 +4731,7 @@ mod tests {
             "{}",
             reply.body
         );
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
             reply
                 .body
@@ -4928,7 +5035,7 @@ mod tests {
         assert!(body.contains(&format!(
             r#"<p class="lesson-nav lesson-next set-next">{waiting}</p>"#
         )));
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         let body = untimed(&reply.body);
         assert!(
             body.contains(&format!(r#"<span class="course-next">{waiting}</span>"#)),
@@ -5155,7 +5262,7 @@ mod tests {
         site.members.note_questions(Utc::now()).await?;
 
         let note = r#"There are 2 new questions for you. Start from <a href="/courses/slow-set/opening?lang=en#new">Opening</a>."#;
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(reply.body.contains(note), "{}", reply.body);
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
@@ -5292,7 +5399,7 @@ mod tests {
     async fn practices_are_in_the_navigation_not_among_the_classes() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
             reply
                 .body
@@ -5314,15 +5421,18 @@ mod tests {
                 format!(r#"<a href="{path}?lang=fi">{title}</a>"#)
             }
         };
-        for (uri, [account, courses, practices]) in [
-            ("/account?lang=fi", [true, false, false]),
-            ("/courses?lang=fi", [false, true, false]),
-            ("/practices?lang=fi", [false, false, true]),
+        // The courses are the front page, the introduction at /about.
+        for (uri, [account, courses, practices, about]) in [
+            ("/account?lang=fi", [true, false, false, false]),
+            ("/?lang=fi", [false, true, false, false]),
+            ("/practices?lang=fi", [false, false, true, false]),
+            ("/about?lang=fi", [false, false, false, true]),
         ] {
             let nav = format!(
-                r#"<p class="member-nav"><span class="member-sections">{} · {}</span> <span class="member-account">{}</span></p>"#,
-                item("/courses", "Kurssit", courses),
+                r#"<p class="member-nav"><span class="member-sections">{} · {} · {}</span> <span class="member-account">{}</span></p>"#,
+                item("/", "Kurssit", courses),
                 item("/practices", "Harjoitukset", practices),
+                item("/about", "Tietoa", about),
                 item("/account", "Tili", account),
             );
             let reply = site.get(uri, Some(&session)).await?;
@@ -5330,7 +5440,7 @@ mod tests {
         }
         // Their headings are only for screen readers: the link says the same.
         for (uri, title) in [
-            ("/courses?lang=en", "Courses"),
+            ("/?lang=en", "Courses"),
             ("/practices?lang=en", "Practices"),
             ("/account?lang=en", "Account"),
         ] {
@@ -5350,16 +5460,18 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"<a href="/courses?lang=en" aria-current="true">"#),
+                .contains(r#"<a href="/?lang=en" aria-current="true">"#),
             "{}",
             reply.body
         );
         // Visitors who aren't logged in see the way to log in instead.
-        let reply = site.get("/courses?lang=en", None).await?;
+        let reply = site.get("/?lang=en", None).await?;
         assert!(
-            !reply
+            reply
                 .body
-                .contains(r#"<a href="/practices?lang=en">Practices</a> ·"#)
+                .contains(r#"<span class="member-account"><a href="/login?lang=en">Log in</a>"#),
+            "{}",
+            reply.body
         );
         Ok(())
     }
@@ -5420,7 +5532,7 @@ mod tests {
             r#"Opens when you have passed <a href="/courses/slow-set/opening?lang=en">Opening</a>."#
         ));
 
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
             reply.body.contains(
                 "Slow Set</a><span class=\"lesson-meta\"> · 0 of 3 classes passed</span>"
@@ -5459,7 +5571,7 @@ mod tests {
             .accounts
             .complete(user.id, "slow-set/single-whip", Utc::now())
             .await?;
-        let reply = site.get("/courses?lang=en", Some(&session)).await?;
+        let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
             reply
                 .body
@@ -5774,7 +5886,7 @@ mod tests {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
-        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/courses?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
+        assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
         let user = site
             .members
             .accounts
@@ -5973,7 +6085,7 @@ mod tests {
             let uri = format!("/courses/slow-set?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(reply.body.contains(&format!(
-                r#"<p class="lesson-nav"><a href="/courses?lang={language}">{link}</a></p>"#
+                r#"<p class="lesson-nav"><a href="/?lang={language}">{link}</a></p>"#
             )));
             let uri = format!("/practices?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
@@ -6055,7 +6167,7 @@ mod tests {
     #[tokio::test]
     async fn the_course_intro_comes_above_the_sets() -> TestResult {
         let site = site(false).await?;
-        let reply = site.get("/courses?lang=en", None).await?;
+        let reply = site.get("/?lang=en", None).await?;
         assert!(
             reply.body.contains(
                 r#"<h2 class="visually-hidden">Courses</h2><div class="lesson-text course-intro"><p>Welcome to the course."#
@@ -6064,7 +6176,7 @@ mod tests {
             reply.body
         );
         // Visitors have the courses and practices in the navigation too.
-        assert!(reply.body.contains(r#"<p class="member-nav"><span class="member-sections"><span aria-current="page">Courses</span> · <a href="/practices?lang=en">Practices</a></span> <span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="member-nav"><span class="member-sections"><span aria-current="page">Courses</span> · <a href="/practices?lang=en">Practices</a> · <a href="/about?lang=en">About</a></span> <span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#), "{}", reply.body);
         assert!(!reply.body.contains("<video"));
         let reply = site
             .get("/courses/videos/welcome.mp4?lang=en", None)
@@ -6072,7 +6184,7 @@ mod tests {
         assert_eq!(reply.location(), "/login?lang=en");
 
         let session = site.register("ann@example.fi").await?;
-        let reply = site.get("/courses?lang=fi", Some(&session)).await?;
+        let reply = site.get("/?lang=fi", Some(&session)).await?;
         assert!(
             reply.body.contains("<p>Tervetuloa kurssille."),
             "{}",
@@ -6683,43 +6795,40 @@ mod tests {
         // The price is shown to all, the form to buy to those logged in.
         let reply = site.get("/courses/slow-set?lang=en", None).await?;
         assert!(reply.body.contains(r#"<section class="course-offer" id="buy"><h3>Slow Set: 89 €</h3><p>Buy the course once and all its classes are yours for good. The first classes are free to try.</p></section>"#), "{}", reply.body);
-        let reply = site.get("/courses?lang=fi", None).await?;
+        let reply = site.get("/?lang=fi", None).await?;
         assert!(reply.body.contains("3 oppituntia · 89 €"), "{}", reply.body);
-        // The front page offers the courses, without their prices, before
-        // the private classes.
-        let reply = site.get("/?lang=en", None).await?;
+        // The introduction, now at /about, offers the courses, without
+        // their prices, before the private classes.
+        let reply = site.get("/about?lang=en", None).await?;
         let body = &reply.body;
         assert!(
-            body.contains("<p>I teach Tai Chi online as courses you take at your own pace."),
-            "{body}"
-        );
-        assert!(
-            body.contains("<p>The first classes are free to try.</p>"),
+            body.contains(r#"<p>I teach Tai Chi online as <a href="/?lang=en">courses</a> you take at your own pace. The first classes are free to try. Each class"#),
             "{body}"
         );
         assert!(!body.contains("89 €"), "{body}");
-        // Logging in and registering under the logo, as on members' pages.
+        // Among the members' pages, with their navigation.
         assert!(
-            body.contains(r#"<p class="member-nav front-account"><span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#),
+            body.contains(r#"<a href="/practices?lang=en">Practices</a> · <span aria-current="page">About</span></span> <span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#),
             "{body}"
         );
-        assert!(body.contains(r#"<p><a class="button" href="/courses?lang=en">See the courses</a></p><p>I also offer private online classes"#), "{body}");
+        assert!(!body.contains("See the courses"), "{body}");
+        assert!(
+            body.contains(
+                "so you have time to practice.</p><p>I also offer private online classes"
+            ),
+            "{body}"
+        );
         assert!(
             body.contains(r#"<meta name="description" content="Learn Tai Chi online"#),
             "{body}"
         );
-        let reply = site.get("/?lang=fi", None).await?;
+        let reply = site.get("/about?lang=fi", None).await?;
         assert!(
             reply
                 .body
-                .contains("<p>Opetan taijia verkkokursseilla, joilla etenet omaan tahtiisi."),
+                .contains(r#"<p>Opetan taijia <a href="/?lang=fi">verkkokursseilla</a>, joilla etenet omaan tahtiisi. Ensimmäiset oppitunnit voit kokeilla maksutta. Jokaisella"#),
             "{}",
             reply.body
-        );
-        assert!(
-            reply
-                .body
-                .contains("<p>Ensimmäiset oppitunnit voit kokeilla maksutta.</p>")
         );
         // The Fast Set has no price: it isn't on sale.
         let reply = site.get("/courses/fast-set?lang=en", None).await?;
@@ -7046,8 +7155,8 @@ mod tests {
             );
         }
         // Every members' page links to both.
-        let reply = site.get("/courses?lang=fi", None).await?;
-        assert!(reply.body.contains(r#"<footer><p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></footer>"#));
+        let reply = site.get("/?lang=fi", None).await?;
+        assert!(reply.body.contains(r#"<footer><div class="site-info"><p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></div><figure class="quote">"#));
         Ok(())
     }
 

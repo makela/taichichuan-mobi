@@ -80,16 +80,19 @@ nav {
   padding-bottom: 1.5rem;
 }
 
-/* On the right, lined up with the end of the header's line: the legal
-   links, then who runs the site, quieter than the navigation but still
-   above the 4.5:1 contrast needed for small text (55% gives about 4.6:1 on
-   this background). */
+/* Who runs the site on the left, Master Tung's words on the right,
+   under it where there isn't room for both */
 footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
   opacity: 1;
   margin-left: 1rem;
   margin-right: 1rem;
   font-size: 0.8125rem;
-  text-align: right;
+  text-align: left;
   padding-top: 1.5rem;
   padding-bottom: 3rem;
   margin-top: auto;
@@ -105,8 +108,16 @@ footer .legal-links {
   opacity: 0.7;
 }
 
+/* Who runs the site, quieter than the links but still above the 4.5:1
+   contrast needed for small text (55% gives about 4.6:1 on this
+   background) */
 footer .operator {
   opacity: 0.55;
+}
+
+footer .quote {
+  margin: 0 0 0 auto;
+  font-size: 1rem;
 }
 
 a {
@@ -832,23 +843,15 @@ h3#new {
   color: #fcd34d;
 }
 
-/* The choice of language first on the page, at the top left, lined up
-   with the site's name under it */
-nav.languages {
-  margin-left: 1rem;
-  margin-right: auto;
-  padding-top: 1.25rem;
-  padding-bottom: 0.75rem;
-}
-
-/* The site's name on a line, the page's own content starting near the top */
+/* The logo on the left, as high as the language and the site's name
+   beside it together, the page's own content starting near the top */
 header.compact {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   margin-inline: 0.75rem;
   margin-bottom: 0.5rem;
-  padding: 0 0.25rem 0.375rem;
+  padding: 1.25rem 0.25rem 0.375rem;
   /* The line under it, in the dimmed gray of the language links and the
      tagline, rising from the background on the left, under the logo, to
      its full strength on the right */
@@ -856,14 +859,25 @@ header.compact {
   border-image: linear-gradient(to left, rgb(227 230 232 / 0.7), rgb(227 230 232 / 0)) 1;
 }
 
-/* Its letters, mostly above the line's middle, a little lower to look
-   level with the logo */
+header.compact .header-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* The choice of language above the site's name */
+header.compact nav.languages {
+  margin: 0;
+  padding: 0;
+  line-height: 1.5;
+}
+
 header.compact .site-name {
   border: 0;
   padding: 0;
   font-weight: 400;
-  position: relative;
-  top: 0.1875rem;
   margin: 0;
   font-family: "Electrolize", sans-serif;
   font-size: 1.25rem;
@@ -887,28 +901,22 @@ header.compact .logo-link {
   flex: none;
 }
 
+/* As high as the text beside it: the language's line (1.5rem), the gap
+   (0.25rem) and the name's (1.25rem at 1.2) */
 header.compact .logo {
-  flex: none;
-  width: 2.5rem;
+  width: 3.25rem;
 }
 
-/* Without the space under a line of text, the logo's box is the logo:
-   the name centers on the symbol itself. */
+/* Without the space under a line of text, the logo's box is the logo. */
 header.compact .logo svg {
   display: block;
 }
 
-/* Under the line, the front page's quote or the members' links */
+/* Under the line, the members' links, or the account's on the front page */
 .masthead {
   display: flex;
   align-items: center;
   margin-inline: 0.75rem;
-}
-
-/* On the left, the quote and its attribution start on the left. */
-.masthead .quote {
-  margin-inline: 0.75rem 0;
-  text-align: left;
 }
 
 /* The members' links, lined up with the heading below on the left */
@@ -937,17 +945,10 @@ header.compact .logo svg {
   margin-top: 0.5rem;
 }
 
-/* The front page's first heading as far below the quote as the next
-   heading is below the paragraph before it */
-.masthead:has(.quote) + main > h2:first-child {
-  margin-top: 2rem;
-}
-
-/* On the front page, the account's links on the right of the quote,
-   level with its first line, as on members' pages under the logo */
+/* On the front page, the account's links on the right, as on members'
+   pages under the logo */
 .masthead .front-account {
-  align-self: flex-start;
-  margin-top: 0.4rem;
+  margin: 0 0.25rem 0 auto;
   white-space: nowrap;
 }
 
@@ -981,17 +982,10 @@ header.compact .logo svg {
 }
 
 /* On a narrow screen, the tagline on a line of its own under the name,
-   and the front page's account links on a line of their own under the
-   logo, above the quote */
+   and the logo as high as that line (0.875rem at 1.2) more */
 @media (max-width: 30rem) {
-  .masthead:has(.front-account) {
-    flex-wrap: wrap;
-  }
-
-  .masthead .front-account {
-    order: -1;
-    flex-basis: 100%;
-    margin-top: 0;
+  header.compact .logo {
+    width: 4.3rem;
   }
 
   header.compact .site-tagline {

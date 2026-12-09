@@ -118,7 +118,7 @@
         machine.wait_for_open_port(2525)
         machine.wait_for_open_port(3103)
         members = "http://127.0.0.1:3103"
-        machine.succeed(f"curl -sf -m 60 '{members}/courses?lang=en' | grep >/dev/null 'Slow Set'")
+        machine.succeed(f"curl -sf -m 60 '{members}/?lang=en' | grep >/dev/null 'Slow Set'")
         machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes' '{members}/register?lang=en' | grep >/dev/null 'on its way'")
         machine.wait_until_succeeds("journalctl -u smtp-sink --no-pager -o cat | grep >/dev/null 'ann@example.fi'", timeout=60)
         mail = machine.succeed("journalctl -u smtp-sink --no-pager -o cat")
