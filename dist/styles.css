@@ -489,11 +489,11 @@ p.lesson-place {
    line on where it comes from, or the set's line if there is none, as
    much, and close over the names they lead to */
 .lesson-after + .lesson-intro {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
 }
 
 .lesson-place + .lesson-intro {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
 }
 
 .lesson-intro + h2,
