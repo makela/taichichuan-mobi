@@ -850,8 +850,7 @@ header.compact .site-tagline {
   font-size: 1rem;
 }
 
-/* On the right, the link to the other language (and on the front page,
-   to logging in) before the logo, in the dimmed gray of the tagline */
+/* On the right, the link to the other language before the logo */
 header.compact .header-end {
   display: flex;
   align-items: center;
@@ -867,14 +866,6 @@ header.compact .header-links {
   opacity: 0.8;
 }
 
-/* The language link's nav on the same line, without the page-wide nav's
-   space around it */
-header.compact .header-links nav {
-  display: inline;
-  margin: 0;
-  padding: 0;
-  opacity: 1;
-}
 
 header.compact .logo {
   flex: none;
@@ -926,6 +917,14 @@ header.compact .logo svg {
   margin-top: 0.5rem;
 }
 
+/* On the front page, the account's links on the right of the quote,
+   level with its first line, as on members' pages under the logo */
+.masthead .front-account {
+  align-self: flex-start;
+  margin-top: 0.4rem;
+  white-space: nowrap;
+}
+
 /* The account's links on the right, also when they wrap to a line of
    their own */
 .masthead .member-account {
@@ -956,33 +955,22 @@ header.compact .logo svg {
 }
 
 /* On a narrow screen, the tagline on a line of its own under the name,
-   and the header's links one above the other, so that all fits on the
-   narrowest phones (320 px) */
+   and the front page's account links on a line of their own under the
+   logo, above the quote */
 @media (max-width: 30rem) {
+  .masthead:has(.front-account) {
+    flex-wrap: wrap;
+  }
+
+  .masthead .front-account {
+    order: -1;
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+
   header.compact .site-tagline {
     display: block;
     font-size: 0.875rem;
-  }
-
-  header.compact {
-    gap: 0.5rem;
-  }
-
-  header.compact .header-end {
-    gap: 0.5rem;
-  }
-
-  header.compact .header-links {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    top: 0;
-    font-size: 0.875rem;
-    line-height: 1.35;
-  }
-
-  header.compact .link-separator {
-    display: none;
   }
 
   header.compact .tagline-separator {

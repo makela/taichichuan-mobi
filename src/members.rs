@@ -354,7 +354,7 @@ impl IntoResponse for Failure {
                 &en,
                 "/",
                 en.server_error_title,
-                (&html! {}, false, None),
+                (&html! {}, false),
                 &html! {},
                 &html! {
                     h2 { (en.server_error_title) }
@@ -516,7 +516,7 @@ fn page(visit: &Visit, path: &str, title: &str, content: &Markup) -> Markup {
         t,
         path,
         title,
-        (&html! {}, false, None),
+        (&html! {}, false),
         &html! {
             // The sections on the left, the account's links on the right.
             p.member-nav {
@@ -1642,6 +1642,11 @@ impl Members {
             .iter()
             .find(|set| set.kind == Kind::Form)?;
         Some(set.title(language).to_string())
+    }
+
+    /// Before the launch: only developers may register, see `preview`.
+    pub fn preview(&self) -> bool {
+        self.preview
     }
 
     /// Whether the request comes from someone logged in, for the front
@@ -4036,10 +4041,13 @@ mod tests {
     #[tokio::test]
     async fn before_the_launch_only_developers_register_and_see_the_lessons() -> TestResult {
         let site = preview_site().await?;
-        // The front page doesn't offer the course yet.
+        // The front page doesn't offer the courses yet, nor logging in
+        // or registering.
         let reply = site.get("/?lang=en", None).await?;
-        assert!(!reply.body.contains("as a course"), "{}", reply.body);
+        assert!(!reply.body.contains("as courses"), "{}", reply.body);
         assert!(reply.body.contains("I offer private online classes"));
+        assert!(!reply.body.contains("front-account"), "{}", reply.body);
+        assert!(!reply.body.contains("/login?"), "{}", reply.body);
 
         // Visitors see nothing of the course. Logging in still points to
         // registering, as developers come to log in before they have an
@@ -6697,6 +6705,11 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("89 €"), "{body}");
+        // Logging in and registering under the logo, as on members' pages.
+        assert!(
+            body.contains(r#"<p class="member-nav front-account"><span class="member-account"><a href="/login?lang=en">Log in</a> · <a href="/register?lang=en">Register</a></span></p>"#),
+            "{body}"
+        );
         assert!(body.contains(r#"<p><a class="button" href="/courses?lang=en">See the courses</a></p><p>I also offer private online classes"#), "{body}");
         assert!(
             body.contains(r#"<meta name="description" content="Learn Tai Chi online"#),

@@ -489,8 +489,6 @@ struct Translations {
     after_lessons: &'static str,
     next_lesson: &'static str,
     login_title: &'static str,
-    /// The same, short enough for the header on a narrow screen
-    login_short: &'static str,
     register_title: &'static str,
     email_label: &'static str,
     login_intro: &'static str,
@@ -651,7 +649,6 @@ impl Translations {
                 after_lessons: "After",
                 next_lesson: "Next",
                 login_title: "Log in",
-                login_short: "Log in",
                 register_title: "Register",
                 email_label: "Email address",
                 login_intro: "Enter your email address, and I'll send you a link to log in.",
@@ -790,7 +787,6 @@ impl Translations {
                 after_lessons: "Edeltävä liike",
                 next_lesson: "Seuraava",
                 login_title: "Kirjaudu sisään",
-                login_short: "Kirjaudu",
                 register_title: "Rekisteröidy",
                 email_label: "Sähköpostiosoite",
                 login_intro: "Anna sähköpostiosoitteesi, niin lähetän sinulle linkin, jolla kirjaudut sisään.",
@@ -949,16 +945,15 @@ fn site_name(language: Language, t: &Translations) -> Markup {
 /// `path` is the page's own path, for the link to it in the other language.
 /// Every page has the same one-line header: the site's name on the left, the
 /// link to the other language and the logo on the right; on the
-/// `front_page`, the name is the page's heading, and `account_link`, as
-/// `(href, title)`, comes before the logo, as the front page has no
-/// members' links. Under the line, `under_line`: the quote on the front
-/// page, the links on members' pages.
+/// `front_page`, the name is the page's heading. Under the line,
+/// `under_line`: the quote on the front page, the links on members' pages,
+/// both with the account's links on the right, under the logo.
 fn layout(
     language: Language,
     t: &Translations,
     path: &str,
     page_title: &str,
-    (head, front_page, account_link): (&Markup, bool, Option<(&str, &str)>),
+    (head, front_page): (&Markup, bool),
     under_line: &Markup,
     content: &Markup,
 ) -> Markup {
@@ -990,9 +985,9 @@ fn layout(
                 (head)
             }
             body {
-                // One line with the site's name, the links and the logo; the
-                // front page has the name as its heading. Under the line,
-                // `under_line`.
+                // One line with the site's name, the language link and the
+                // logo; the front page has the name as its heading. Under the
+                // line, `under_line`.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
@@ -1000,14 +995,8 @@ fn layout(
                         p.site-name { (site_name(language, t)) }
                     }
                     div.header-end {
-                        div.header-links {
-                            nav aria-label=(t.language_label) {
-                                a href={ (path) "?lang=" (other.code()) } lang=(other.code()) { (other_name) }
-                            }
-                            @if let Some((href, title)) = account_link {
-                                span.link-separator { " · " }
-                                a href=(href) { (title) }
-                            }
+                        nav.header-links aria-label=(t.language_label) {
+                            a href={ (path) "?lang=" (other.code()) } lang=(other.code()) { (other_name) }
                         }
                         // The same file is the favicon, so the logo is kept in one place.
                         div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
@@ -1074,22 +1063,16 @@ async fn index(
 ) -> impl IntoResponse {
     let language = Language::from_request(&LanguageQuery::or_default(query), &headers);
     let t = Translations::for_language(language);
-    // Logging in, or the account for those logged in, as the front page
-    // has no members' links under the line.
+    // The account's links, as on members' pages: logging in and
+    // registering, or the account for those logged in. Before the launch,
+    // only the account: developers know where to log in.
     let logged_in = match &members {
-        Some(members) => Some(members.logged_in(&headers).await),
+        Some(members) => {
+            let logged_in = members.logged_in(&headers).await;
+            (logged_in || !members.preview()).then_some(logged_in)
+        }
         None => None,
     };
-    let account_link = logged_in.map(|logged_in| {
-        if logged_in {
-            (
-                format!("/account?lang={}", language.code()),
-                t.account_title,
-            )
-        } else {
-            (format!("/login?lang={}", language.code()), t.login_short)
-        }
-    });
     let email_subject = urlencoding::encode(t.email_subject);
     let mailto = format!("mailto:timo@taichichuan.mobi?subject={email_subject}");
     let booking_links = [("email", mailto.as_str(), t.email_link)];
@@ -1135,9 +1118,6 @@ async fn index(
                     meta property="og:image:alt" content=(t.profile_alt);
                 },
                 true,
-                account_link
-                    .as_ref()
-                    .map(|(href, title)| (href.as_str(), *title)),
             ),
             &html! {
                 figure.quote {
@@ -1147,6 +1127,19 @@ async fn index(
                         span.keep-together { (t.quote_second_line) }
                     }
                     figcaption { "— " (t.quote_attribution) }
+                }
+                @if let Some(logged_in) = logged_in {
+                    p.member-nav.front-account {
+                        span.member-account {
+                            @if logged_in {
+                                a href={ "/account?lang=" (language.code()) } { (t.account_title) }
+                            } @else {
+                                a href={ "/login?lang=" (language.code()) } { (t.login_title) }
+                                " · "
+                                a href={ "/register?lang=" (language.code()) } { (t.register_title) }
+                            }
+                        }
+                    }
                 }
             },
             &html! {
@@ -1199,7 +1192,7 @@ fn not_found(language: Language) -> Response {
             &t,
             "/",
             t.not_found_title,
-            (&html! {}, false, None),
+            (&html! {}, false),
             &html! {},
             &html! {
                 h2 { (t.not_found_title) }
