@@ -942,12 +942,13 @@ fn site_name(language: Language, t: &Translations) -> Markup {
     }
 }
 
-/// `path` is the page's own path, for the link to it in the other language.
-/// Every page has the same one-line header: the site's name on the left, the
-/// link to the other language and the logo on the right; on the
-/// `front_page`, the name is the page's heading. Under the line,
-/// `under_line`: the quote on the front page, the links on members' pages,
-/// both with the account's links on the right, under the logo.
+/// `path` is the page's own path, for the links to it in each language.
+/// Every page starts with the choice of language, as all else depends on
+/// it, then the same one-line header: the site's name on the left, the logo
+/// on the right; on the `front_page`, the name is the page's heading. Under
+/// the line, `under_line`: the quote on the front page, the links on
+/// members' pages, both with the account's links on the right, under the
+/// logo.
 fn layout(
     language: Language,
     t: &Translations,
@@ -957,14 +958,6 @@ fn layout(
     under_line: &Markup,
     content: &Markup,
 ) -> Markup {
-    let other = match language {
-        Language::En => Language::Fi,
-        Language::Fi => Language::En,
-    };
-    let other_name = match other {
-        Language::En => "in English",
-        Language::Fi => "suomeksi",
-    };
     html! {
         (DOCTYPE)
         html lang=(language.code()) {
@@ -985,22 +978,22 @@ fn layout(
                 (head)
             }
             body {
-                // One line with the site's name, the language link and the
-                // logo; the front page has the name as its heading. Under the
-                // line, `under_line`.
+                // The language first: the current one as plain text.
+                nav.languages aria-label=(t.language_label) {
+                    a href={ (path) "?lang=en" } lang="en" aria-current=[(language == Language::En).then_some("page")] { "In English" }
+                    " · "
+                    a href={ (path) "?lang=fi" } lang="fi" aria-current=[(language == Language::Fi).then_some("page")] { "suomeksi" }
+                }
+                // One line with the site's name and the logo; the front page
+                // has the name as its heading. Under the line, `under_line`.
                 header.compact {
                     @if front_page {
                         h1.site-name { (site_name(language, t)) }
                     } @else {
                         p.site-name { (site_name(language, t)) }
                     }
-                    div.header-end {
-                        nav.header-links aria-label=(t.language_label) {
-                            a href={ (path) "?lang=" (other.code()) } lang=(other.code()) { (other_name) }
-                        }
-                        // The same file is the favicon, so the logo is kept in one place.
-                        div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
-                    }
+                    // The same file is the favicon, so the logo is kept in one place.
+                    div class=(logo_phase(std::time::SystemTime::now())) { (PreEscaped(include_str!("../dist/favicon.svg"))) }
                 }
                 div.masthead {
                     (under_line)
@@ -1502,13 +1495,13 @@ mod tests {
                 body.contains("<figcaption>— Mestari Tung Chen Wei</figcaption>"),
                 "{uri} {accept:?}"
             );
-            // Only the other language is linked.
+            // Both languages, first on the page, the current one marked.
             assert!(
-                !body.contains(r#"<a href="/?lang=fi" lang="fi">"#),
+                body.contains(r#"<body><nav class="languages" aria-label="Kieli"><a href="/?lang=en" lang="en">In English</a> · <a href="/?lang=fi" lang="fi" aria-current="page">suomeksi</a></nav>"#),
                 "{uri} {accept:?}"
             );
             assert!(
-                body.contains(r#"<a href="/?lang=en" lang="en">in English</a>"#),
+                body.contains(r#"<a href="/?lang=en" lang="en">In English</a>"#),
                 "{uri} {accept:?}"
             );
         }
