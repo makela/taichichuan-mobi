@@ -493,7 +493,7 @@ p.lesson-place {
 
 .lesson-intro + h2,
 .lesson-intro + .lesson-name {
-  margin-top: 0.25rem;
+  margin-top: 0;
 }
 
 /* The ways into a lesson's movement, and on to the next lesson, alike */
