@@ -148,37 +148,30 @@ main a:hover {
   animation: spin 62s linear infinite;
 }
 
-/* Who teaches: the heading and the text in a column of their own, the
-   photo beside them in the bottom right corner, so no text goes under it */
-.who {
-  display: flex;
-  align-items: flex-end;
-}
-
-.who > div {
+/* The introduction fills the page down to the footer, so its photo is at
+   the bottom right, just above the quote, lined up with it on the right */
+main:has(> .profile) {
   flex: 1;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.profile {
-  flex: none;
-  margin: 0 2.5rem 0.5rem 0.75rem;
+main > .profile {
+  margin: auto 1rem 0 auto;
   width: 9rem;
   height: auto;
   border-radius: 50%;
 }
 
-/* On phones the text beside the photo would be only a couple of words
-   wide, so the photo goes under the text, on the right. */
-@media (max-width: 30rem) {
-  .who {
-    display: block;
-  }
+/* Some room above the photo, where the text reaches down to it */
+main > p:has(+ .profile) {
+  padding-bottom: 1.5rem;
+}
 
-  .profile {
-    display: block;
-    margin: 0.25rem 2.5rem 1rem auto;
-  }
+/* As far below the line, or the links, as a paragraph is below the one
+   before it */
+main:has(> .profile) > p:first-child {
+  margin-top: 1rem;
 }
 
 /* For screen readers only, such as a heading that the big link to the page
@@ -982,8 +975,13 @@ header.compact .logo svg {
 }
 
 /* On a narrow screen, the tagline on a line of its own under the name,
-   and the logo as high as that line (0.875rem at 1.2) more */
+   and the logo as high as that line (0.875rem at 1.2) more; the quote
+   above the footer's links, right under the introduction's photo */
 @media (max-width: 30rem) {
+  footer .quote {
+    order: -1;
+  }
+
   header.compact .logo {
     width: 4.3rem;
   }

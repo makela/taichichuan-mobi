@@ -438,7 +438,6 @@ struct Translations {
     quote_second_line: &'static str,
     quote_attribution: &'static str,
     language_label: &'static str,
-    who: &'static str,
     bio: &'static str,
     blog_link: &'static str,
     tai_chi: &'static str,
@@ -446,7 +445,6 @@ struct Translations {
     rami_link: &'static str,
     association_link: &'static str,
     master_link: &'static str,
-    what: &'static str,
     classes: &'static str,
     #[expect(dead_code, reason = "price is hidden on the page for now")]
     price: &'static str,
@@ -609,7 +607,6 @@ impl Translations {
                 quote_second_line: "It's good for you.",
                 quote_attribution: "Master Tung Chen Wei",
                 language_label: "Language",
-                who: "Who am I?",
                 bio: "My name is Timo, and {tai_chi} is my passion. I write a {blog} about my own experiences with the art.",
                 blog_link: "blog",
                 tai_chi: "Tai Chi",
@@ -617,7 +614,6 @@ impl Translations {
                 rami_link: "Rami Salo",
                 association_link: "Tai Chi Chuan ry",
                 master_link: "Tung Chen Wei",
-                what: "What do I do?",
                 classes: "I offer private online classes that we can personalize to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 price: "One class is one hour long. Classes are 30 € each or 100 € for a package of four.",
                 booking: "Send me an {email} to schedule a free introductory session!",
@@ -748,7 +744,6 @@ impl Translations {
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
                 language_label: "Kieli",
-                who: "Kuka olen?",
                 bio: "Nimeni on Timo, ja intohimoni on {tai_chi}. Kirjoitan {blog} omista kokemuksistani lajin tiimoilta.",
                 blog_link: "blogia",
                 tai_chi: "taiji",
@@ -756,7 +751,6 @@ impl Translations {
                 rami_link: "Rami Salo",
                 association_link: "Tai Chi Chuan ry",
                 master_link: "Tung Chen Wei",
-                what: "Mitä teen?",
                 classes: "Tarjoan yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain tarpeeksi tilaa, jotta voit harjoitella ja olla samalla videopuhelussa.",
                 price: "Yksi oppitunti on yhden tunnin pituinen. Oppitunti maksaa 30 € tai neljän oppitunnin paketti 100 €.",
                 booking: "Lähetä minulle {email}, niin sovitaan maksuton tutustumistunti!",
@@ -1070,21 +1064,20 @@ fn who_am_i(t: &Translations) -> Markup {
         ("association", "https://taichichuan.fi", t.association_link),
         ("master", "http://tungtaichi.com", t.master_link),
     ];
-    // The text in a column of its own, the photo beside it at the bottom
-    // right, so that no text goes under the photo.
     html! {
-        div.who {
-            div {
-                h2 { (t.who) }
-                p { (linked_markup(t.bio, &bio_links)) }
-                p { (linked_markup(t.teachers, &teacher_links)) }
-            }
-            // Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
-            img .profile
-                src=(assets::url("img/profile.jpg"))
-                srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
-                width="288" height="288" alt=(t.profile_alt);
-        }
+        p { (linked_markup(t.bio, &bio_links)) }
+        p { (linked_markup(t.teachers, &teacher_links)) }
+    }
+}
+
+/// The teacher's photo, at the bottom right of the page, above the quote.
+/// Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
+fn profile(t: &Translations) -> Markup {
+    html! {
+        img .profile
+            src=(assets::url("img/profile.jpg"))
+            srcset={ (assets::url("img/profile.jpg")) " 2x, " (assets::url("img/profile-432.jpg")) " 3x" }
+            width="288" height="288" alt=(t.profile_alt);
     }
 }
 
@@ -1145,8 +1138,10 @@ pub(crate) fn intro_sections(
     let booking_links = [("email", mailto.as_str(), t.email_link)];
     // The courses are the front page once they are on offer.
     let courses_href = format!("/?lang={}", language.code());
+    // Who teaches first, then what's on offer, without headings: the page
+    // is all about the one teacher.
     html! {
-        h2 { (t.what) }
+        (who_am_i(t))
         @if courses_offered {
             p { (linked_markup(t.course_intro, &[("courses", &courses_href, t.course_intro_link)])) }
             p { (t.classes_also) }
@@ -1155,7 +1150,7 @@ pub(crate) fn intro_sections(
         }
         //p { (t.price) }
         p { (linked_markup(t.booking, &booking_links)) }
-        (who_am_i(t))
+        (profile(t))
     }
 }
 
