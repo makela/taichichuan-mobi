@@ -478,11 +478,10 @@ p.lesson-place {
   margin-top: 0.5rem;
 }
 
-/* The names close under the line, 0.5rem from it as under a lesson's
-   opening paragraphs */
+/* The names close under the line */
 .lesson-after + h2,
 .lesson-after + .lesson-name {
-  margin-top: 0.25rem;
+  margin-top: 0;
 }
 
 /* The paragraphs a lesson starts with, above its names: apart from the
