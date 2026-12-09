@@ -1128,13 +1128,18 @@ fn quote(t: &Translations) -> Markup {
 
 /// The introduction: what's on offer first, the courses once they are
 /// (`courses_offered`) and the private classes, then who teaches it.
+/// An email to book a private class, its subject filled in.
+pub(crate) fn booking_mailto(t: &Translations) -> String {
+    let email_subject = urlencoding::encode(t.email_subject);
+    format!("mailto:timo@taichichuan.mobi?subject={email_subject}")
+}
+
 pub(crate) fn intro_sections(
     t: &Translations,
     language: Language,
     courses_offered: bool,
 ) -> Markup {
-    let email_subject = urlencoding::encode(t.email_subject);
-    let mailto = format!("mailto:timo@taichichuan.mobi?subject={email_subject}");
+    let mailto = booking_mailto(t);
     let booking_links = [("email", mailto.as_str(), t.email_link)];
     // The courses are the front page once they are on offer.
     let courses_href = format!("/?lang={}", language.code());

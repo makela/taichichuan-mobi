@@ -428,12 +428,6 @@ fn courses_path(preview: bool) -> &'static str {
     if preview { "/courses" } else { "/" }
 }
 
-/// The introduction (who teaches, what, the private classes): the front
-/// page before the launch, /about after it.
-fn about_path(preview: bool) -> &'static str {
-    if preview { "/" } else { "/about" }
-}
-
 /// After the launch, the introduction that was the front page: what's on
 /// offer and who teaches it, among the members' pages.
 async fn about_page(
@@ -2719,7 +2713,7 @@ async fn course_page(
                     }
                 }
                 p.private-class {
-                    (linked_markup(t.private_class, &[("class", &href(about_path(visit.preview), language), t.private_class_link)]))
+                    (linked_markup(t.private_class, &[("class", &crate::booking_mailto(t), t.private_class_link)]))
                 }
             },
         ),
@@ -4594,7 +4588,7 @@ mod tests {
         let site = site(false).await?;
         let reply = site.get("/?lang=en", None).await?;
         assert!(reply.body.contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
-        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="/about?lang=en">private online class</a> by video call.</p>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="mailto:timo@taichichuan.mobi?subject=Interest%20in%20Tai%20Chi%20Classes">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
         // The courses' list doesn't ask them to log in; a course's page does.
         let login = r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#;
