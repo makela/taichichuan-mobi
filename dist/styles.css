@@ -199,22 +199,6 @@ h1 {
   line-height: 1.2;
 }
 
-/* The site's address, on the left of the quote's first line */
-.site-subtitle {
-  float: left;
-  margin-inline: 1rem;
-  opacity: 0.7;
-}
-
-/* The site's name leads to the front page, but looks like the name, not a link. */
-.site-subtitle a {
-  color: inherit;
-}
-
-.site-subtitle a:hover {
-  color: #bfdbfe;
-}
-
 h2 {
   margin: 1rem 1.5rem 0.25rem;
   font-size: 1.25rem;
