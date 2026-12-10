@@ -522,7 +522,7 @@ p.lesson-place {
 }
 
 /* In the list of courses, the lesson to take next on a line of its own
-   under the course */
+   above the course */
 .course-next {
   display: block;
 }

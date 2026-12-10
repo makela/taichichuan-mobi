@@ -2804,11 +2804,11 @@ async fn course_page(
                 ul.lessons {
                     @for (position, set) in members.course.sets().iter().enumerate().filter(|(_, set)| set.kind == Kind::Form) {
                         li {
-                            a href=(set_href(set, None, language)) { (set.title(language)) }
-                            span.lesson-meta { " · " (status(position, set)) }
                             @if let Some(next) = members.next_up(position, progress.as_ref()) {
                                 span.course-next { (next_up_line(t, set, next, language)) }
                             }
+                            a href=(set_href(set, None, language)) { (set.title(language)) }
+                            span.lesson-meta { " · " (status(position, set)) }
                         }
                     }
                 }
@@ -2894,12 +2894,12 @@ async fn set_page(
                 // form is under Courses.
                 h2 class=[(visit.shows_sections() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
+                @if let Some(next) = members.next_up(position, progress.as_ref()) {
+                    p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
+                }
                 (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
                 @if visit.user.is_none() {
                     (needs_login(t, language))
-                }
-                @if let Some(next) = members.next_up(position, progress.as_ref()) {
-                    p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
                 (members.course_offer(&visit, set, progress.as_ref()))
                 @if let Some(required) = missing {
@@ -3260,6 +3260,9 @@ async fn lesson_page(
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
     let content = html! {
+        @if let Some(next) = next {
+            (next_link(t, set, next, paused, language))
+        }
         (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
         (members.above_names(t, id, lesson, access, progress.as_ref(), language))
         (lesson_heading(set, lesson, language))
@@ -3305,9 +3308,6 @@ async fn lesson_page(
                 @let link = set_href(set, Some(resume), language);
                 p { (linked_markup(t.continue_from, &[("lesson", link.as_str(), resume.title(language))])) }
             }
-        }
-        @if let Some(next) = next {
-            (next_link(t, set, next, paused, language))
         }
         @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
             (dev_progress_tools(set, lesson, access, language))
@@ -5658,9 +5658,9 @@ mod tests {
         let session = site.register("ann@example.fi").await?;
         let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
-            reply
-                .body
-                .contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a>"#),
+            reply.body.contains(
+                r#"<a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-meta">"#
+            ),
             "{}",
             reply.body
         );
