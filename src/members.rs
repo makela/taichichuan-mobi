@@ -454,6 +454,9 @@ async fn about_page(
             (path, t.about_title),
             &head,
             &html! {
+                // As on the other sections' pages: the link says it, and the
+                // text starts as far under the links.
+                h2.visually-hidden { (t.about_title) }
                 (crate::intro_sections(t, language, offered))
             },
         ),
@@ -5696,6 +5699,7 @@ mod tests {
             ("/?lang=en", "Courses"),
             ("/practices?lang=en", "Practices"),
             ("/account?lang=en", "Account"),
+            ("/about?lang=en", "About"),
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert!(
