@@ -3268,6 +3268,11 @@ async fn lesson_page(
             // A text with its own links to the blog leaves no room for ours.
             @let own_blog_links = text.0.contains(&format!(r#"href="{BLOG_SEARCH}"#));
             div.lesson-text { (text) }
+            // More to read, just before the questions, where a text with
+            // its own links to the blog has them.
+            @if !own_blog_links {
+                (blog_link(t, set, lesson, language))
+            }
             @if let Some(passing) = lesson.passing {
                 @if access == Access::Done && passing == Passing::Practice {
                     @if paused {
@@ -3289,10 +3294,6 @@ async fn lesson_page(
                 } @else if passing == Passing::Quiz {
                     (quiz_form(t, set, lesson, &all_questions(lesson), language, wrong_answer.then_some(given.as_slice())))
                 }
-            }
-            // More to read, once the lesson's own questions are done with.
-            @if !own_blog_links {
-                (blog_link(t, set, lesson, language))
             }
         } @else {
             @if access == Access::NeedsTomorrow {
@@ -5093,13 +5094,13 @@ mod tests {
         );
         assert!(!reply.body.contains("Not quite"));
         assert!(!reply.body.contains("quiz.js"));
-        // The blog's posts on the movement come after the questions.
+        // The blog's posts on the movement come just before the questions.
         let quiz = reply.body.find(r#"<form class="quiz""#).ok_or("no quiz")?;
         let blog = reply
             .body
             .find(r#"<p class="blog-link">"#)
             .ok_or("no blog link")?;
-        assert!(quiz < blog, "{}", reply.body);
+        assert!(blog < quiz, "{}", reply.body);
         // A wrong answer leads back to the quiz, the lesson not passed.
         let reply = site
             .post(
