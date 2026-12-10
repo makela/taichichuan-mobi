@@ -145,7 +145,7 @@ main a:hover {
 }
 
 .logo {
-  animation: spin 62s linear infinite;
+  animation: spin 90s linear infinite;
 }
 
 /* The introduction fills the page down to the footer, so its photo is at
@@ -304,6 +304,34 @@ p {
 .logo.phase-59 { animation-delay: -59s; }
 .logo.phase-60 { animation-delay: -60s; }
 .logo.phase-61 { animation-delay: -61s; }
+.logo.phase-62 { animation-delay: -62s; }
+.logo.phase-63 { animation-delay: -63s; }
+.logo.phase-64 { animation-delay: -64s; }
+.logo.phase-65 { animation-delay: -65s; }
+.logo.phase-66 { animation-delay: -66s; }
+.logo.phase-67 { animation-delay: -67s; }
+.logo.phase-68 { animation-delay: -68s; }
+.logo.phase-69 { animation-delay: -69s; }
+.logo.phase-70 { animation-delay: -70s; }
+.logo.phase-71 { animation-delay: -71s; }
+.logo.phase-72 { animation-delay: -72s; }
+.logo.phase-73 { animation-delay: -73s; }
+.logo.phase-74 { animation-delay: -74s; }
+.logo.phase-75 { animation-delay: -75s; }
+.logo.phase-76 { animation-delay: -76s; }
+.logo.phase-77 { animation-delay: -77s; }
+.logo.phase-78 { animation-delay: -78s; }
+.logo.phase-79 { animation-delay: -79s; }
+.logo.phase-80 { animation-delay: -80s; }
+.logo.phase-81 { animation-delay: -81s; }
+.logo.phase-82 { animation-delay: -82s; }
+.logo.phase-83 { animation-delay: -83s; }
+.logo.phase-84 { animation-delay: -84s; }
+.logo.phase-85 { animation-delay: -85s; }
+.logo.phase-86 { animation-delay: -86s; }
+.logo.phase-87 { animation-delay: -87s; }
+.logo.phase-88 { animation-delay: -88s; }
+.logo.phase-89 { animation-delay: -89s; }
 
 @keyframes spin {
   to {

@@ -938,7 +938,7 @@ const PRELOADED_FONTS: &[&str] = &[
 
 /// Seconds the logo takes to turn once; the same as `.logo`'s animation in
 /// styles.css, which has a `phase-<n>` class for each second of the turn.
-const LOGO_TURN_SECONDS: u64 = 62;
+const LOGO_TURN_SECONDS: u64 = 90;
 
 /// The class starting the logo's turn where the clock has it now, so it keeps
 /// turning from page to page instead of starting over on each.
@@ -1300,8 +1300,8 @@ mod tests {
         assert_eq!(at(0), "logo phase-0");
         assert_eq!(at(1_499), "logo phase-1");
         assert_eq!(at(1_500), "logo phase-2");
-        assert_eq!(at(61_600), "logo phase-0");
-        assert_eq!(at(62_000 * 1_000 + 30_000), "logo phase-30");
+        assert_eq!(at(89_600), "logo phase-0");
+        assert_eq!(at(90_000 * 1_000 + 30_000), "logo phase-30");
     }
 
     #[test]
