@@ -7028,7 +7028,7 @@ mod tests {
         let reply = site.get("/about?lang=en", None).await?;
         let body = &reply.body;
         assert!(
-            body.contains(r#"<p>I teach Tai Chi online as <a href="/?lang=en">courses</a> you take at your own pace. The first classes are free to try.</p>"#),
+            body.contains(r#"<p id="private-classes">I teach Tai Chi online as <a href="/?lang=en">courses</a> you take at your own pace. The first classes are free to try. I also offer private online classes"#),
             "{body}"
         );
         assert!(!body.contains("89 €"), "{body}");
@@ -7039,9 +7039,7 @@ mod tests {
         );
         assert!(!body.contains("See the courses"), "{body}");
         assert!(
-            body.contains(
-                "The first classes are free to try.</p><p id=\"private-classes\">I also offer private online classes"
-            ),
+            body.contains("The first classes are free to try. I also offer private online classes"),
             "{body}"
         );
         // How to book one in the same paragraph, where the courses' page
@@ -7060,7 +7058,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"<p>Opetan taijia <a href="/?lang=fi">verkkokursseilla</a>, joilla etenet omaan tahtiisi. Ensimmäiset oppitunnit voit kokeilla maksutta.</p>"#),
+                .contains(r#"<p id="private-classes">Opetan taijia <a href="/?lang=fi">verkkokursseilla</a>, joilla etenet omaan tahtiisi. Ensimmäiset oppitunnit voit kokeilla maksutta. Tarjoan myös"#),
             "{}",
             reply.body
         );

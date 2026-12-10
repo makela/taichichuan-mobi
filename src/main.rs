@@ -1156,13 +1156,15 @@ pub(crate) fn intro_sections(
     // is all about the one teacher.
     html! {
         (who_am_i(t))
-        @if courses_offered {
-            p { (linked_markup(t.course_intro, &[("courses", &courses_href, t.course_intro_link)])) }
-        }
-        // The private classes and how to book one, where the courses' page
-        // links to them.
+        // What's on offer in one paragraph: the courses, the private
+        // classes and how to book one, where the courses' page links to.
         p #private-classes {
-            @if courses_offered { (t.classes_also) } @else { (t.classes) }
+            @if courses_offered {
+                (linked_markup(t.course_intro, &[("courses", &courses_href, t.course_intro_link)]))
+                " " (t.classes_also)
+            } @else {
+                (t.classes)
+            }
             " " (linked_markup(t.booking, &booking_links))
         }
         (profile(t))
