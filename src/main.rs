@@ -728,7 +728,7 @@ impl Translations {
                 course_owned: "The {set} course is yours. Welcome!",
                 course_pending: "Your payment is being processed. The course opens as soon as it is through.",
                 payment_unavailable: "The payment service can't be reached right now. Please try again in a while.",
-                private_class: "There is also always the option of a {class} by video call.",
+                private_class: "There is also the option of a {class} by video call.",
                 private_class_link: "private online class",
                 terms_title: "Terms of use",
                 privacy_title: "Privacy notice",
@@ -867,7 +867,7 @@ impl Translations {
                 course_owned: "Kurssi {set} on nyt sinun. Tervetuloa!",
                 course_pending: "Maksuasi käsitellään. Kurssi avautuu heti, kun maksu on mennyt läpi.",
                 payment_unavailable: "Maksupalveluun ei juuri nyt saada yhteyttä. Yritä hetken päästä uudelleen.",
-                private_class: "Voit myös aina varata {class} videopuheluna.",
+                private_class: "Voit myös varata {class} videopuheluna.",
                 private_class_link: "yksityisen verkko-oppitunnin",
                 terms_title: "Käyttöehdot",
                 privacy_title: "Tietosuojaseloste",
@@ -1158,12 +1158,13 @@ pub(crate) fn intro_sections(
         (who_am_i(t))
         @if courses_offered {
             p { (linked_markup(t.course_intro, &[("courses", &courses_href, t.course_intro_link)])) }
-            p { (t.classes_also) }
-        } @else {
-            p { (t.classes) }
         }
-        //p { (t.price) }
-        p { (linked_markup(t.booking, &booking_links)) }
+        // The private classes and how to book one, where the courses' page
+        // links to them.
+        p #private-classes {
+            @if courses_offered { (t.classes_also) } @else { (t.classes) }
+            " " (linked_markup(t.booking, &booking_links))
+        }
         (profile(t))
     }
 }

@@ -2809,8 +2809,11 @@ async fn course_page(
                         }
                     }
                 }
+                // The private classes are on the about page, with how to
+                // book one.
+                @let about = format!("/about?lang={}#private-classes", language.code());
                 p.private-class {
-                    (linked_markup(t.private_class, &[("class", &crate::booking_mailto(t), t.private_class_link)]))
+                    (linked_markup(t.private_class, &[("class", &about, t.private_class_link)]))
                 }
             },
         ),
@@ -4748,7 +4751,7 @@ mod tests {
         let site = site(false).await?;
         let reply = site.get("/?lang=en", None).await?;
         assert!(reply.body.contains(r#"<li><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-meta"> · 3 classes</span></li>"#));
-        assert!(reply.body.contains(r#"<p class="private-class">There is also always the option of a <a href="mailto:timo@taichichuan.mobi?subject=Interest%20in%20Tai%20Chi%20Classes">private online class</a> by video call.</p>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="private-class">There is also the option of a <a href="/about?lang=en#private-classes">private online class</a> by video call.</p>"#), "{}", reply.body);
         assert_eq!(reply.status, StatusCode::OK);
         // The courses' list doesn't ask them to log in; a course's page does.
         let login = r#"<a href="/login?lang=en">Log in</a> or <a href="/register?lang=en">register</a> to start the classes."#;
@@ -7033,7 +7036,15 @@ mod tests {
         assert!(!body.contains("See the courses"), "{body}");
         assert!(
             body.contains(
-                "so you have time to practice. The first classes are free to try.</p><p>I also offer private online classes"
+                "so you have time to practice. The first classes are free to try.</p><p id=\"private-classes\">I also offer private online classes"
+            ),
+            "{body}"
+        );
+        // How to book one in the same paragraph, where the courses' page
+        // links to
+        assert!(
+            body.contains(
+                r#"a video call at the same time. Send me an <a href="mailto:timo@taichichuan.mobi?subject=Interest%20in%20Tai%20Chi%20Classes">email</a>"#
             ),
             "{body}"
         );
