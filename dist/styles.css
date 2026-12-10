@@ -521,10 +521,10 @@ p.lesson-place {
   margin-top: 0.75rem;
 }
 
-/* In the list of courses, the lesson to take next on a line of its own
-   above the course */
-.course-next {
-  display: block;
+/* Next first on the Courses page, under the hidden heading: where the text
+   starts on the other pages, as close above the text as a paragraph */
+main > .visually-hidden + .lesson-next {
+  margin: 0 2.25rem;
 }
 
 

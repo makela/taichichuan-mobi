@@ -2790,6 +2790,20 @@ async fn course_page(
             &html! {
                 // Logged in, the link to the page above says the same, big.
                 h2 class=[visit.shows_sections().then_some("visually-hidden")] { (t.lessons_title) }
+                // The class to take next first, in each course begun; with
+                // more than one, after the course's name.
+                @let nexts: Vec<_> = members.course.sets().iter().enumerate()
+                    .filter_map(|(position, set)| Some((set, members.next_up(position, progress.as_ref())?)))
+                    .collect();
+                @for (set, next) in &nexts {
+                    p.lesson-nav.lesson-next.set-next {
+                        @if nexts.len() > 1 {
+                            a href=(set_href(set, None, language)) { (set.title(language)) }
+                            " · "
+                        }
+                        (next_up_line(t, set, *next, language))
+                    }
+                }
                 @let intro = members.course.intro(language, visit.user.is_some());
                 @if !intro.is_empty() {
                     div.lesson-text.course-intro { (PreEscaped(intro)) }
@@ -2804,9 +2818,6 @@ async fn course_page(
                 ul.lessons {
                     @for (position, set) in members.course.sets().iter().enumerate().filter(|(_, set)| set.kind == Kind::Form) {
                         li {
-                            @if let Some(next) = members.next_up(position, progress.as_ref()) {
-                                span.course-next { (next_up_line(t, set, next, language)) }
-                            }
                             a href=(set_href(set, None, language)) { (set.title(language)) }
                             span.lesson-meta { " · " (status(position, set)) }
                         }
@@ -3260,9 +3271,6 @@ async fn lesson_page(
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
     let content = html! {
-        @if let Some(next) = next {
-            (next_link(t, set, next, paused, language))
-        }
         (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
         (members.above_names(t, id, lesson, access, progress.as_ref(), language))
         (lesson_heading(set, lesson, language))
@@ -3308,6 +3316,9 @@ async fn lesson_page(
                 @let link = set_href(set, Some(resume), language);
                 p { (linked_markup(t.continue_from, &[("lesson", link.as_str(), resume.title(language))])) }
             }
+        }
+        @if let Some(next) = next {
+            (next_link(t, set, next, paused, language))
         }
         @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
             (dev_progress_tools(set, lesson, access, language))
@@ -4890,9 +4901,9 @@ mod tests {
         );
         let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
-            reply
-                .body
-                .contains(&format!(r#"<span class="course-next">{next}</span>"#)),
+            reply.body.contains(&format!(
+                r#"<p class="lesson-nav lesson-next set-next">{next}</p>"#
+            )),
             "{}",
             reply.body
         );
@@ -5295,7 +5306,9 @@ mod tests {
         let reply = site.get("/?lang=en", Some(&session)).await?;
         let body = untimed(&reply.body);
         assert!(
-            body.contains(&format!(r#"<span class="course-next">{waiting}</span>"#)),
+            body.contains(&format!(
+                r#"<p class="lesson-nav lesson-next set-next">{waiting}</p>"#
+            )),
             "{body}"
         );
         // There too, the time is shown in the reader's own time.
