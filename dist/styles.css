@@ -96,7 +96,7 @@ footer {
   margin-right: 1rem;
   font-size: 0.8125rem;
   text-align: left;
-  padding-top: 1.5rem;
+  padding-top: 1rem;
   padding-bottom: 3rem;
 }
 
@@ -458,7 +458,7 @@ p.lesson-meta {
    faint underline, and after it, small and dim, the movements. As near
    under the members' links as a page's own heading. */
 p.lesson-place {
-  margin: 0.5rem 1.5rem 0;
+  margin: 0.25rem 1.5rem 0;
   padding: 0 0.25rem;
   opacity: 1;
 }
@@ -482,10 +482,19 @@ p.lesson-place {
 .lesson-place + h2,
 .lesson-place + .lesson-name,
 .lesson-place + .lesson-after {
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
-/* The names close under the line */
+/* The names close under the line, as far as the text after them, with
+   or without paragraphs between */
+.lesson-after {
+  padding-bottom: 0;
+}
+
+.lesson-after:has(+ h2, + .lesson-name) {
+  margin-bottom: 0.125rem;
+}
+
 .lesson-after + h2,
 .lesson-after + .lesson-name {
   margin-top: 0;
@@ -495,11 +504,15 @@ p.lesson-place {
    line on where it comes from, or the set's line if there is none, as
    much, and close over the names they lead to */
 .lesson-after + .lesson-intro {
-  margin-top: 0.5rem;
+  margin-top: 0;
 }
 
 .lesson-place + .lesson-intro {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.lesson-intro p:last-child {
+  padding-bottom: 0.125rem;
 }
 
 .lesson-intro + h2,
@@ -581,7 +594,7 @@ main > .visually-hidden + .lesson-next {
 .lesson-pause {
   display: flex;
   align-items: baseline;
-  margin: 0 2.25rem 1rem;
+  margin: 0 2.25rem 0.5rem;
   padding: 0.6rem 0.9rem;
   border-left: 3px solid rgb(227 230 232 / 0.6);
   border-radius: 0.375rem;
@@ -602,7 +615,7 @@ main > .visually-hidden + .lesson-next {
 }
 
 .email-form {
-  margin: 0.5rem 2.25rem 1rem;
+  margin: 0.5rem 2.25rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -611,7 +624,7 @@ main > .visually-hidden + .lesson-next {
 
 /* Development only: the buttons changing progress, under a lesson */
 .email-form.dev-tools {
-  margin-top: 2.5rem;
+  margin-top: 1.25rem;
 }
 
 .email-form label {
@@ -886,7 +899,7 @@ header.compact {
   align-items: center;
   gap: 0.75rem;
   margin-inline: 0.75rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
   padding: 1.25rem 0.25rem 0.375rem;
   /* The line under it, in the dimmed gray of the language links and the
      tagline, rising from the background on the left, under the logo, to
@@ -978,7 +991,7 @@ header.compact .logo svg {
 /* A page's own heading under the links, as close to them as the text on
    the pages without one */
 .masthead:has(.member-nav:not(.front-account)) + main > h2:first-child {
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 /* On the front page, the account's links on the right, as on members'
@@ -1042,7 +1055,7 @@ header.compact .logo svg {
 /* A lesson's name under its title: in pinyin, then in Chinese characters,
    each on a line of its own, a little smaller than the title */
 .lesson-name {
-  margin: 1rem 1.5rem 0.25rem;
+  margin: 0.75rem 1.5rem 0.25rem;
   padding: 0.25rem;
 }
 
