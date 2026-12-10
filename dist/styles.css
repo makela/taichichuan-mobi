@@ -61,12 +61,15 @@
   padding: 0;
 }
 
+/* On a page shorter than the screen, the header, the text and the footer
+   together in the middle of it, the room left over above and below */
 body {
   max-width: 42rem;
   min-height: 100vh;
   margin: auto;
   display: flex;
   flex-direction: column;
+  justify-content: center;
 }
 
 nav, footer {
@@ -95,7 +98,6 @@ footer {
   text-align: left;
   padding-top: 1.5rem;
   padding-bottom: 3rem;
-  margin-top: auto;
 }
 
 footer p {
@@ -148,16 +150,15 @@ main a:hover {
   animation: spin 90s linear infinite;
 }
 
-/* The introduction fills the page down to the footer, so its photo is at
-   the bottom right, just above the quote, lined up with it on the right */
+/* The introduction's photo at the bottom right, just above the quote,
+   lined up with it on the right */
 main:has(> .profile) {
-  flex: 1;
   display: flex;
   flex-direction: column;
 }
 
 main > .profile {
-  margin: auto 1rem 0 auto;
+  margin: 0 1rem 0 auto;
   width: 9rem;
   height: auto;
   border-radius: 50%;
@@ -166,12 +167,6 @@ main > .profile {
 /* Some room above the photo, where the text reaches down to it */
 main > p:has(+ .profile) {
   padding-bottom: 1.5rem;
-}
-
-/* As far below the line, or the links, as a paragraph is below the one
-   before it */
-main:has(> .profile) > p:first-child {
-  margin-top: 1rem;
 }
 
 /* For screen readers only, such as a heading that the big link to the page
