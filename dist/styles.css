@@ -1010,12 +1010,17 @@ header.compact .logo svg {
   opacity: 0.8;
 }
 
-/* The page or section being read, in the text's color and as big as the
-   page's heading */
+/* The section being read, in the text's color */
 .member-nav [aria-current] {
+  color: var(--font-color);
+}
+
+/* The page being read, as big as a page's heading: it is the page's
+   heading. On a page inside the section, such as a course or a class, the
+   page has a heading of its own, the only big one */
+.member-nav [aria-current="page"] {
   font-family: "Electrolize", sans-serif;
   font-size: 1.25rem;
-  color: var(--font-color);
 }
 
 /* Where it is a link, up from a page in the section, a faint underline
