@@ -2931,12 +2931,6 @@ async fn set_page(
                         }
                     }
                 }
-                // Back to the forms; practices are in the navigation.
-                @if set.kind == Kind::Form {
-                    p.lesson-nav {
-                        a href=(href(courses_path(members.preview), language)) { (t.lessons_title) }
-                    }
-                }
             },
         ),
     )
@@ -6344,18 +6338,27 @@ mod tests {
         Ok(())
     }
 
-    /// A form's page links back to the courses, the list of the forms;
-    /// the practices, in the navigation, don't.
+    /// A form's page doesn't repeat the menu's link to the courses under
+    /// its list; nor do the practices, in the menu.
     #[tokio::test]
-    async fn form_pages_link_back_to_the_courses() -> TestResult {
+    async fn form_pages_leave_the_way_back_to_the_menu() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
-        for (language, link) in [("en", "Courses"), ("fi", "Kurssit")] {
+        for language in ["en", "fi"] {
             let uri = format!("/courses/slow-set?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
-            assert!(reply.body.contains(&format!(
-                r#"<p class="lesson-nav"><a href="/?lang={language}">{link}</a></p>"#
-            )));
+            assert!(
+                reply.body.contains(&format!(
+                    r#"<a href="/?lang={language}" aria-current="true">"#
+                )),
+                "{}",
+                reply.body
+            );
+            assert!(
+                !reply.body.contains(r#"<p class="lesson-nav"><a"#),
+                "{}",
+                reply.body
+            );
             let uri = format!("/practices?lang={language}");
             let reply = site.get(&uri, Some(&session)).await?;
             assert!(
