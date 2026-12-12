@@ -2059,7 +2059,6 @@ fn places_shown(t: &Translations, places: &[&PlaceVideo]) -> Markup {
                     (PreEscaped(player))
                 },
                 Shown::Reiteration { href, title, movements } => p.form-place {
-                    (t.in_the_form) " "
                     a href=(href) {
                         (movements_text(t, movements)) ": "
                         // This lesson's movement in bold, to find it among
@@ -6612,7 +6611,7 @@ mod tests {
     async fn lessons_show_their_video_and_link_to_later_places() -> TestResult {
         let (site, session) = places_site().await?;
         let first = r#"src="/courses/form/a/videos/video.mp4?lang=en""#;
-        let third = r#"<p class="form-place">In the form: <a href="/courses/form/r?lang=en">Movement 3: Reiteration</a></p>"#;
+        let third = r#"<p class="form-place"><a href="/courses/form/r?lang=en">Movement 3: Reiteration</a></p>"#;
 
         // At first, only the first place
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
@@ -6646,7 +6645,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains(r#"Sarjassa: <a href="/courses/form/r?lang=fi">Liike 3: Toisto</a>"#),
+                .contains(r#"<a href="/courses/form/r?lang=fi">Liike 3: Toisto</a>"#),
             "{}",
             reply.body
         );
@@ -6660,7 +6659,7 @@ mod tests {
         }
         let reply = site.get("/courses/form/a?lang=en", Some(&session)).await?;
         let body = &reply.body;
-        let fifth = r#"In the form: <a href="/courses/form/s?lang=en">Movements 3–5: <strong>A</strong>, C, <strong>A</strong></a>"#;
+        let fifth = r#"<a href="/courses/form/s?lang=en">Movements 3–5: <strong>A</strong>, C, <strong>A</strong></a>"#;
         let from_b = body.find("From B.").ok_or("no section on B")?;
         let from_c = body.find("From C.").ok_or("no section on C")?;
         let third_at = body.find(third).ok_or("movement 3 not shown")?;

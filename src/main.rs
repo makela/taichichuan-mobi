@@ -563,9 +563,6 @@ struct Translations {
     /// In place of a video for visitors not logged in, see
     /// `lessons::video_placeholder`
     video_placeholder: &'static str,
-    /// The toggle for the videos of a movement's earlier places in the form
-    /// Before a link to a reiteration where a movement comes again
-    in_the_form: &'static str,
     lesson_count: &'static str,
     practice_count: &'static str,
     courses_title: &'static str,
@@ -711,7 +708,6 @@ impl Translations {
                 server_error: "Please try again in a while.",
                 video_unsupported: "Your browser can't play this video.",
                 video_placeholder: "{login} or {register} to watch the video.",
-                in_the_form: "In the form:",
                 lesson_count: "{count} classes",
                 practice_count: "{count} practices",
                 courses_title: "Courses",
@@ -849,7 +845,6 @@ impl Translations {
                 server_error: "Yritä hetken päästä uudelleen.",
                 video_unsupported: "Selaimesi ei pysty toistamaan tätä videota.",
                 video_placeholder: "{login} tai {register} katsoaksesi videon.",
-                in_the_form: "Sarjassa:",
                 lesson_count: "{count} oppituntia",
                 practice_count: "{count} harjoitusta",
                 courses_title: "Kurssit",
