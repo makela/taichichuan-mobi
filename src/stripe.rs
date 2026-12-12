@@ -554,6 +554,11 @@ impl Stripe {
 /// An HTTPS client with Mozilla's root certificates built in, so that neither
 /// the hardened service nor the build sandbox needs the system's, and with
 /// ring for cryptography, as lettre uses, rather than building aws-lc.
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecated ring's provider for lacking post-quantum \
+              key exchange; it still works, and X25519 is fine for the Stripe API"
+)]
 fn http_client() -> Result<reqwest::Client, String> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

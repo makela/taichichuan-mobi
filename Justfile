@@ -9,3 +9,7 @@ watch:
 
 release:
     cargo build --release
+
+# Check Cargo.lock against the RustSec advisory database
+audit:
+    cargo audit

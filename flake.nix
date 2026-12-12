@@ -34,6 +34,7 @@
           buildInputs = [
             (rustOf pkgs)
             just
+            cargo-audit
             watchexec
             exiftool # for the pre-commit hook's photo location check
             stripe-cli # `stripe listen` forwards test payments' webhooks to the dev server
