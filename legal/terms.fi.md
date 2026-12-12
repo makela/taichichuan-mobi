@@ -1,4 +1,4 @@
-Päivitetty 7.12.2026
+Päivitetty 12.12.2026
 
 Nämä ehdot koskevat Taiji-Timon (Y-tunnus 2212553-3) taijin verkko-oppitunteja
 taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
@@ -67,4 +67,6 @@ oikeuksiasi kuluttajana.
 
 ## Yhteystiedot
 
+Taiji-Timo\
+Jyrkänkatu 3, 15500 Lahti\
 timo@taichichuan.mobi

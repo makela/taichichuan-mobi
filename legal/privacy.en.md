@@ -1,11 +1,12 @@
-Updated 9 December 2026
+Updated 12 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
 
 ## Controller
 
-Taiji-Timo, business ID 2212553-3, Finland\
+Taiji-Timo, business ID 2212553-3\
+Jyrkänkatu 3, 15500 Lahti, Finland\
 Email: timo@taichichuan.mobi
 
 ## What data, and why

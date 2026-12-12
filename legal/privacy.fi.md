@@ -1,4 +1,4 @@
-Päivitetty 9.12.2026
+Päivitetty 12.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -6,6 +6,7 @@ mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
 ## Rekisterinpitäjä
 
 Taiji-Timo, Y-tunnus 2212553-3\
+Jyrkänkatu 3, 15500 Lahti\
 Sähköposti: timo@taichichuan.mobi
 
 ## Mitä tietoja ja miksi
