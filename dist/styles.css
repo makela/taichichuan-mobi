@@ -539,6 +539,13 @@ main > .visually-hidden + .lesson-next {
   margin: 0 2.25rem;
 }
 
+/* Next first on a course's page, under its heading: lined up with the
+   text, as on the Courses page, and as far from the heading and the text
+   as a class's lines from theirs */
+main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
+  margin: 0.5rem 2.25rem 0;
+}
+
 
 /* "You have passed this lesson." under a passed lesson, in the color of
    the passed lessons' check marks. */
