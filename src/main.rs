@@ -244,12 +244,10 @@ fn app(static_dir: &Path, dev: bool, site_url: &str, members: Option<Arc<Members
 
     let front = Front {
         site_url: site_url.trim_end_matches('/').into(),
-        members: members.clone(),
     };
-    // The introduction is the front page until the courses are launched;
-    // then they are, and it moves to /about, see `members::courses_path`.
-    let launched = members.as_ref().is_some_and(|members| !members.preview());
-    let app = if launched {
+    // With the courses, they are the front page and the introduction is
+    // at /about, see `members::router`; without, the introduction is.
+    let app = if members.is_some() {
         Router::new()
     } else {
         Router::new().route("/", get(index))
@@ -510,7 +508,6 @@ struct Translations {
     new_link: &'static str,
     account_title: &'static str,
     logged_in_as: &'static str,
-    preview_note: &'static str,
     logout: &'static str,
     data_title: &'static str,
     data_info: &'static str,
@@ -670,7 +667,6 @@ impl Translations {
                 new_link: "Ask for a new link",
                 account_title: "Account",
                 logged_in_as: "Logged in as",
-                preview_note: "The classes aren't open to all yet.",
                 logout: "Log out",
                 data_title: "Your data",
                 data_info: "You can download everything stored about you here as a machine-readable file (JSON): your account, courses, progress and logins. Payment records are kept by Stripe.",
@@ -807,7 +803,6 @@ impl Translations {
                 new_link: "Pyydä uusi linkki",
                 account_title: "Tili",
                 logged_in_as: "Kirjautuneena",
-                preview_note: "Oppitunnit eivät ole vielä avoinna kaikille.",
                 logout: "Kirjaudu ulos",
                 data_title: "Tietosi",
                 data_info: "Voit ladata kaikki sinusta täällä tallennetut tiedot koneluettavana tiedostona (JSON): tilisi, kurssisi, edistymisesi ja kirjautumisesi. Maksutiedot säilyttää Stripe.",
@@ -1037,12 +1032,10 @@ fn layout(
     }
 }
 
-/// What the front page needs: the site's address, and the members' site,
-/// if any, for its course.
+/// What the front page needs: the site's address.
 #[derive(Clone)]
 struct Front {
     site_url: Arc<str>,
-    members: Option<Arc<Members>>,
 }
 
 /// The front page's section on who teaches: the photo, the blog and the
@@ -1162,36 +1155,18 @@ pub(crate) fn intro_sections(
     }
 }
 
-/// The introduction as the front page, before the courses are launched;
-/// after it, the courses are the front page and the introduction is a
-/// members' page at /about, see `members::router`.
+/// The introduction as the front page of a site without the courses; with
+/// them, the courses are the front page and the introduction is a members'
+/// page at /about, see `members::router`.
 async fn index(
-    State(Front { site_url, members }): State<Front>,
+    State(Front { site_url }): State<Front>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
     let path = "/";
     let language = Language::from_request(&LanguageQuery::or_default(query), &headers);
     let t = Translations::for_language(language);
-    // The account's links, as on members' pages: logging in and
-    // registering, or the account for those logged in. Before the launch,
-    // only the account: developers know where to log in.
-    let logged_in = match &members {
-        Some(members) => {
-            let logged_in = members.logged_in(&headers).await;
-            (logged_in || !members.preview()).then_some(logged_in)
-        }
-        None => None,
-    };
-    let course = members
-        .as_ref()
-        .and_then(|members| members.front_course(language));
     let title = t.site_title;
-    let description = if course.is_some() {
-        t.description_courses
-    } else {
-        t.description
-    };
 
     (
         [(header::VARY, "Accept-Language")],
@@ -1201,27 +1176,13 @@ async fn index(
             path,
             title,
             (
-                &sharing_head(&site_url, language, &t, (path, title, description)),
+                &sharing_head(&site_url, language, &t, (path, title, t.description)),
                 true,
-                // The terms and the privacy notice are served with the course.
-                members.is_some(),
+                // The terms and the privacy notice are served with the courses.
+                false,
             ),
-            &html! {
-                @if let Some(logged_in) = logged_in {
-                    p.member-nav.front-account {
-                        span.member-account {
-                            @if logged_in {
-                                a href={ "/account?lang=" (language.code()) } { (t.account_title) }
-                            } @else {
-                                a href={ "/login?lang=" (language.code()) } { (t.login_title) }
-                                " · "
-                                a href={ "/register?lang=" (language.code()) } { (t.register_title) }
-                            }
-                        }
-                    }
-                }
-            },
-            &intro_sections(&t, language, course.is_some()),
+            &html! {},
+            &intro_sections(&t, language, false),
         ),
     )
         .into_response()

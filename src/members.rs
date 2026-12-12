@@ -7,7 +7,7 @@
 use axum::{
     Form, Router,
     extract::{MatchedPath, Path as UrlPath, Query, Request, State, rejection::QueryRejection},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -52,9 +52,6 @@ pub struct Members {
     /// Addresses whose accounts have the development tools, as in
     /// development mode, without its other changes.
     developers: HashSet<String>,
-    /// Before the launch: only developers may register, and the lessons
-    /// are shown only to those logged in.
-    preview: bool,
     /// Login links being emailed in the background, see `send_link`.
     sending: std::sync::atomic::AtomicUsize,
     /// Held while starting a checkout or recording a purchase, so that two
@@ -138,7 +135,6 @@ impl Members {
         if admin.is_none() {
             tracing::info!("ADMIN_EMAIL isn't set: things to do by hand are only logged");
         }
-        let preview = crate::flag_enabled(setting("PREVIEW").as_deref());
         let developers = addresses_from("DEVELOPERS_FILE", setting("DEVELOPERS_FILE"))?;
         if !developers.is_empty() {
             tracing::info!(developers = developers.len(), "Developers read");
@@ -150,7 +146,6 @@ impl Members {
             stripe,
             admin,
             developers,
-            preview,
             course,
             accounts: Accounts::new(pool),
             mailer,
@@ -246,17 +241,11 @@ fn load_course(content_dir: &Path) -> Result<Course, String> {
 }
 
 pub fn router(members: Arc<Members>) -> Router {
-    // After the launch the courses are the front page, and their old
-    // address leads there; before it, they are at /courses, the front page
-    // being the introduction, see `Members::courses_path`.
-    let courses = if members.preview {
-        Router::new().route("/courses", get(course_page))
-    } else {
-        Router::new()
-            .route("/", get(course_page))
-            .route("/courses", get(old_courses_url))
-            .route("/about", get(about_page))
-    };
+    // The courses are the front page, and their old address leads there.
+    let courses = Router::new()
+        .route("/", get(course_page))
+        .route("/courses", get(old_courses_url))
+        .route("/about", get(about_page));
     let router = courses
         .route("/login", get(login_page).post(login))
         .route("/register", get(register_page).post(register))
@@ -266,10 +255,6 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
         .route("/courses/videos/{file}", get(course_video))
-        // The courses were at /lessons until 2026-12-07: links sent before
-        // that, such as in emails, still lead to them.
-        .route("/lessons", get(old_lessons_url))
-        .route("/lessons/{*rest}", get(old_lessons_url))
         .route("/stripe/webhook", post(stripe_webhook))
         .route("/terms", get(terms_page))
         .route("/privacy", get(privacy_page));
@@ -300,9 +285,8 @@ pub fn router(members: Arc<Members>) -> Router {
     router.merge(sets).with_state(members)
 }
 
-/// Lets a set's pages through only at the set's own path: practices asked
-/// for under /courses are sent to the top level, where they are now, and
-/// anything else in the wrong place isn't found.
+/// Lets a set's pages through only at the set's own path: anything in the
+/// wrong place isn't found.
 async fn set_place(
     State(members): State<Arc<Members>>,
     matched: MatchedPath,
@@ -321,27 +305,8 @@ async fn set_place(
         }
         _ => {}
     }
-    if under_courses && request.method() == Method::GET {
-        let rest = request
-            .uri()
-            .path_and_query()
-            .map_or("", |path| path.as_str())
-            .strip_prefix("/courses")
-            .unwrap_or_default();
-        return Redirect::permanent(rest).into_response();
-    }
     let query = Query::try_from_uri(request.uri());
     handler_404(query, request.headers().clone()).await
-}
-
-/// Sends an old /lessons URL to the same page under /courses, query and all.
-async fn old_lessons_url(uri: Uri) -> Response {
-    let rest = uri
-        .path_and_query()
-        .map_or("", |path| path.as_str())
-        .strip_prefix("/lessons")
-        .unwrap_or_default();
-    Redirect::permanent(&format!("/courses{rest}")).into_response()
 }
 
 /// A failure, such as of the database, shown as a server error.
@@ -404,30 +369,9 @@ struct Visit {
     user: Option<User>,
     /// The secret in the session cookie, if one was sent.
     session: Option<String>,
-    /// Before the launch, see `Members::preview`.
-    preview: bool,
     /// The sets of practices, as links after the courses in the
     /// navigation: their address and title.
     practices: Vec<(String, String)>,
-}
-
-impl Visit {
-    /// Whether the navigation links the courses and the practices: for
-    /// visitors too, so they can see what there is, except before the
-    /// launch, when only those logged in see the classes.
-    fn shows_sections(&self) -> bool {
-        self.user.is_some() || !self.preview
-    }
-
-    /// The courses' page, see `Members::courses_path`.
-    fn courses_path(&self) -> &'static str {
-        courses_path(self.preview)
-    }
-}
-
-/// The courses' page: the front page after the launch, /courses before it.
-fn courses_path(preview: bool) -> &'static str {
-    if preview { "/courses" } else { "/" }
 }
 
 /// After the launch, the introduction that was the front page: what's on
@@ -503,7 +447,6 @@ impl Members {
             t: Translations::for_language(language),
             user,
             session,
-            preview: self.preview,
             practices: self
                 .course
                 .sets()
@@ -605,17 +548,11 @@ fn page_with_head(
             // The sections on the left, the account's links on the right.
             p.member-nav {
                 span.member-sections {
-                    @if visit.shows_sections() {
-                        (nav_link(path, &href(visit.courses_path(), language), t.lessons_title))
-                        @for (practices, title) in &visit.practices {
-                            " · " (nav_link(path, practices, title))
-                        }
-                        // After the launch the introduction has a page of
-                        // its own; before it, it is the front page.
-                        @if !visit.preview {
-                            " · " (nav_link(path, &href("/about", language), t.about_title))
-                        }
+                    (nav_link(path, &href("/", language), t.lessons_title))
+                    @for (practices, title) in &visit.practices {
+                        " · " (nav_link(path, practices, title))
                     }
+                    " · " (nav_link(path, &href("/about", language), t.about_title))
                 }
                 " "
                 span.member-account {
@@ -692,9 +629,6 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
             // The link to the page above says the same, big.
             h2.visually-hidden { (title) }
             p { (intro) }
-            @if visit.preview && kind == LinkKind::Register {
-                p { (t.preview_note) }
-            }
             @if let Some(error) = error {
                 p.error role="alert" { (error) }
             }
@@ -728,7 +662,7 @@ async fn show_email_page(
 ) -> Page {
     let visit = members.visit(query, headers).await?;
     if visit.user.is_some() {
-        return Ok(redirect(visit.courses_path(), visit.language));
+        return Ok(redirect("/", visit.language));
     }
     Ok((page_headers(), email_page(&visit, kind, "", None)).into_response())
 }
@@ -789,18 +723,10 @@ async fn send_link(
         )
             .into_response());
     };
-    // Before the launch, others are answered the same, but get no email,
-    // so the answer tells nobody who is a developer.
-    let invited = !members.preview || kind == LinkKind::Login || members.is_developer(&email);
-    let token = if invited {
-        members
-            .accounts
-            .new_link(&email, language, kind, Utc::now())
-            .await?
-    } else {
-        tracing::info!("A registration before the launch, not by a developer");
-        None
-    };
+    let token = members
+        .accounts
+        .new_link(&email, language, kind, Utc::now())
+        .await?;
     if let Some(token) = token {
         let link = format!(
             "{}/login/confirm?token={token}&lang={}",
@@ -942,7 +868,7 @@ async fn confirm(
     tracing::info!(user = user.id, "Logged in");
     Ok((
         [(header::SET_COOKIE, members.session_cookie(&token))],
-        redirect(courses_path(members.preview), visit.language),
+        redirect("/", visit.language),
     )
         .into_response())
 }
@@ -1008,7 +934,7 @@ async fn account_page(
                 }
                 h2 #courses { (t.courses_title) }
                 @if purchases.is_empty() {
-                    p { (linked_markup(t.no_courses, &[("courses", &href(visit.courses_path(), language), t.courses_link)])) }
+                    p { (linked_markup(t.no_courses, &[("courses", &href("/", language), t.courses_link)])) }
                 } @else {
                     ul.courses {
                         @for purchase in &purchases {
@@ -1645,12 +1571,12 @@ impl Members {
             page_headers(),
             page(
                 visit,
-                visit.courses_path(),
+                "/",
                 t.courses_title,
                 &html! {
                     h2 { (t.courses_title) }
                     p.error role="alert" { (t.payment_unavailable) }
-                    p.lesson-nav { a href=(href(visit.courses_path(), visit.language)) { (t.lessons_title) } }
+                    p.lesson-nav { a href=(href("/", visit.language)) { (t.lessons_title) } }
                 },
             ),
         )
@@ -1712,36 +1638,14 @@ impl Members {
         Some(prices.of(&set.slug)?.text(language))
     }
 
-    /// The course the front page offers, once all can register (not in
-    /// preview): the first form's title.
+    /// The course the introduction offers: the first form's title.
     pub fn front_course(&self, language: Language) -> Option<String> {
-        if self.preview {
-            return None;
-        }
         let set = self
             .course
             .sets()
             .iter()
             .find(|set| set.kind == Kind::Form)?;
         Some(set.title(language).to_string())
-    }
-
-    /// Before the launch: only developers may register, see `preview`.
-    pub fn preview(&self) -> bool {
-        self.preview
-    }
-
-    /// Whether the request comes from someone logged in, for the front
-    /// page's link to logging in or to the account. A failure to look the
-    /// session up counts as logged out: the link still leads on.
-    pub async fn logged_in(&self, headers: &HeaderMap) -> bool {
-        match session_token(headers) {
-            Some(token) => matches!(
-                self.accounts.session_user(&token, Utc::now()).await,
-                Ok(Some(_))
-            ),
-            None => false,
-        }
     }
 }
 
@@ -2730,9 +2634,6 @@ async fn course_page(
     headers: HeaderMap,
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
-    if visit.preview && visit.user.is_none() {
-        return Ok(redirect("/login", visit.language));
-    }
     let progress = members.progress(&visit).await?;
     let (language, t) = (visit.language, &visit.t);
     let status = |position: usize, set: &Set| -> Markup {
@@ -2768,18 +2669,14 @@ async fn course_page(
     };
     // As the front page: the site's title, and what search engines and
     // link previews show of it.
-    let path = visit.courses_path();
-    let (title, head) = if path == "/" {
-        let head = crate::sharing_head(
-            &members.site_url,
-            language,
-            t,
-            (path, t.site_title, t.description_courses),
-        );
-        (t.site_title, head)
-    } else {
-        (t.lessons_title, html! {})
-    };
+    let path = "/";
+    let title = t.site_title;
+    let head = crate::sharing_head(
+        &members.site_url,
+        language,
+        t,
+        (path, title, t.description_courses),
+    );
     Ok((
         page_headers(),
         page_with_head(
@@ -2787,8 +2684,8 @@ async fn course_page(
             (path, title),
             &head,
             &html! {
-                // Logged in, the link to the page above says the same, big.
-                h2 class=[visit.shows_sections().then_some("visually-hidden")] { (t.lessons_title) }
+                // The link to the page above says the same, big.
+                h2.visually-hidden { (t.lessons_title) }
                 // The class to take next first, in each course begun; with
                 // more than one, after the course's name.
                 @let nexts: Vec<_> = members.course.sets().iter().enumerate()
@@ -2843,9 +2740,6 @@ async fn set_page(
 ) -> Page {
     let visit = members.visit(query, &headers).await?;
     let language = visit.language;
-    if visit.preview && visit.user.is_none() {
-        return Ok(redirect("/login", language));
-    }
     let Some((position, set)) = members.course.find_set(&set_slug) else {
         return Ok(not_found(language));
     };
@@ -2902,7 +2796,7 @@ async fn set_page(
             &html! {
                 // A set of practices has its link above, the same, big; a
                 // form is under Courses.
-                h2 class=[(visit.shows_sections() && set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
+                h2 class=[(set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
                 @if let Some(next) = members.next_up(position, progress.as_ref()) {
                     p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
@@ -3190,16 +3084,10 @@ const QUIZ_WRONG: &str = "wrong";
 const QUIZ_RIGHT: &str = "right";
 
 /// The line above a lesson's name: its set, its movements and whether it is
-/// free. A practice's set is linked big in the navigation just above when
-/// it `shows_sections`, so the line leaves it out, and is left out if empty.
-fn lesson_page_meta(
-    t: &Translations,
-    set: &Set,
-    lesson: &Lesson,
-    shows_sections: bool,
-    language: Language,
-) -> Markup {
-    let set_link = set.kind == Kind::Form || !shows_sections;
+/// free. A practice's set is linked big in the navigation just above, so
+/// the line leaves it out, and is left out if empty.
+fn lesson_page_meta(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -> Markup {
+    let set_link = set.kind == Kind::Form;
     html! {
         @if set_link || lesson.free {
             // The set's name like a heading, a step below the lesson's
@@ -3264,7 +3152,7 @@ async fn lesson_page(
         .then(|| members.resume_lesson(id.set, progress.as_ref()))
         .flatten();
     let content = html! {
-        (lesson_page_meta(t, set, lesson, visit.shows_sections(), language))
+        (lesson_page_meta(t, set, lesson, language))
         (members.above_names(t, id, lesson, access, progress.as_ref(), language))
         (lesson_heading(set, lesson, language))
         @if access.is_open() {
@@ -4121,7 +4009,6 @@ mod tests {
             dev,
             stripe,
             developers: HashSet::new(),
-            preview: false,
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: tokio::sync::Mutex::new(()),
             admin: Some("admin@example.test".parse()?),
@@ -4262,21 +4149,17 @@ mod tests {
                 .post("/login/confirm?lang=en", None, &format!("token={token}"))
                 .await?;
             assert_eq!(reply.status, StatusCode::SEE_OTHER);
-            assert_eq!(
-                reply.location(),
-                href(courses_path(self.members.preview), Language::En)
-            );
+            assert_eq!(reply.location(), href("/", Language::En));
             Ok(reply.session().ok_or("no session cookie")?)
         }
     }
 
-    /// A site before the launch, with ann@example.fi as the only developer.
-    async fn preview_site() -> Result<Site, Box<dyn std::error::Error>> {
+    /// A site with ann@example.fi as the only developer.
+    async fn developer_site() -> Result<Site, Box<dyn std::error::Error>> {
         let outbox = AsyncStubTransport::new_ok();
         let mut members =
             Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
         members.developers = read_addresses("# Helping\n\nAnn@Example.fi\n")?;
-        members.preview = true;
         let members = Arc::new(members);
         let app = crate::app(
             Path::new("dist"),
@@ -4304,54 +4187,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn before_the_launch_only_developers_register_and_see_the_lessons() -> TestResult {
-        let site = preview_site().await?;
-        // The front page doesn't offer the courses yet, nor logging in
-        // or registering.
-        let reply = site.get("/?lang=en", None).await?;
-        assert!(!reply.body.contains("as courses"), "{}", reply.body);
-        assert!(reply.body.contains("I offer private online classes"));
-        assert!(!reply.body.contains("front-account"), "{}", reply.body);
-        assert!(!reply.body.contains("/login?"), "{}", reply.body);
-
-        // Visitors see nothing of the course. Logging in still points to
-        // registering, as developers come to log in before they have an
-        // account.
-        for uri in ["/courses?lang=en", "/courses/slow-set?lang=en"] {
-            let reply = site.get(uri, None).await?;
-            assert_eq!(reply.location(), "/login?lang=en", "{uri}");
-        }
-        let reply = site.get("/login?lang=en", None).await?;
-        assert!(
-            reply
-                .body
-                .contains(r#"No account yet? <a href="/register?lang=en">"#)
-        );
-        // Nor are they in the navigation.
-        assert!(
-            reply
-                .body
-                .contains(r#"<span class="member-sections"></span>"#)
-        );
-        let reply = site.get("/register?lang=en", None).await?;
-        assert!(reply.body.contains("The classes aren't open to all yet."));
-
-        // Others are told the same as developers, but get no email.
-        let reply = site
-            .post(
-                "/register?lang=en",
-                None,
-                "email=bob%40example.fi&terms=yes",
-            )
-            .await?;
-        assert_eq!(reply.status, StatusCode::OK);
-        assert!(
-            reply
-                .body
-                .contains("A link to finish registering is on its way")
-        );
-        assert_eq!(site.sent_tokens().await.len(), 0);
-
+    async fn a_developer_owns_every_course_unbought() -> TestResult {
+        let site = developer_site().await?;
         // A developer registers, and has bought no course but owns them all.
         site.register("ann@example.fi").await?;
         let user = site
@@ -4436,25 +4273,6 @@ mod tests {
         Ok(())
     }
 
-    /// A member can download everything stored about them, and only they
-    #[tokio::test]
-    async fn old_lessons_urls_lead_to_the_courses() -> TestResult {
-        let site = site(false).await?;
-        for (old, new) in [
-            ("/lessons", "/courses"),
-            ("/lessons?lang=fi", "/courses?lang=fi"),
-            (
-                "/lessons/slow-set/opening?lang=en",
-                "/courses/slow-set/opening?lang=en",
-            ),
-        ] {
-            let reply = site.get(old, None).await?;
-            assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{old}");
-            assert_eq!(reply.location(), new, "{old}");
-        }
-        Ok(())
-    }
-
     #[tokio::test]
     async fn practices_are_at_the_top_and_forms_under_courses() -> TestResult {
         let site = site(false).await?;
@@ -4466,20 +4284,11 @@ mod tests {
                 .body
                 .contains(r#"<a href="/practices/standing?lang=en">"#)
         );
-        // Their old addresses lead to them, the forms' don't move.
-        for (old, new) in [
-            ("/courses/practices?lang=fi", "/practices?lang=fi"),
-            (
-                "/courses/practices/standing?lang=en",
-                "/practices/standing?lang=en",
-            ),
-            ("/lessons/practices", "/courses/practices"),
-        ] {
-            let reply = site.get(old, Some(&session)).await?;
-            assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{old}");
-            assert_eq!(reply.location(), new, "{old}");
-        }
+        // Each set only at its own place.
         for uri in [
+            "/courses/practices?lang=fi",
+            "/courses/practices/standing?lang=en",
+            "/lessons/practices",
             "/slow-set?lang=en",
             "/slow-set/preparation?lang=en",
             "/nothing",
@@ -4504,6 +4313,7 @@ mod tests {
         Ok(())
     }
 
+    /// A member can download everything stored about them, and only they
     #[tokio::test]
     async fn downloads_a_members_own_data() -> TestResult {
         let site = site(false).await?;

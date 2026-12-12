@@ -113,10 +113,7 @@ records the questions when it starts; the first time, none are new.
 Developers, listed by email address in the file `DEVELOPERS_FILE`, have the
 development tools without development mode: owning every course, starting
 a form at any lesson, passing quizzes by a button, and waiting out pauses. The tools change only their own account. In development mode (`DEV`)
-everyone logged in has them. Before the launch, `PREVIEW` lets only developers
-register: others are answered as usual but get no email, the register page
-says the lessons aren't open to all yet, and the lessons are shown only to
-those logged in.
+everyone logged in has them.
 
 Each form is a course, bought once for good at its own one-time price: the
 course's classes open in order. The first (free) classes and the practices are

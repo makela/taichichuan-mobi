@@ -1004,15 +1004,8 @@ header.compact .logo svg {
 
 /* A page's own heading under the links, as close to them as the text on
    the pages without one */
-.masthead:has(.member-nav:not(.front-account)) + main > h2:first-child {
+.masthead:has(.member-nav) + main > h2:first-child {
   margin-top: 0.25rem;
-}
-
-/* On the front page, the account's links on the right, as on members'
-   pages under the logo */
-.masthead .front-account {
-  margin: 0 0.25rem 0 auto;
-  white-space: nowrap;
 }
 
 /* The account's links on the right, also when they wrap to a line of

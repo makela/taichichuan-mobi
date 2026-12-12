@@ -19,10 +19,8 @@
 #         # Each form's course, by its slug in the content's course.toml.
 #         coursePrices = { slow-set = "price_..."; };
 #       };
-#       # Those with the development tools; with preview, only they can
-#       # register, before the launch.
+#       # Those with the development tools.
 #       developersFile = "/var/lib/secrets/taichichuan-mobi/developers";
-#       preview = true;
 #       # Notes about things to do by hand, e.g. in Stripe's dashboard.
 #       adminEmail = "timo@taichichuan.mobi";
 #     };
@@ -193,21 +191,6 @@ let
           '';
         };
 
-        # Removed, kept hidden so an older configuration is told what to
-        # change rather than that the option doesn't exist.
-        guestsFile = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          visible = false;
-          description = "Removed: guests are gone, see developersFile.";
-        };
-        skipPausesFile = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          visible = false;
-          description = "Removed: developers skip pauses with the development tools.";
-        };
-
         developersFile = lib.mkOption {
           type = absoluteFile;
           default = null;
@@ -216,18 +199,8 @@ let
             File with the email addresses of those helping to develop the
             school, one per line (# starts a comment). Their accounts have
             the development tools: owning every course, starting a form at
-            any lesson, passing quizzes by a button, waiting out pauses. Only their own progress changes. With
-            preview, only they can register. Read when the service starts:
-            restart it after a change.
-          '';
-        };
-
-        preview = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-          description = ''
-            Before the launch: only the developers in developersFile can
-            register, and the lessons are shown only to those logged in.
+            any lesson, passing quizzes by a button, waiting out pauses. Only their own progress changes. Read
+            when the service starts: restart it after a change.
           '';
         };
 
@@ -298,19 +271,6 @@ let
             };
             description = "The ID of each course's one-time price in Stripe (price_...), by the slug of its form in the content's course.toml. A form without a price isn't on sale; the practices are open to all.";
           };
-          # Kept only to tell that they are gone.
-          monthlyPrice = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            visible = false;
-            description = "Removed: the membership is gone, see coursePrices.";
-          };
-          yearlyPrice = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            visible = false;
-            description = "Removed: the membership is gone, see coursePrices.";
-          };
           automaticTax = lib.mkOption {
             type = lib.types.bool;
             default = false;
@@ -361,7 +321,6 @@ let
         ADMIN_EMAIL = instance.adminEmail;
       }
       // lib.optionalAttrs members {
-        PREVIEW = if instance.preview then "true" else "false";
       }
       // lib.optionalAttrs developers {
         DEVELOPERS_FILE = "%d/developers";
@@ -455,20 +414,8 @@ let
         message = "${option}.stripe: a secretKeyFile needs webhookSecretFile and coursePrices.";
       }
       {
-        assertion = stripe.monthlyPrice == null && stripe.yearlyPrice == null;
-        message = "${option}.stripe: monthlyPrice and yearlyPrice are gone with the membership; set coursePrices, e.g. { slow-set = \"price_...\"; }, to one-time prices in Stripe.";
-      }
-      {
-        assertion = instance.guestsFile == null && instance.skipPausesFile == null;
-        message = "${option}: guestsFile and skipPausesFile are gone; list those who may register before the launch, and have the development tools, in developersFile.";
-      }
-      {
         assertion = instance.developersFile == null || instance.contentDir != null;
         message = "${option}: developersFile is for the members' pages, which need contentDir.";
-      }
-      {
-        assertion = !instance.preview || instance.contentDir != null;
-        message = "${option}: preview is for the members' pages, which need contentDir.";
       }
       {
         assertion = stripe.secretKeyFile == null || instance.contentDir != null;
