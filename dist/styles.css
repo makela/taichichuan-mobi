@@ -61,15 +61,14 @@
   padding: 0;
 }
 
-/* On a page shorter than the screen, the header, the text and the footer
-   together in the middle of it, the room left over above and below */
+/* The menu at the top of every page, where it stays from page to page.
+   On a page shorter than the screen, the footer follows the text and the
+   room left over is below it */
 body {
   max-width: 42rem;
-  min-height: 100vh;
-  margin: auto;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
 }
 
 nav, footer {
