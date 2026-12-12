@@ -608,7 +608,7 @@ impl Translations {
                 quote_second_line: "It's good for you.",
                 quote_attribution: "Master Tung Chen Wei",
                 language_label: "Language",
-                bio: "{tai_chi} is my passion. I write a {blog} about my own experience with the art.",
+                bio: "{tai_chi} is my passion, and I write a {blog} about my own experience with the art.",
                 blog_link: "blog",
                 tai_chi: "Tai Chi",
                 teachers: "{rami} is my teacher from {association}, and my master is {master}.",
