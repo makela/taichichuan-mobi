@@ -1120,16 +1120,31 @@ header.compact .logo svg {
    page, the round as a quiz, and how it went in a box of the same blue,
    right answers in the passed lessons' green and wrong ones in the error's
    red. */
+/* Under the intro's toggle and above the list, as far from them as the
+   lines above are from each other */
 .names-link {
-  margin: 0.5rem 2.25rem 1rem;
+  margin: 0.6875rem 2.25rem 0.25rem;
 }
 
 /* A set's intro, folded once the set is started: opened by its name in
-   the text's links' color, the marker turning as it opens */
+   the text's links' color, the marker turning as it opens. As close under
+   Next as the text is on a set not started */
 .set-intro-toggle summary {
-  margin: 0.5rem 2.25rem;
+  margin: 0 2.25rem;
   color: #93c5fd;
   cursor: pointer;
+}
+
+/* Opened, its text as far under it as the lines above are from each
+   other */
+.set-intro-toggle[open] summary {
+  margin-bottom: 0.6875rem;
+}
+
+/* The list right under the toggle, before there are names to practice:
+   as far from it as the names' link would be */
+.set-intro-toggle + .lessons {
+  margin-top: 0.6875rem;
 }
 
 .set-intro-toggle summary:hover {
