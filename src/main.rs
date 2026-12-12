@@ -745,7 +745,7 @@ impl Translations {
                 quote_second_line: "Se on hyväksi sinulle.",
                 quote_attribution: "Mestari Tung Chen Wei",
                 language_label: "Kieli",
-                bio: "Intohimoni on {tai_chi}. Kirjoitan {blog} omasta kokemuksestani lajin tiimoilta.",
+                bio: "Intohimoni on {tai_chi}, ja kirjoitan {blog} omasta kokemuksestani lajin tiimoilta.",
                 blog_link: "blogia",
                 tai_chi: "taiji",
                 teachers: "{rami} on opettajani {association}:stä, ja mestarini on {master}.",
