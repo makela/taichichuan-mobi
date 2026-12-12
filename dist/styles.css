@@ -810,6 +810,13 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   margin: 0.5rem 2.25rem 0.5rem;
 }
 
+/* A video right under a lesson's names, as far from the last name as a
+   reiteration's names are from each other: their padding (0.25rem) and
+   the margin between them (0.75rem), the name's own padding above */
+.lesson-name + .lesson-text > .lesson-video:first-child {
+  margin-top: 1rem;
+}
+
 /* 16:9 from the start, like the course's videos, so the page doesn't jump
    when they load; another shape would show with black bars. */
 .lesson-video video {
