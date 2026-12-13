@@ -82,8 +82,8 @@ nav {
   padding-bottom: 1.5rem;
 }
 
-/* Who runs the site on the left (on the account page), Master Tung's
-   words on the right, under it where there isn't room for both */
+/* Who runs the site on the left on the account page, Master Tung's words
+   on the right elsewhere */
 footer {
   display: flex;
   flex-wrap: wrap;
@@ -102,6 +102,11 @@ footer {
 footer p {
   margin: 0;
   padding: 0;
+}
+
+/* Lined up with the text: the paragraphs' 2.25rem less the footer's 1rem */
+footer .site-info {
+  margin-left: 1.25rem;
 }
 
 footer .legal-links {
@@ -1066,13 +1071,9 @@ header.compact .logo svg {
 }
 
 /* On a narrow screen, the tagline on a line of its own under the name,
-   and the logo as high as that line (0.875rem at 1.2) more; the quote
-   above the footer's links; the introduction's photo smaller */
+   and the logo as high as that line (0.875rem at 1.2) more; the
+   introduction's photo smaller */
 @media (max-width: 30rem) {
-  footer .quote {
-    order: -1;
-  }
-
   /* Room enough for the words beside the photo */
   main > .profile {
     width: 6rem;

@@ -1015,9 +1015,9 @@ fn layout(
                 main {
                     (content)
                 }
-                // With `site_info` (the account page), on the left: the
-                // terms, the privacy notice and who runs the site; on the
-                // right, Master Tung's words, on every page.
+                // With `site_info` (the account page): the terms, the
+                // privacy notice and who runs the site, on the left; on
+                // other pages, Master Tung's words, on the right.
                 footer {
                     @if site_info {
                         div.site-info {
@@ -1028,8 +1028,9 @@ fn layout(
                             }
                             p.operator { "Taiji-Timo · " (t.business_id_label) " 2212553-3" }
                         }
+                    } @else {
+                        (quote(t))
                     }
-                    (quote(t))
                 }
             }
         }
@@ -1630,7 +1631,7 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("<h1"));
-        // Master Tung's words are in every page's footer.
+        // Master Tung's words are in the footer.
         assert!(body.contains(r#"<footer><figure class="quote">"#), "{body}");
         Ok(())
     }
