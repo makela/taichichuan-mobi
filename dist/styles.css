@@ -149,11 +149,11 @@ main a:hover {
   animation: spin 90s linear infinite;
 }
 
-/* The introduction's photo at the left of its paragraphs, which flow
-   around it; its left edge lined up with theirs */
+/* The introduction's photo at the right of its paragraphs, which flow
+   around it; its right edge lined up with theirs */
 main > .profile {
-  float: left;
-  margin: 0.25rem 1rem 0.5rem 2.25rem;
+  float: right;
+  margin: 0.25rem 2.25rem 0.5rem 1rem;
   width: 9rem;
   height: auto;
   border-radius: 50%;

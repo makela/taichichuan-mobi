@@ -1067,7 +1067,7 @@ fn who_am_i(t: &Translations) -> Markup {
     }
 }
 
-/// The teacher's photo, floated at the left of the introduction's
+/// The teacher's photo, floated at the right of the introduction's
 /// paragraphs.
 /// Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
 fn profile(t: &Translations) -> Markup {
