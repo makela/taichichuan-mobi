@@ -960,7 +960,7 @@ fn layout(
     t: &Translations,
     path: &str,
     page_title: &str,
-    (head, front_page, legal): (&Markup, bool, bool),
+    (head, front_page, site_info): (&Markup, bool, bool),
     under_line: &Markup,
     content: &Markup,
 ) -> Markup {
@@ -1015,19 +1015,19 @@ fn layout(
                 main {
                     (content)
                 }
-                // On the left: the terms and the privacy notice, where the
-                // site has them (they come with the course), and who runs
-                // it; on the right, Master Tung's words.
+                // With `site_info` (the account page), on the left: the
+                // terms, the privacy notice and who runs the site; on the
+                // right, Master Tung's words, on every page.
                 footer {
-                    div.site-info {
-                        @if legal {
+                    @if site_info {
+                        div.site-info {
                             p.legal-links {
                                 a href={ "/terms?lang=" (language.code()) } { (t.terms_title) }
                                 " · "
                                 a href={ "/privacy?lang=" (language.code()) } { (t.privacy_title) }
                             }
+                            p.operator { "Taiji-Timo · " (t.business_id_label) " 2212553-3" }
                         }
-                        p.operator { "Taiji-Timo · " (t.business_id_label) " 2212553-3" }
                     }
                     (quote(t))
                 }
@@ -1487,9 +1487,7 @@ mod tests {
         );
         assert!(body.contains(r#"<html lang="en">"#));
         assert!(body.contains("<title>Online Tai Chi Teaching ☯ taichichuan.mobi</title>"));
-        assert!(body.contains(
-            r#"<footer><div class="site-info"><p class="operator">Taiji-Timo · Business ID 2212553-3</p></div><figure class="quote">"#
-        ));
+        assert!(body.contains(r#"<footer><figure class="quote">"#));
         assert!(
             !body.contains("role='banner'"),
             "<header> is already the banner landmark"
@@ -1516,9 +1514,7 @@ mod tests {
                 "{uri} {accept:?}"
             );
             assert!(
-                body.contains(
-                    r#"<footer><div class="site-info"><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></div><figure class="quote">"#
-                ),
+                body.contains(r#"<footer><figure class="quote">"#),
                 "{uri} {accept:?}"
             );
             assert!(
@@ -1634,7 +1630,7 @@ mod tests {
         );
         assert!(!body.contains("<h1"));
         // Master Tung's words are in every page's footer.
-        assert!(body.contains(r#"</div><figure class="quote">"#), "{body}");
+        assert!(body.contains(r#"<footer><figure class="quote">"#), "{body}");
         Ok(())
     }
 

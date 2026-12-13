@@ -82,8 +82,8 @@ nav {
   padding-bottom: 1.5rem;
 }
 
-/* Who runs the site on the left, Master Tung's words on the right,
-   under it where there isn't room for both */
+/* Who runs the site on the left (on the account page), Master Tung's
+   words on the right, under it where there isn't room for both */
 footer {
   display: flex;
   flex-wrap: wrap;
