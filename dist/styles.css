@@ -546,17 +546,39 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   margin: 0.5rem 2.25rem 0;
 }
 
+/* Next, then "Or go on to": a pair, as close as a paragraph's lines */
+.lesson-nav.lesson-next:has(+ .lesson-nav.lesson-next) {
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.lesson-nav.lesson-next + .lesson-nav.lesson-next {
+  margin-top: 0;
+}
+
 
 /* "You have passed this lesson." under a passed lesson, in the color of
    the passed lessons' check marks. */
 .lesson-passed {
   display: inline-block;
-  margin: 0.25rem 2.25rem 0.5rem;
+  margin: 0.25rem 2.25rem 0.75rem;
   padding: 0.5rem 0.9rem;
   border: 1px solid rgb(134 239 172 / 0.45);
   border-radius: 0.375rem;
   background: rgb(134 239 172 / 0.08);
   color: #86efac;
+}
+
+/* Close under the blog link, as its outcome */
+.blog-link:has(+ .lesson-passed) {
+  margin-bottom: 0;
+}
+
+/* Its margin, inline-block, adds to the next one's: the same 0.75rem
+   between it and what follows as between the other blocks around it */
+.lesson-passed + .lesson-pause,
+.lesson-passed + .lesson-nav {
+  margin-top: 0;
 }
 
 /* On a set's last lesson once the whole set is passed: the set's text for
@@ -600,7 +622,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 .lesson-pause {
   display: flex;
   align-items: baseline;
-  margin: 0 2.25rem 0.5rem;
+  margin: 0.75rem 2.25rem 0.5rem;
   padding: 0.6rem 0.9rem;
   border-left: 3px solid rgb(227 230 232 / 0.6);
   border-radius: 0.375rem;
