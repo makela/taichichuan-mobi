@@ -543,7 +543,9 @@ fn page_with_head(
         t,
         path,
         title,
-        (head, path == "/", true),
+        // The terms and the privacy notice are linked from the account
+        // page alone; registering links them too.
+        (head, path == "/", path == "/account"),
         &html! {
             // The sections on the left, the account's links on the right.
             p.member-nav {
@@ -5979,6 +5981,8 @@ mod tests {
         let session = site.register("ann@example.fi").await?;
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
         assert!(reply.body.contains(r#"Ei vielä kursseja: maksuttomat oppitunnit ovat avoinna. <a href="/?lang=fi">Katso kurssit</a>."#), "{}", reply.body);
+        // The terms and the privacy notice are in its footer.
+        assert!(reply.body.contains(r#"<footer><div class="site-info"><p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p>"#));
         let user = site
             .members
             .accounts
@@ -7230,9 +7234,9 @@ mod tests {
                 "{uri}"
             );
         }
-        // Every members' page links to both.
+        // Only the account page links to both in its footer.
         let reply = site.get("/?lang=fi", None).await?;
-        assert!(reply.body.contains(r#"<footer><div class="site-info"><p class="legal-links"><a href="/terms?lang=fi">Käyttöehdot</a> · <a href="/privacy?lang=fi">Tietosuojaseloste</a></p><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></div><figure class="quote">"#));
+        assert!(reply.body.contains(r#"<footer><div class="site-info"><p class="operator">Taiji-Timo · Y-tunnus 2212553-3</p></div><figure class="quote">"#));
         Ok(())
     }
 
