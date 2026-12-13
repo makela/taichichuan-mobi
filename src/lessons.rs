@@ -101,7 +101,13 @@
 //! passing = "practice"         # "practice" or "quiz"
 //! free = true                  # optional; free lessons come first
 //! pause = true                 # optional; the next lesson opens on a later day
+//! opens_after = "slow-set/cross-hands"  # optional; see below
 //! ```
+//!
+//! With `opens_after`, a lesson also opens as soon as that earlier lesson of
+//! the same form is passed, before the lessons between them, and without
+//! waiting out a pause: a form's ending can open where a section of it ends.
+//! That lesson's page links to it besides the next one.
 //!
 //! A pause gives members time to practice: once they pass a lesson with
 //! `pause = true` (one passed by practice, by opening it), the next one
@@ -584,8 +590,9 @@ pub struct Lesson {
     /// The lessons teaching the movements this one's start after, by their
     /// positions in the set, each with that movement's number.
     pub after: Vec<(usize, u8)>,
-    /// For a practice: the lesson to pass before it opens.
-    opens_after: Option<LessonId>,
+    /// For a practice: the lesson to pass before it opens. For a form's
+    /// lesson: an earlier lesson of the form whose passing opens it too.
+    pub opens_after: Option<LessonId>,
     /// A quiz lesson's questions.
     pub questions: Vec<Question>,
     titles: Titles,
@@ -974,11 +981,6 @@ fn check_lesson(
             ));
         }
         _ => {}
-    }
-    if lesson.opens_after.is_some() {
-        return Err(format!(
-            "lesson {key:?}: lessons of a form open in order, without opens_after"
-        ));
     }
     if lesson.free && *paid_seen {
         return Err(format!(
@@ -1400,27 +1402,41 @@ impl Course {
         Ok(course)
     }
 
-    /// Sets each practice's `opens_after` from its "set/lesson", checking
-    /// that it names a lesson of a form.
+    /// Sets each lesson's `opens_after` from its "set/lesson", checking that
+    /// it names a lesson of a form: for a practice any, for a form's lesson
+    /// an earlier one of the same form.
     fn resolve_opens_after(&mut self, opens_after: Vec<(LessonId, String)>) -> Result<(), String> {
         for (id, after) in opens_after {
             let found = after
                 .split_once('/')
                 .and_then(|(set, lesson)| self.find(set, lesson))
                 .map(|(after_id, _)| after_id);
-            let practice = self.sets[id.set].lessons[id.lesson].key.clone();
+            let key = self.sets[id.set].lessons[id.lesson].key.clone();
+            if self.sets[id.set].kind == Kind::Form {
+                match found {
+                    Some(after_id) if after_id.set == id.set && after_id.lesson < id.lesson => {
+                        self.sets[id.set].lessons[id.lesson].opens_after = Some(after_id);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "lesson {key:?} opens after {after:?}, which isn't an earlier lesson of its form (set/lesson)"
+                        ));
+                    }
+                }
+                continue;
+            }
             match found {
                 Some(after_id) if self.sets[after_id.set].kind == Kind::Form => {
                     self.sets[id.set].lessons[id.lesson].opens_after = Some(after_id);
                 }
                 Some(_) => {
                     return Err(format!(
-                        "practice {practice:?} opens after {after:?}, which is a practice and is never passed"
+                        "practice {key:?} opens after {after:?}, which is a practice and is never passed"
                     ));
                 }
                 None => {
                     return Err(format!(
-                        "practice {practice:?} opens after {after:?}, which isn't a lesson (set/lesson)"
+                        "practice {key:?} opens after {after:?}, which isn't a lesson (set/lesson)"
                     ));
                 }
             }
@@ -1560,11 +1576,17 @@ impl Course {
                     .and_then(|previous| set.lessons.get(previous));
                 let previous_done =
                     previous.is_none_or(|previous| learner.completed.contains(&previous.key));
+                // Opened early by an earlier lesson: no pause holds it back.
+                let opened_early = lesson.opens_after.is_some_and(|after| {
+                    self.lesson(after)
+                        .is_some_and(|after| learner.completed.contains(&after.key))
+                });
                 let paused = previous.is_some_and(|previous| {
                     previous.pause && learner.passed_today.contains(&previous.key)
                 });
                 match (done, previous_done, paused) {
                     (true, _, _) => Access::Done,
+                    _ if opened_early => Access::Open,
                     (false, true, false) => Access::Open,
                     (false, true, true) => Access::NeedsTomorrow,
                     (false, false, _) => Access::NeedsPrevious,
@@ -2883,6 +2905,57 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_opens_early_after_an_earlier_one() -> TestResult {
+        let lessons = form_lesson("x", "[1]", "pause = true")
+            + &form_lesson("y", "[2]", "")
+            + &form_lesson("z", "[3]", "")
+            + &form_lesson("end", "[4]", "opens_after = \"a/x\"");
+        let content = TempContent::new(
+            "opens-early",
+            &set("a", "movements = 89"),
+            &[("a", &lessons, &["x", "y", "z", "end"])],
+        )?;
+        let course = Course::load(&content.0)?;
+        let (end, lesson) = course.find("a", "end").ok_or("end")?;
+        assert_eq!(lesson.opens_after, Some(LessonId { set: 0, lesson: 0 }));
+        let (y, _) = course.find("a", "y").ok_or("y")?;
+        let courses = HashSet::from(["a".to_string()]);
+        let keys = |keys: &[&str]| -> HashSet<String> {
+            keys.iter().map(|key| (*key).to_string()).collect()
+        };
+        let access = |id, completed: &[&str], today: &[&str]| {
+            let (completed, passed_today) = (keys(completed), keys(today));
+            let learner = Learner {
+                courses: &courses,
+                completed: &completed,
+                passed_today: &passed_today,
+            };
+            course.access(id, Some(&learner))
+        };
+        assert_eq!(access(end, &[], &[]), Access::NeedsPrevious);
+        // Opened by x, past y and z, and x's pause holds back only y.
+        assert_eq!(access(end, &["a/x"], &["a/x"]), Access::Open);
+        assert_eq!(access(y, &["a/x"], &["a/x"]), Access::NeedsTomorrow);
+        assert_eq!(access(end, &["a/x", "a/end"], &[]), Access::Done);
+        // In its place it opens as usual.
+        assert_eq!(access(end, &["a/y", "a/z"], &[]), Access::Open);
+
+        // Only an earlier lesson of the same form can open it.
+        let later = form_lesson("x", "[1]", "opens_after = \"a/y\"") + &form_lesson("y", "[2]", "");
+        let content = TempContent::new(
+            "opens-later",
+            &set("a", "movements = 89"),
+            &[("a", &later, &["x", "y"])],
+        )?;
+        let error = Course::load(&content.0).err().ok_or("loaded")?;
+        assert!(
+            error.contains("isn't an earlier lesson of its form"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
     #[expect(clippy::too_many_lines, reason = "one case per mistake")]
     fn rejects_mistakes_in_the_content() -> TestResult {
         let form = set("a", "movements = 89");
@@ -3037,7 +3110,7 @@ mod tests {
                 "form-opens-after",
                 form.clone(),
                 vec![("a", form_lesson("x", "[1]", "opens_after = \"a/x\""), x)],
-                "without opens_after",
+                "isn't an earlier lesson of its form",
             ),
             (
                 "practice-passing",

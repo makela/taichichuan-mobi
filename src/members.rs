@@ -3200,6 +3200,7 @@ async fn lesson_page(
         }
         @if let Some(next) = next {
             (next_link(t, set, next, paused, language))
+            (early_links(t, set, id, language))
         }
         @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
             (dev_progress_tools(set, lesson, access, language))
@@ -3362,6 +3363,23 @@ fn previous_line(t: &Translations, set: &Set, id: LessonId, language: Language) 
             p.lesson-after {
                 "← " (t.after_lessons) ": "
                 a href=(set_href(set, Some(previous), language)) rel="prev" { (previous.title(language)) }
+            }
+        }
+    }
+}
+
+/// Under a passed lesson of a form, besides Next: "Or go on to: X →" for
+/// each later lesson it opens early (`opens_after`), as the form's ending
+/// where a section ends. Those don't wait for a pause.
+fn early_links(t: &Translations, set: &Set, id: LessonId, language: Language) -> Markup {
+    html! {
+        @for later in set.lessons.iter().skip(id.lesson + 2) {
+            @if later.opens_after == Some(id) {
+                p.lesson-nav.lesson-next {
+                    (t.opens_early) ": "
+                    a href=(set_href(set, Some(later), language)) { (later.title(language)) }
+                    " →"
+                }
             }
         }
     }
