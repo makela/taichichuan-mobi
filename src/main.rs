@@ -1067,7 +1067,8 @@ fn who_am_i(t: &Translations) -> Markup {
     }
 }
 
-/// The teacher's photo, at the bottom right of the page, above the quote.
+/// The teacher's photo, floated at the left of the introduction's
+/// paragraphs.
 /// Shown 9rem (144 CSS px) wide: 288 px for 1x and 2x screens, 432 px for 3x.
 fn profile(t: &Translations) -> Markup {
     html! {
@@ -1143,6 +1144,7 @@ pub(crate) fn intro_sections(
     // Who teaches first, then what's on offer, without headings: the page
     // is all about the one teacher.
     html! {
+        (profile(t))
         (who_am_i(t))
         // What's on offer in one paragraph: the courses, the private
         // classes and how to book one, where the courses' page links to.
@@ -1155,7 +1157,6 @@ pub(crate) fn intro_sections(
             }
             " " (linked_markup(t.booking, &booking_links))
         }
-        (profile(t))
     }
 }
 

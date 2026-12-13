@@ -149,23 +149,21 @@ main a:hover {
   animation: spin 90s linear infinite;
 }
 
-/* The introduction's photo at the bottom right, just above the quote,
-   lined up with it on the right */
-main:has(> .profile) {
-  display: flex;
-  flex-direction: column;
-}
-
+/* The introduction's photo at the left of its paragraphs, which flow
+   around it; its left edge lined up with theirs */
 main > .profile {
-  margin: 0 1rem 0 auto;
+  float: left;
+  margin: 0.25rem 1rem 0.5rem 2.25rem;
   width: 9rem;
   height: auto;
   border-radius: 50%;
 }
 
-/* Some room above the photo, where the text reaches down to it */
-main > p:has(+ .profile) {
-  padding-bottom: 1.5rem;
+/* The footer comes under the photo */
+main:has(> .profile)::after {
+  content: "";
+  display: block;
+  clear: both;
 }
 
 /* For screen readers only, such as a heading that the big link to the page
@@ -1069,10 +1067,15 @@ header.compact .logo svg {
 
 /* On a narrow screen, the tagline on a line of its own under the name,
    and the logo as high as that line (0.875rem at 1.2) more; the quote
-   above the footer's links, right under the introduction's photo */
+   above the footer's links; the introduction's photo smaller */
 @media (max-width: 30rem) {
   footer .quote {
     order: -1;
+  }
+
+  /* Room enough for the words beside the photo */
+  main > .profile {
+    width: 6rem;
   }
 
   header.compact .logo {
