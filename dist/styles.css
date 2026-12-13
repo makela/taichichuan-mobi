@@ -82,8 +82,8 @@ nav {
   padding-bottom: 1.5rem;
 }
 
-/* Who runs the site on the left on the account page, Master Tung's words
-   on the right elsewhere */
+/* Who runs the site on the account page, Master Tung's words elsewhere,
+   on the left */
 footer {
   display: flex;
   flex-wrap: wrap;
@@ -121,9 +121,12 @@ footer .operator {
   opacity: 0.55;
 }
 
+/* Where the account page has who runs the site, lined up with the text
+   as that is */
 footer .quote {
-  margin: 0 0 0 auto;
+  margin: 0 0 0 1.25rem;
   font-size: 1rem;
+  text-align: left;
 }
 
 a {
