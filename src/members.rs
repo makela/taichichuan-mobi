@@ -3651,12 +3651,12 @@ fn passed_lesson(
 ) -> Markup {
     let new = new_questions(lesson, progress);
     html! {
+        (quiz_answers(t, set, lesson, &new, language))
         p.lesson-passed #passed {
             span.lesson-status.done { (PreEscaped(ICON_DONE)) }
             @if right { (t.quiz_right) " " }
             (t.lesson_done)
         }
-        (quiz_answers(t, set, lesson, &new, language))
         @if !new.is_empty() {
             h3 #new { @if new.len() == 1 { (t.new_question) } @else { (t.new_questions) } }
             (quiz_form(t, set, lesson, &new, language, wrong.then_some(&[])))
@@ -3665,7 +3665,7 @@ fn passed_lesson(
 }
 
 /// A passed quiz's questions with their right answers, folded like a set's
-/// introduction: to go over them again. Those still to answer (`new`) are
+/// introduction, above the passed note: to go over them again. Those still to answer (`new`) are
 /// left out.
 fn quiz_answers(
     t: &Translations,

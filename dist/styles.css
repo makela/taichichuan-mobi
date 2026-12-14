@@ -587,14 +587,10 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   margin-top: 0;
 }
 
-/* A passed quiz's questions and answers, folded under the passed note
+/* A passed quiz's questions and answers, folded above the passed note
    like a set's introduction */
 .quiz-answers {
   margin: 0 0 0.75rem;
-}
-
-.lesson-passed + .quiz-answers {
-  margin-top: 0;
 }
 
 .quiz-answers summary {
@@ -626,8 +622,8 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   padding-left: 1.5rem;
 }
 
-.quiz-answers + .lesson-pause,
-.quiz-answers + .lesson-nav {
+/* The passed note right under it, as under the blog link */
+.quiz-answers + .lesson-passed {
   margin-top: 0;
 }
 
