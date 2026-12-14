@@ -475,6 +475,7 @@ struct Translations {
     names_title: &'static str,
     /// What opens a set's intro, folded once the set is started.
     set_intro_toggle: &'static str,
+    quiz_answers_toggle: &'static str,
     names_link: &'static str,
     names_intro: &'static str,
     names_too_few: &'static str,
@@ -639,6 +640,7 @@ impl Translations {
                 new_questions_from: "There are {count} new questions for you. Start from {lesson}.",
                 names_title: "Practice the names",
                 set_intro_toggle: "Introduction",
+                quiz_answers_toggle: "Questions and answers",
                 names_link: "Practice the names of the movements you've learned",
                 names_intro: "The names of the movements you've passed, in English, in Chinese characters and in pinyin.",
                 names_too_few: "Pass a few more movements first, then practice their names here.",
@@ -777,6 +779,7 @@ impl Translations {
                 new_questions_from: "Sinulle on {count} uutta kysymystä. Aloita oppitunnista {lesson}.",
                 names_title: "Harjoittele nimiä",
                 set_intro_toggle: "Johdanto",
+                quiz_answers_toggle: "Kysymykset ja vastaukset",
                 names_link: "Harjoittele oppimiesi liikkeiden nimiä",
                 names_intro: "Läpäisemiesi liikkeiden nimet suomeksi, kiinalaisin merkein ja pinyinillä.",
                 names_too_few: "Läpäise ensin vielä muutama liike, niin voit harjoitella niiden nimiä täällä.",

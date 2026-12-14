@@ -449,6 +449,31 @@ impl Set {
         places
     }
 
+    /// The right answer to `question`, as the member reads it: the right
+    /// choice or lesson, or the things in their order, or the lessons in
+    /// the order they come in the set.
+    pub fn right_answer<'a>(&'a self, question: &'a Question, language: Language) -> Vec<&'a str> {
+        let lessons = |positions: &[usize]| -> Vec<&str> {
+            let mut positions = positions.to_vec();
+            positions.sort_unstable();
+            positions
+                .iter()
+                .filter_map(|&position| self.lessons.get(position))
+                .map(|lesson| lesson.title(language))
+                .collect()
+        };
+        match &question.answer {
+            Answer::Lesson(answer) => lessons(&[*answer]),
+            Answer::Lessons { answers, .. } => lessons(answers),
+            Answer::Choices(written) => written
+                .first()
+                .map(|right| right.get(language))
+                .into_iter()
+                .collect(),
+            Answer::Order(order) => order.iter().map(|titles| titles.get(language)).collect(),
+        }
+    }
+
     /// Whether `values`, from `Choice`s, answer `question` right: one value,
     /// or for an order, one for each place, or for lessons in any order,
     /// one for each of them.

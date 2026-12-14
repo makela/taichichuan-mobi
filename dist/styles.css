@@ -587,6 +587,50 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   margin-top: 0;
 }
 
+/* A passed quiz's questions and answers, folded under the passed note
+   like a set's introduction */
+.quiz-answers {
+  margin: 0 0 0.75rem;
+}
+
+.lesson-passed + .quiz-answers {
+  margin-top: 0;
+}
+
+.quiz-answers summary {
+  margin: 0 2.25rem;
+  color: #93c5fd;
+  cursor: pointer;
+}
+
+.quiz-answers summary:hover {
+  color: #bfdbfe;
+}
+
+.quiz-answers dl {
+  margin: 0.6875rem 2.25rem 0;
+  line-height: 1.5;
+}
+
+.quiz-answers dt {
+  opacity: 0.8;
+}
+
+.quiz-answers dd {
+  margin: 0 0 0.5rem;
+  color: #86efac;
+}
+
+.quiz-answers ol {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.quiz-answers + .lesson-pause,
+.quiz-answers + .lesson-nav {
+  margin-top: 0;
+}
+
 /* On a set's last lesson once the whole set is passed: the set's text for
    it, or a congratulation, in a box edged in the passed lessons' green. */
 .set-passed {

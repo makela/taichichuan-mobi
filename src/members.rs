@@ -3656,9 +3656,45 @@ fn passed_lesson(
             @if right { (t.quiz_right) " " }
             (t.lesson_done)
         }
+        (quiz_answers(t, set, lesson, &new, language))
         @if !new.is_empty() {
             h3 #new { @if new.len() == 1 { (t.new_question) } @else { (t.new_questions) } }
             (quiz_form(t, set, lesson, &new, language, wrong.then_some(&[])))
+        }
+    }
+}
+
+/// A passed quiz's questions with their right answers, folded like a set's
+/// introduction: to go over them again. Those still to answer (`new`) are
+/// left out.
+fn quiz_answers(
+    t: &Translations,
+    set: &Set,
+    lesson: &Lesson,
+    new: &[(usize, &Question)],
+    language: Language,
+) -> Markup {
+    let answered: Vec<&Question> = lesson
+        .questions
+        .iter()
+        .filter(|question| new.iter().all(|(_, other)| other.key != question.key))
+        .collect();
+    html! {
+        @if !answered.is_empty() {
+            details.quiz-answers {
+                summary { (t.quiz_answers_toggle) }
+                dl {
+                    @for question in answered {
+                        dt { (question.text(language)) }
+                        @let answer = set.right_answer(question, language);
+                        @if question.ordered() {
+                            dd { ol { @for part in &answer { li { (part) } } } }
+                        } @else {
+                            dd { (answer.join(", ")) }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -5404,8 +5440,19 @@ mod tests {
         let reply = site.get(reply.location(), Some(&session)).await?;
         assert!(reply.body.contains(r#"<h3 id="new">New question</h3>"#));
         assert!(reply.body.contains("Not quite"));
-        assert!(!reply.body.contains("What's the name of the next movement?"));
-        assert!(reply.body.contains("How high do you raise your hands?"));
+        // The one answered right is no longer asked, but is among the
+        // answers to go over; the one still to answer isn't.
+        assert!(
+            !reply
+                .body
+                .contains("<legend>What's the name of the next movement?</legend>")
+        );
+        assert!(reply.body.contains(r#"<details class="quiz-answers"><summary>Questions and answers</summary><dl><dt>What's the name of the next movement?</dt><dd>Single Whip</dd></dl></details>"#), "{}", reply.body);
+        assert!(
+            reply
+                .body
+                .contains("<legend>How high do you raise your hands?</legend>")
+        );
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
