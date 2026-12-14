@@ -1199,6 +1199,18 @@ header.compact .logo svg {
   margin: 0.6875rem 2.25rem 0.25rem;
 }
 
+/* A passed set's note between the intro's toggle and the names' link, as
+   far from each as the link is from the toggle on a set not passed; its
+   margin, inline-block, would add to the link's */
+.set-intro-toggle + .lesson-passed {
+  margin-top: 0.6875rem;
+  margin-bottom: 0.6875rem;
+}
+
+.lesson-passed + .names-link {
+  margin-top: 0;
+}
+
 /* A set's intro, folded once the set is started: opened by its name in
    the text's links' color, the marker turning as it opens. As close under
    Next as the text is on a set not started */
