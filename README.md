@@ -140,12 +140,14 @@ CLI: `stripe listen --forward-to localhost:3000/stripe/webhook` prints the
 webhook secret to use, and test cards such as 4242 4242 4242 4242 pay.
 
 The terms of use and the privacy notice are in `legal/`, as Markdown in both
-languages, at `/terms` and `/privacy`; every members' page links to them.
+languages, at `/terms` and `/privacy`; the account page's footer links to them.
 Registering needs the terms accepted, and buying a course needs the buyer to ask
 for it to open at once, giving up the 14-day right of withdrawal.
 Request logs leave out query strings, which can hold login link tokens.
 
-Outside development mode the server needs `SMTP_HOST`. In development mode,
+Outside development mode the server needs `SMTP_HOST`. The emails go through
+Brevo's SMTP relay (see the module's example), which the privacy notice names:
+a change of email service changes the notice too. In development mode,
 without it the emails aren't sent and the link is logged instead, and the
 account page has buttons to own or give back each course for trying out.
 Lessons passed by a quiz can be marked practiced there too until quizzes are

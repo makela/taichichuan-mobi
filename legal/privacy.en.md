@@ -1,4 +1,4 @@
-Updated 12 December 2026
+Updated 15 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -35,10 +35,13 @@ Email: timo@taichichuan.mobi
   log out. It is needed for the service, so no consent is asked for it. Login
   links work once, within 30 minutes. Only scrambled forms of the secrets in
   cookies and links are stored.
-- **Server logs:** the web server logs requests, including IP addresses, and
-  the mail server logs the emails sent, with their recipients but not their
-  contents, to keep the service secure and to find faults. They are kept for
-  at most 30 days. Basis: legitimate interest.
+- **Server logs:** the web server logs requests, including IP addresses, to
+  keep the service secure and to find faults. They are kept for at most 30
+  days. Basis: legitimate interest.
+- **Emails:** the emails sent to you (login links, purchase confirmations and
+  notices about your account) go through Brevo, which logs them with their
+  recipients to deliver them and to find faults. Basis: contract and
+  legitimate interest.
 
 There are no analytics, advertising or tracking cookies, and no data is sold or
 used for marketing.
@@ -47,8 +50,10 @@ used for marketing.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Ireland) handles the payments, see
   [Stripe's privacy policy](https://stripe.com/privacy).
-
-The emails are sent from the site's own mail server, in the EU.
+- **Brevo** (France) sends the emails, under a data processing agreement and
+  only to deliver them, see
+  [Brevo's privacy policy](https://www.brevo.com/legal/privacypolicy/).
+  Email open and click tracking is turned off.
 
 ## How long the data is kept
 

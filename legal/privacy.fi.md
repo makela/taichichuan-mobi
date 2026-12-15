@@ -1,4 +1,4 @@
-Päivitetty 12.12.2026
+Päivitetty 15.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -36,10 +36,13 @@ Sähköposti: timo@taichichuan.mobi
   kunnes kirjaudut ulos. Se on palvelulle välttämätön, joten siihen ei kysytä
   suostumusta. Kirjautumislinkit toimivat kerran 30 minuutin ajan. Evästeiden
   ja linkkien salaisuuksista tallennetaan vain sekoitetut muodot.
-- **Palvelimen lokit:** verkkopalvelin kirjaa pyynnöt IP-osoitteineen ja
-  sähköpostipalvelin lähetetyt viestit vastaanottajineen mutta ilman sisältöä
+- **Palvelimen lokit:** verkkopalvelin kirjaa pyynnöt IP-osoitteineen
   palvelun turvaamiseksi ja vikojen selvittämiseksi. Niitä säilytetään
   enintään 30 päivää. Peruste: oikeutettu etu.
+- **Sähköpostit:** sinulle lähetettävät sähköpostit (kirjautumislinkit,
+  ostovahvistukset ja tiliäsi koskevat ilmoitukset) kulkevat Brevon kautta,
+  joka kirjaa ne vastaanottajineen niiden toimittamiseksi ja vikojen
+  selvittämiseksi. Peruste: sopimus ja oikeutettu etu.
 
 Sivustolla ei ole analytiikkaa, mainontaa eikä seurantaevästeitä, eikä tietoja
 myydä tai käytetä markkinointiin.
@@ -48,8 +51,10 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-
-Sähköpostit lähetetään sivuston omalta sähköpostipalvelimelta EU:ssa.
+- **Brevo** (Ranska) lähettää sähköpostit tietojenkäsittelysopimuksen nojalla
+  ja vain niiden toimittamiseksi, ks.
+  [Brevon tietosuojakäytäntö](https://www.brevo.com/legal/privacypolicy/).
+  Sähköpostien avausten ja linkkien klikkausten seuranta on pois päältä.
 
 ## Kuinka kauan tietoja säilytetään
 
