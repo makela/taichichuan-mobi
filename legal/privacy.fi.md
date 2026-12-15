@@ -51,10 +51,11 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-- **Mailjet** (Mailjet SAS, Ranska) lähettää sähköpostit
+- **Mailjet** (osa Sinch-konsernia) lähettää sähköpostit
   tietojenkäsittelysopimuksen nojalla ja vain niiden toimittamiseksi, ks.
   [Mailjetin tietosuojakäytäntö](https://www.mailjet.com/legal/privacy-policy/).
-  Sähköpostien avausten ja linkkien klikkausten seuranta on pois päältä.
+  Sähköposteja ei seurata: niiden avaamista tai niiden linkkien
+  klikkaamista ei kirjata.
 
 ## Kuinka kauan tietoja säilytetään
 
