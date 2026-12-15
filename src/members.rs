@@ -718,23 +718,13 @@ async fn send_link(
 ) -> Page {
     let visit = members.visit(query, headers).await?;
     let (language, t) = (visit.language, &visit.t);
-    let email = match accounts::parse_email(typed) {
-        None => Err(t.invalid_email),
-        // Their emails would bounce: said before sending, the same whether
-        // there is an account or not.
-        Some(email) if accounts::at_microsoft(&email) => Err(t.microsoft_email),
-        Some(email) => Ok(email),
-    };
-    let email = match email {
-        Ok(email) => email,
-        Err(error) => {
-            return Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                page_headers(),
-                email_page(&visit, kind, typed, Some(error)),
-            )
-                .into_response());
-        }
+    let Some(email) = accounts::parse_email(typed) else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            page_headers(),
+            email_page(&visit, kind, typed, Some(t.invalid_email)),
+        )
+            .into_response());
     };
     let token = members
         .accounts
@@ -7262,28 +7252,6 @@ mod tests {
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(reply.body.contains("Hyväksy käyttöehdot."));
         assert!(reply.body.contains(r#"value="ann@example.fi""#));
-        assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn microsoft_addresses_are_asked_for_another() -> TestResult {
-        let site = site(false).await?;
-        let reply = site
-            .post(
-                "/register?lang=en",
-                None,
-                "email=ann%40hotmail.com&terms=yes",
-            )
-            .await?;
-        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(reply.body.contains(r#"<p class="error" role="alert">Microsoft doesn't accept emails from this site, so please use another address. You can get one for free.</p>"#), "{}", reply.body);
-        assert!(reply.body.contains(r#"value="ann@hotmail.com""#));
-        let reply = site
-            .post("/login?lang=fi", None, "email=ann%40outlook.fi")
-            .await?;
-        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(reply.body.contains("Microsoft ei ota vastaan"));
         assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
         Ok(())
     }

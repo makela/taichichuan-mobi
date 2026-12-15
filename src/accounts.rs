@@ -63,23 +63,6 @@ pub fn parse_email(text: &str) -> Option<String> {
     (email.len() <= 254 && email.parse::<lettre::Address>().is_ok()).then(|| email.to_string())
 }
 
-/// Whether `email` (as `parse_email` gives it) is at one of Microsoft's own
-/// mail services, Outlook, Hotmail, Live or MSN, in any country
-/// (hotmail.fi, live.co.uk): they don't accept the site's emails.
-pub fn at_microsoft(email: &str) -> bool {
-    let Some((_, domain)) = email.rsplit_once('@') else {
-        return false;
-    };
-    let domain = domain.to_ascii_lowercase();
-    let labels: Vec<&str> = domain.split('.').collect();
-    // The name and a country's or a generic ending, of one or two parts.
-    (2..=3).contains(&labels.len())
-        && matches!(
-            labels[0],
-            "outlook" | "hotmail" | "live" | "msn" | "windowslive"
-        )
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct User {
     pub id: i64,
@@ -926,27 +909,6 @@ mod tests {
         assert_eq!(parse_email("a@"), None);
         assert_eq!(parse_email(""), None);
         assert_eq!(parse_email(&format!("{}@b.fi", "a".repeat(260))), None);
-    }
-
-    #[test]
-    fn knows_microsofts_mail_services() {
-        for email in [
-            "a@outlook.com",
-            "a@Hotmail.com",
-            "a@hotmail.fi",
-            "a@live.co.uk",
-            "a@msn.com",
-        ] {
-            assert!(at_microsoft(email), "{email}");
-        }
-        for email in [
-            "a@gmail.com",
-            "outlook@example.fi",
-            "a@mail.outlook.example.com",
-            "a@livemail.fi",
-        ] {
-            assert!(!at_microsoft(email), "{email}");
-        }
     }
 
     #[tokio::test]
