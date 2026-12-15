@@ -957,6 +957,17 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   color: #fca5a5;
 }
 
+/* Developers only: the set's questions in all, above its lessons. */
+p.question-totals {
+  margin: 0.5rem 2.25rem;
+  font-size: 0.875rem;
+  color: #94a3b8;
+}
+
+p.question-totals .no-questions {
+  color: #fca5a5;
+}
+
 p.new-questions {
   margin: 0.5rem 2.25rem 1rem;
   padding: 0.5rem 0.9rem;

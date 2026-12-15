@@ -2815,6 +2815,7 @@ async fn set_page(
                 @if let Some(note) = &passed_note { (note) }
                 (new_questions_note(t, std::slice::from_ref(set), progress.as_ref(), language))
                 (names_link(&members, position, progress.as_ref(), language, t))
+                @if developer { (question_totals(set)) }
                 @if set.kind == Kind::Form {
                     ol.lessons.by-movement {
                         @for (lesson_position, lesson) in set.lessons.iter().enumerate() {
@@ -3350,6 +3351,41 @@ fn lesson_meta(
             }
         } @else if developer && lesson.passing.is_some() {
             span.lesson-meta.no-questions { " · No questions" }
+        }
+    }
+}
+
+/// For developers, above a set's lessons: how many questions its lessons
+/// have in all, and how many of the lessons passed by a quiz or practice
+/// have none yet, as `lesson_meta` marks them one by one.
+fn question_totals(set: &Set) -> Markup {
+    let passed: Vec<&Lesson> = set
+        .lessons
+        .iter()
+        .filter(|lesson| lesson.passing.is_some())
+        .collect();
+    if passed.is_empty() {
+        return html! {};
+    }
+    let questions: usize = passed.iter().map(|lesson| lesson.questions.len()).sum();
+    let with = passed
+        .iter()
+        .filter(|lesson| !lesson.questions.is_empty())
+        .count();
+    let without = passed.len() - with;
+    let plural = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    html! {
+        p.question-totals {
+            "Development: "
+            (plural(questions, "question", "questions"))
+            " in "
+            (plural(with, "class", "classes"))
+            @if without > 0 {
+                "; "
+                span.no-questions { (plural(without, "class", "classes")) " without questions" }
+            }
         }
     }
 }
@@ -5919,6 +5955,15 @@ mod tests {
             "{}",
             reply.body
         );
+        // And in all, above the lessons.
+        assert!(
+            reply.body.contains(
+                "<p class=\"question-totals\">Development: 4 questions in 2 classes; \
+                 <span class=\"no-questions\">1 class without questions</span></p>"
+            ),
+            "{}",
+            reply.body
+        );
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&student))
             .await?;
@@ -6106,7 +6151,8 @@ mod tests {
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(!reply.body.contains("Development:"));
+        // The tools are on the lessons' pages, not the set's.
+        assert!(!reply.body.contains("Development: pretend it's tomorrow"));
         site.post(next_day, Some(&session), "action=next-day")
             .await?;
         assert_eq!(status(whip).await?, StatusCode::OK);
