@@ -51,7 +51,7 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-- **Mailjet** (osa Sinch-konsernia) lähettää sähköpostit
+- **Mailjet** (osa Sinch-konsernia) lähettää sähköpostit EU:sta
   tietojenkäsittelysopimuksen nojalla ja vain niiden toimittamiseksi, ks.
   [Mailjetin tietosuojakäytäntö](https://www.mailjet.com/legal/privacy-policy/).
   Sähköposteja ei seurata: niiden avaamista tai niiden linkkien

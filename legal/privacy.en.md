@@ -50,7 +50,7 @@ used for marketing.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Ireland) handles the payments, see
   [Stripe's privacy policy](https://stripe.com/privacy).
-- **Mailjet** (part of the Sinch group) sends the emails, under a data processing
+- **Mailjet** (part of the Sinch group) sends the emails from the EU, under a data processing
   agreement and only to deliver them, see
   [Mailjet's privacy policy](https://www.mailjet.com/legal/privacy-policy/).
   The emails aren't tracked: whether you open them or click their links
