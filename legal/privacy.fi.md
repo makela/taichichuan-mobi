@@ -40,7 +40,7 @@ Sähköposti: timo@taichichuan.mobi
   palvelun turvaamiseksi ja vikojen selvittämiseksi. Niitä säilytetään
   enintään 30 päivää. Peruste: oikeutettu etu.
 - **Sähköpostit:** sinulle lähetettävät sähköpostit (kirjautumislinkit,
-  ostovahvistukset ja tiliäsi koskevat ilmoitukset) kulkevat Brevon kautta,
+  ostovahvistukset ja tiliäsi koskevat ilmoitukset) kulkevat Mailjetin kautta,
   joka kirjaa ne vastaanottajineen niiden toimittamiseksi ja vikojen
   selvittämiseksi. Peruste: sopimus ja oikeutettu etu.
 
@@ -51,9 +51,9 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-- **Brevo** (Brevo SAS, Ranska) lähettää sähköpostit tietojenkäsittelysopimuksen nojalla
-  ja vain niiden toimittamiseksi, ks.
-  [Brevon tietosuojakäytäntö](https://www.brevo.com/legal/privacypolicy/).
+- **Mailjet** (Mailjet SAS, Ranska) lähettää sähköpostit
+  tietojenkäsittelysopimuksen nojalla ja vain niiden toimittamiseksi, ks.
+  [Mailjetin tietosuojakäytäntö](https://www.mailjet.com/legal/privacy-policy/).
   Sähköpostien avausten ja linkkien klikkausten seuranta on pois päältä.
 
 ## Kuinka kauan tietoja säilytetään

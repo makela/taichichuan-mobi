@@ -39,7 +39,7 @@ Email: timo@taichichuan.mobi
   keep the service secure and to find faults. They are kept for at most 30
   days. Basis: legitimate interest.
 - **Emails:** the emails sent to you (login links, purchase confirmations and
-  notices about your account) go through Brevo, which logs them with their
+  notices about your account) go through Mailjet, which logs them with their
   recipients to deliver them and to find faults. Basis: contract and
   legitimate interest.
 
@@ -50,9 +50,9 @@ used for marketing.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Ireland) handles the payments, see
   [Stripe's privacy policy](https://stripe.com/privacy).
-- **Brevo** (Brevo SAS, France) sends the emails, under a data processing agreement and
-  only to deliver them, see
-  [Brevo's privacy policy](https://www.brevo.com/legal/privacypolicy/).
+- **Mailjet** (Mailjet SAS, France) sends the emails, under a data processing
+  agreement and only to deliver them, see
+  [Mailjet's privacy policy](https://www.mailjet.com/legal/privacy-policy/).
   Email open and click tracking is turned off.
 
 ## How long the data is kept

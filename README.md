@@ -146,8 +146,9 @@ for it to open at once, giving up the 14-day right of withdrawal.
 Request logs leave out query strings, which can hold login link tokens.
 
 Outside development mode the server needs `SMTP_HOST`. The emails go through
-Brevo's SMTP relay (see the module's example), which the privacy notice names:
-a change of email service changes the notice too. In development mode,
+Mailjet's SMTP relay (see the module's example), which the privacy notice names:
+a change of email service changes the notice too. The emails carry headers
+that turn Mailjet's open and click tracking off. In development mode,
 without it the emails aren't sent and the link is logged instead, and the
 account page has buttons to own or give back each course for trying out.
 Lessons passed by a quiz can be marked practiced there too until quizzes are

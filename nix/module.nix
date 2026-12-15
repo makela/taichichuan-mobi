@@ -7,13 +7,14 @@
 #     www = {
 #       # The lessons and the members' pages; without this, the front page only.
 #       contentDir = "/srv/taichichuan-mobi-course";
-#       # Through Brevo's SMTP relay (its open and click tracking off; the
-#       # privacy notice names it), with an SMTP key made in Brevo.
+#       # Through Mailjet's SMTP relay, which the privacy notice names; the
+#       # emails ask it not to track them. The user is the API key, the
+#       # password its secret key.
 #       smtp = {
-#         host = "smtp-relay.brevo.com";
+#         host = "in-v3.mailjet.com";
 #         port = 587;
 #         encryption = "starttls";
-#         user = "...@smtp-brevo.com";
+#         user = "<Mailjet API key>";
 #         passwordFile = "/var/lib/secrets/taichichuan-mobi/smtp-password";
 #       };
 #       stripe = {

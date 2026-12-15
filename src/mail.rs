@@ -1,7 +1,7 @@
 //! The emails: login links, purchase confirmations and warnings; and how they are sent: by SMTP, e.g. through the server's own mail server, or,
 //! without `SMTP_HOST`, only logged.
 
-use lettre::message::header::ContentType;
+use lettre::message::header::{ContentType, HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -259,6 +259,22 @@ fn site_of(link: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
+/// Headers asking Mailjet, which sends the emails, not to track opens or
+/// clicks, whatever the account's settings: the privacy notice says there is
+/// no tracking, and rewritten links would take login tokens through Mailjet.
+/// Other SMTP servers ignore them.
+fn untracked(builder: lettre::message::MessageBuilder) -> lettre::message::MessageBuilder {
+    builder
+        .raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("X-Mailjet-TrackOpen"),
+            "0".to_string(),
+        ))
+        .raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("X-Mailjet-TrackClick"),
+            "0".to_string(),
+        ))
+}
+
 /// A plain note to the site's admin about something to do by hand.
 pub fn admin_notice(
     from: &Mailbox,
@@ -266,7 +282,7 @@ pub fn admin_notice(
     subject: &str,
     body: &str,
 ) -> Result<Message, String> {
-    Message::builder()
+    untracked(Message::builder())
         .from(from.clone())
         .to(to.clone())
         .subject(subject)
@@ -322,7 +338,7 @@ fn email(
             }
         }
     };
-    Message::builder()
+    untracked(Message::builder())
         .from(from.clone())
         .to(to)
         .subject(subject)
@@ -397,6 +413,20 @@ mod tests {
                 raw.contains("taichichuan.mobi =C2=B7"),
                 "the signature: {raw}"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn emails_ask_not_to_be_tracked() -> Result<(), String> {
+        let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
+        let link = "https://taichichuan.mobi/login/confirm?token=x";
+        let login = login_link(&from, "ann@example.fi", Language::En, LinkKind::Login, link)?;
+        let notice = admin_notice(&from, &from, "Note", "Something to do")?;
+        for message in [login, notice] {
+            let raw = String::from_utf8_lossy(&message.formatted()).into_owned();
+            assert!(raw.contains("X-Mailjet-TrackOpen: 0\r\n"), "{raw}");
+            assert!(raw.contains("X-Mailjet-TrackClick: 0\r\n"), "{raw}");
         }
         Ok(())
     }
