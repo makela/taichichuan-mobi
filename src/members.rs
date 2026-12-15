@@ -3207,7 +3207,7 @@ async fn lesson_page(
             (early_links(t, set, id, language))
         }
         @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
-            (dev_progress_tools(set, lesson, access, language))
+            (dev_progress_tools(set, lesson, access, waiting, language))
         }
     };
     let status = if access.is_open() {
@@ -3229,8 +3229,15 @@ async fn lesson_page(
 }
 
 /// Developers only, see `Members::develops`: buttons on a lesson of a form to change the progress
-/// in its set, see `dev_progress`.
-fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Language) -> Markup {
+/// in its set, see `dev_progress`; while the lesson waits for its video to
+/// be watched, one to skip it.
+fn dev_progress_tools(
+    set: &Set,
+    lesson: &Lesson,
+    access: Access,
+    waiting: bool,
+    language: Language,
+) -> Markup {
     let path = format!("{}/{}", set.path(), lesson.slug);
     let action = href(&format!("{path}/dev"), language);
     let button = |value: &str, label: &str| {
@@ -3247,6 +3254,9 @@ fn dev_progress_tools(set: &Set, lesson: &Lesson, access: Access, language: Lang
                     "Development: mark practiced today"
                 }
             }
+            @if waiting {
+                (button(DEV_SKIP_VIDEO, "Development: skip the video"))
+            }
             (button(DEV_START_HERE, "Development: start the set here"))
             (button(DEV_NEXT_DAY, "Development: pretend it's tomorrow"))
         }
@@ -3262,6 +3272,8 @@ struct DevProgressForm {
 /// The lessons before this one practiced, this and the rest not: where a
 /// student reaching it would be.
 const DEV_START_HERE: &str = "start-here";
+/// Marks the lesson's video watched, as if seen to the end.
+const DEV_SKIP_VIDEO: &str = "skip-video";
 const DEV_NEXT_DAY: &str = "next-day";
 
 /// Developers only, see `Members::develops`: changes the progress in a lesson's set, to try a far
@@ -3303,6 +3315,13 @@ async fn dev_progress(
         ),
         DEV_NEXT_DAY => {
             members.accounts.complete_a_day_earlier(user.id).await?;
+            (vec![], vec![])
+        }
+        DEV_SKIP_VIDEO if lesson.video(OWN_VIDEO).is_some() => {
+            members
+                .accounts
+                .watch(user.id, &lesson.key, Utc::now())
+                .await?;
             (vec![], vec![])
         }
         _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
@@ -4876,6 +4895,59 @@ mod tests {
             .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
         assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/courses/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Free</span></span></li>"#)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn developers_can_skip_the_video() -> TestResult {
+        let outbox = AsyncStubTransport::new_ok();
+        let mut members =
+            Arc::try_unwrap(members(false, &outbox, None).await?).map_err(|_| "shared")?;
+        members.course = Course::load(Path::new("tests/places"))?;
+        members.developers = read_addresses("ann@example.fi\n")?;
+        let members = Arc::new(members);
+        let app = crate::app(
+            Path::new("dist"),
+            false,
+            "https://example.test",
+            Some(members.clone()),
+        );
+        let site = Site {
+            app,
+            members,
+            outbox,
+        };
+        let developer = site.register("ann@example.fi").await?;
+        let student = site.register("bob@example.fi").await?;
+        let lesson = "/courses/form/a?lang=en";
+        let skip = "/courses/form/a/dev?lang=en";
+        let button = "Development: skip the video";
+
+        // Only a developer has the button, and only theirs is heard.
+        let reply = site.get(lesson, Some(&student)).await?;
+        assert!(!reply.body.contains(button), "{}", reply.body);
+        let reply = site.post(skip, Some(&student), "action=skip-video").await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        let reply = site.get(lesson, Some(&developer)).await?;
+        assert!(reply.body.contains(button), "{}", reply.body);
+        assert!(reply.body.contains("watched.js"), "{}", reply.body);
+
+        // Skipping it counts as watching it: opening the lesson, passed by
+        // practice, now passes it, and the button is gone.
+        let reply = site
+            .post(skip, Some(&developer), "action=skip-video")
+            .await?;
+        assert_eq!(reply.location(), lesson);
+        let reply = site.get(lesson, Some(&developer)).await?;
+        assert!(!reply.body.contains("watched.js"), "{}", reply.body);
+        assert!(!reply.body.contains(button), "{}", reply.body);
+        let user = site
+            .members
+            .accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        assert_eq!(site.members.accounts.completed(user.id).await?.len(), 1);
         Ok(())
     }
 
