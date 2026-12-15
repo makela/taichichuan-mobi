@@ -50,7 +50,7 @@ used for marketing.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Ireland) handles the payments, see
   [Stripe's privacy policy](https://stripe.com/privacy).
-- **Brevo** (France) sends the emails, under a data processing agreement and
+- **Brevo** (Brevo SAS, France) sends the emails, under a data processing agreement and
   only to deliver them, see
   [Brevo's privacy policy](https://www.brevo.com/legal/privacypolicy/).
   Email open and click tracking is turned off.

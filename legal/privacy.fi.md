@@ -51,7 +51,7 @@ myydä tai käytetä markkinointiin.
 
 - **Stripe** (Stripe Payments Europe, Ltd., Irlanti) käsittelee maksut, ks.
   [Stripen tietosuojakäytäntö](https://stripe.com/fi/privacy).
-- **Brevo** (Ranska) lähettää sähköpostit tietojenkäsittelysopimuksen nojalla
+- **Brevo** (Brevo SAS, Ranska) lähettää sähköpostit tietojenkäsittelysopimuksen nojalla
   ja vain niiden toimittamiseksi, ks.
   [Brevon tietosuojakäytäntö](https://www.brevo.com/legal/privacypolicy/).
   Sähköpostien avausten ja linkkien klikkausten seuranta on pois päältä.
