@@ -33,9 +33,10 @@ to, and logs which ones.
 ## Deployment
 
 `nix/module.nix` is a NixOS module that runs the site as a hardened systemd
-service, one per instance, listening on 127.0.0.1:3100 by default. Put a reverse
-proxy with TLS, such as nginx, in front. Usage is described at the top of the
-module. With `contentDir` set, an instance also has the lessons and members'
+service, one per instance, listening on 127.0.0.1:3100 by default. With a
+`domain`, nginx serves it there with a Let's Encrypt certificate; without one,
+put a reverse proxy with TLS in front yourself (`nginxLocations` has the
+locations for nginx). Usage is described at the top of the module. With `contentDir` set, an instance also has the lessons and members'
 pages, with its database in `/var/lib/taichichuan-mobi-<name>`, and the SMTP
 and Stripe secrets read from files outside the Nix store. The reverse proxy
 must pass `/stripe/webhook` through as is, for Stripe's signature to match.

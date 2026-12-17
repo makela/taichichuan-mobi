@@ -1,10 +1,12 @@
 # NixOS module running copies of the site as hardened systemd services, one
 # per instance. Import it in the server's configuration.nix, e.g. from a clone
-# of this repository, and put a reverse proxy such as nginx in front:
+# of this repository. With a domain, nginx serves the site there with a Let's
+# Encrypt certificate:
 #
 #   imports = [ /srv/taichichuan-mobi/nix/module.nix ];
 #   services.taichichuan-mobi.instances = {
 #     www = {
+#       domain = "www.taichichuan.mobi";
 #       # The lessons and the members' pages; without this, the front page only.
 #       contentDir = "/srv/taichichuan-mobi-course";
 #       # Through Mailjet's SMTP relay, which the privacy notice names; the
@@ -31,19 +33,19 @@
 #     test = {
 #       package = pkgs.callPackage /srv/taichichuan-mobi-test/nix/package.nix { };
 #       port = 3101;
-#       siteUrl = "https://test.taichichuan.mobi";
+#       domain = "test.taichichuan.mobi";
 #     };
 #   };
 #
-# Each instance has its nginx locations ready (nginxLocations), e.g. for a
-# test site behind a password, Stripe's webhook excepted:
+# Let's Encrypt needs security.acme.acceptTerms and security.acme.defaults.email,
+# once per server. Anything else a host needs, such as a password or a redirect,
+# goes to its nginx virtual host as usual, next to what the module sets,
+# e.g. a password for a test site, which Stripe's webhook is left without:
 #
-#   services.nginx.virtualHosts."test.taichichuan.mobi" = {
-#     enableACME = true;
-#     forceSSL = true;
-#     basicAuthFile = "/var/lib/secrets/taichichuan-mobi-test/htpasswd";
-#     locations = config.services.taichichuan-mobi.instances.test.nginxLocations;
-#   };
+#   services.nginx.virtualHosts."test.taichichuan.mobi".basicAuthFile = "/var/lib/secrets/taichichuan-mobi-test/htpasswd";
+#
+# Without a domain the module leaves nginx alone, for a virtual host of your own
+# with the instance's nginxLocations.
 #
 # Each instance runs as the service taichichuan-mobi-<name>, with its members'
 # database in /var/lib/taichichuan-mobi-<name>. The course directory is read
@@ -115,6 +117,10 @@ let
   listenAddressOf =
     host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
 
+  hostName = lib.types.strMatching "[a-zA-Z0-9.-]+" // {
+    description = "host name without https:// or a path, such as www.taichichuan.mobi";
+  };
+
   instanceOptions =
     { name, config, ... }:
     {
@@ -132,9 +138,20 @@ let
           description = "The site package, including its static files.";
         };
 
+        domain = lib.mkOption {
+          type = lib.types.nullOr hostName;
+          default = null;
+          example = "www.taichichuan.mobi";
+          description = ''
+            Domain where nginx serves the site, with a Let's Encrypt certificate.
+            Leave null to configure the reverse proxy yourself.
+          '';
+        };
+
         siteUrl = lib.mkOption {
           type = lib.types.str;
-          default = "https://www.taichichuan.mobi";
+          default = if config.domain != null then "https://${config.domain}" else "https://www.taichichuan.mobi";
+          defaultText = lib.literalExpression ''"https://''${domain}", or "https://www.taichichuan.mobi" without a domain'';
           description = "Public address of the site, used in the page's search engine and link preview tags and in links in emails.";
         };
 
@@ -438,6 +455,9 @@ let
         message = "${option}.stripe: payments are for the members' pages, which need contentDir.";
       }
     ];
+
+  # The instances nginx serves, each at its domain
+  hosted = lib.filterAttrs (_: instance: instance.domain != null) instances;
 in
 {
   options.services.taichichuan-mobi.instances = lib.mkOption {
@@ -453,12 +473,40 @@ in
         message = "services.taichichuan-mobi.instances: each instance needs its own port (${lib.concatStringsSep ", " addresses}).";
       }
     ]
-    ++ lib.concatLists (lib.mapAttrsToList instanceAssertions instances);
+    ++ lib.concatLists (lib.mapAttrsToList instanceAssertions instances)
+    # nginx refuses a repeated setting, but only when it starts: extraConfig is
+    # joined from all its definitions
+    ++ lib.mapAttrsToList (name: instance: {
+      assertion =
+        lib.length (
+          lib.splitString "auth_basic off"
+            config.services.nginx.virtualHosts.${instance.domain}.locations."= /stripe/webhook".extraConfig
+        ) <= 2;
+      message = "services.taichichuan-mobi.instances.${name}: domain sets the locations of services.nginx.virtualHosts.\"${instance.domain}\" itself, remove your own locations from it.";
+    }) hosted;
 
     # Reads the course directories.
     users.groups.taichichuan-mobi = lib.mkIf (lib.any (instance: instance.contentDir != null) (
       lib.attrValues instances
     )) { };
+
+    # Defaults, so that a host can have e.g. a certificate of its own
+    services.nginx = lib.mkIf (hosted != { }) {
+      enable = true;
+      virtualHosts = lib.mkMerge (
+        lib.mapAttrsToList (_: instance: {
+          ${instance.domain} = {
+            enableACME = lib.mkDefault true;
+            forceSSL = lib.mkDefault true;
+            locations = instance.nginxLocations;
+          };
+        }) hosted
+      );
+    };
+    networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
+      80
+      443
+    ];
 
     systemd.services = lib.mapAttrs' service instances;
 

@@ -8,14 +8,14 @@
 { pkgs, self }:
 (pkgs.testers.runNixOSTest {
   name = "taichichuan-mobi";
-  nodes.machine = { config, ... }: {
+  nodes.machine = {
     imports = [ self.nixosModules.default ];
     services.taichichuan-mobi.instances = {
       www.package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
       test = {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         port = 3101;
-        siteUrl = "https://test.taichichuan.mobi";
+        domain = "test.taichichuan.mobi";
       };
       members = {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -50,14 +50,15 @@
     };
     environment.systemPackages = [ pkgs.curl ];
 
-    # The test site behind a password, by the instance's own locations.
-    services.nginx = {
-      enable = true;
-      virtualHosts."test.taichichuan.mobi" = {
-        basicAuth.timo = "secret";
-        locations = config.services.taichichuan-mobi.instances.test.nginxLocations;
-      };
+    # The test site behind a password, which joins the module's virtual host.
+    # Without Let's Encrypt here, nginx serves the self-signed certificate
+    # that NixOS makes until the real one arrives.
+    services.nginx.virtualHosts."test.taichichuan.mobi".basicAuth.timo = "secret";
+    security.acme = {
+      acceptTerms = true;
+      defaults.email = "admin@example.test";
     };
+    networking.hosts."127.0.0.1" = [ "test.taichichuan.mobi" ];
 
     # The course, readable by the group only, as on a server.
     systemd.tmpfiles.rules = [
@@ -159,8 +160,9 @@
 
     with subtest("nginx asks the test site's password, but not Stripe's webhook"):
         machine.wait_for_unit("nginx.service")
-        machine.wait_for_open_port(80)
-        host = "-H 'Host: test.taichichuan.mobi' http://127.0.0.1"
+        machine.wait_for_open_port(443)
+        machine.succeed("curl -s -o /dev/null -w '%{redirect_url}' http://test.taichichuan.mobi/ | grep -x >/dev/null https://test.taichichuan.mobi/")
+        host = "-k https://test.taichichuan.mobi"
         status = lambda args: machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {args}")
         assert status(f"{host}/") == "401"
         page = machine.succeed(f"curl -sf -u timo:secret {host}/")
