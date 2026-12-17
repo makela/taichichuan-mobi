@@ -468,6 +468,9 @@ struct Translations {
     master_link: &'static str,
     classes: &'static str,
     booking: &'static str,
+    /// What is the teacher's own, and what AI helps with, shown with the
+    /// courses
+    ai_note: &'static str,
     email_link: &'static str,
     email_subject: &'static str,
     profile_alt: &'static str,
@@ -642,6 +645,7 @@ impl Translations {
                 master_link: "Tung Chen Wei",
                 classes: "I offer private online classes that we can personalize to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 booking: "Send me an {email} to schedule a free introductory session!",
+                ai_note: "The teaching and the videos are my own. I use AI to help develop the site and produce the material. I check everything myself.",
                 email_link: "email",
                 email_subject: "Interest in Tai Chi Classes",
                 profile_alt: "Timo practicing Tai Chi in a garden",
@@ -783,6 +787,7 @@ impl Translations {
                 master_link: "Tung Chen Wei",
                 classes: "Tarjoan yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain tarpeeksi tilaa, jotta voit harjoitella ja olla samalla videopuhelussa.",
                 booking: "Lähetä minulle {email}, niin sovitaan maksuton tutustumistunti!",
+                ai_note: "Opetus ja videot ovat omiani. Käytän tekoälyä apuna sivuston kehittämiseen ja materiaalin tuottamiseen. Tarkistan kaiken itse.",
                 email_link: "sähköpostia",
                 email_subject: "Kiinnostusta taijiopetuksesta",
                 profile_alt: "Timo harjoittelee taijia puutarhassa",
@@ -1215,6 +1220,9 @@ pub(crate) fn intro_sections(
                 (t.classes)
             }
             " " (linked_markup(t.booking, &booking_links))
+        }
+        @if courses_offered {
+            p { (t.ai_note) }
         }
     }
 }

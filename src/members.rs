@@ -7207,7 +7207,9 @@ mod tests {
             body.contains(r#"<meta name="description" content="I teach Tai Chi online"#),
             "{body}"
         );
+        assert!(body.contains("<p>The teaching and the videos are my own. I use AI"));
         let reply = site.get("/about?lang=fi", None).await?;
+        assert!(reply.body.contains("Käytän tekoälyä apuna"));
         assert!(
             reply
                 .body
