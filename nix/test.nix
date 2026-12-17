@@ -88,6 +88,10 @@
         assert "services.taichichuan-mobi.instances.typo.developersFile: /var/lib/secrets/taichichuan-mobi/develoeprs doesn't exist; taichichuan-mobi-typo won't start" in output, output
         assert "instances.members" not in output, output
 
+    with subtest("the services have a memory limit"):
+        limit = machine.succeed("systemctl show -p MemoryMax --value taichichuan-mobi-www.service").strip()
+        assert limit == str(256 * 1024 * 1024), limit
+
     with subtest("site serves the page in both languages"):
         # grep reads the pages whole: with -q, it could stop at the match while
         # curl is still writing, and fail curl with exit code 23.
