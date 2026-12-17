@@ -245,6 +245,12 @@ fn app(static_dir: &Path, dev: bool, site_url: &str, members: Option<Arc<Members
     let front = Front {
         site_url: site_url.trim_end_matches('/').into(),
     };
+    // The pages to find the site by, see `Members::public_paths`.
+    let public_paths = members
+        .as_ref()
+        .map_or_else(|| vec!["/".to_string()], |members| members.public_paths());
+    let robots = robots(&front.site_url);
+    let sitemap = sitemap(&front.site_url, &public_paths);
     // With the courses, they are the front page and the introduction is
     // at /about, see `members::router`; without, the introduction is.
     let app = if members.is_some() {
@@ -253,6 +259,16 @@ fn app(static_dir: &Path, dev: bool, site_url: &str, members: Option<Arc<Members
         Router::new().route("/", get(index))
     };
     let app = app
+        .route("/robots.txt", get(|| async { robots }))
+        .route(
+            "/sitemap.xml",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+                    sitemap,
+                )
+            }),
+        )
         .fallback(handler_404)
         .with_state(front)
         .merge(static_files);
@@ -427,6 +443,12 @@ struct Translations {
     description: &'static str,
     /// The description when the front page offers the course
     description_courses: &'static str,
+    /// The front page's title with the courses, for search engines and the
+    /// browser's tab; the page itself shows `site_title`
+    search_title: &'static str,
+    /// The same of the introduction at /about, and its description
+    about_search_title: &'static str,
+    about_description: &'static str,
     /// The front page's words on the courses, once they are on offer
     course_intro: &'static str,
     /// The word of `course_intro` that links to the courses
@@ -602,6 +624,9 @@ impl Translations {
                 site_title: "Online Tai Chi Teaching",
                 description: "Private online Tai Chi teaching. Book a free introductory session.",
                 description_courses: "Learn Tai Chi online at your own pace: a course with videos, the first classes free. Private online classes too.",
+                search_title: "Online Tai Chi Course",
+                about_search_title: "Online Tai Chi Teacher",
+                about_description: "I teach Tai Chi online, in courses and in private classes by video call. Book a free introductory session.",
                 course_intro: "I teach Tai Chi online as {courses} you take at your own pace. The first classes are free to try.",
                 classes_also: "I also offer private online classes that we can personalize to suit your needs. You only need enough space to practice and make a video call at the same time.",
                 quote_first_line: "Practice Tai Chi.",
@@ -740,6 +765,9 @@ impl Translations {
                 site_title: "Taijiopetusta verkossa",
                 description: "Yksityistä taijiopetusta verkossa. Varaa maksuton tutustumistunti.",
                 description_courses: "Opi taijia verkossa omaan tahtiisi: videokurssi, jonka ensimmäiset oppitunnit ovat maksuttomia. Myös yksityisiä verkkotunteja.",
+                search_title: "Taijin verkkokurssi",
+                about_search_title: "Taijiopettaja verkossa",
+                about_description: "Opetan taijia verkossa kursseilla ja yksityistunneilla videopuheluna. Varaa maksuton tutustumistunti.",
                 course_intro: "Opetan taijia {courses}, joilla etenet omaan tahtiisi. Ensimmäiset oppitunnit voit kokeilla maksutta.",
                 classes_also: "Tarjoan myös yksityisiä verkkotunteja, joita voimme mukauttaa omiin tarpeisiisi. Tarvitset vain tarpeeksi tilaa, jotta voit harjoitella ja olla samalla videopuhelussa.",
                 quote_first_line: "Harjoittele taijia.",
@@ -1112,6 +1140,33 @@ pub(crate) fn sharing_head(
         meta property="og:image:height" content="432";
         meta property="og:image:alt" content=(t.profile_alt);
     }
+}
+
+/// Search engines may read every page, so that they see which ones ask not
+/// to be indexed; and where the sitemap is.
+fn robots(site_url: &str) -> String {
+    format!("User-agent: *\nAllow: /\n\nSitemap: {site_url}/sitemap.xml\n")
+}
+
+/// The pages at `paths` in each language, by the addresses that
+/// `sharing_head` calls canonical.
+fn sitemap(site_url: &str, paths: &[String]) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for path in paths {
+        for language in [Language::En, Language::Fi] {
+            xml.push_str("  <url><loc>");
+            xml.push_str(site_url);
+            xml.push_str(path);
+            xml.push_str("?lang=");
+            xml.push_str(language.code());
+            xml.push_str("</loc></url>\n");
+        }
+    }
+    xml.push_str("</urlset>\n");
+    xml
 }
 
 /// Master Tung's words, in every page's footer.

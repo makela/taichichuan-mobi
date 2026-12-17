@@ -10,6 +10,9 @@ practices = true
 slug = "slow-set"
 title = { en = "Slow Set", fi = "Hidas sarja" }
 movements = 89
+[set.search]
+title = { en = "Learn the Slow Set", fi = "Opi hidas sarja" }
+description = { en = "All the 89 movements.", fi = "Kaikki 89 liikettä." }
 
 [[set]]
 slug = "fast-set"

@@ -349,15 +349,26 @@ type Page = Result<Response, Failure>;
 /// Headers for the members' pages: browsers and proxies don't store them,
 /// and search engines don't index them.
 fn page_headers() -> [(header::HeaderName, HeaderValue); 3] {
+    let [vary, cache_control] = public_page_headers();
+    [
+        vary,
+        cache_control,
+        (
+            header::HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex"),
+        ),
+    ]
+}
+
+/// Headers for the pages to find the site by, see `Members::public_paths`:
+/// search engines may index them. They aren't stored either, as they show
+/// how far a member is.
+fn public_page_headers() -> [(header::HeaderName, HeaderValue); 2] {
     [
         (header::VARY, HeaderValue::from_static("Accept-Language")),
         (
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, no-store"),
-        ),
-        (
-            header::HeaderName::from_static("x-robots-tag"),
-            HeaderValue::from_static("noindex"),
         ),
     ]
 }
@@ -388,14 +399,14 @@ async fn about_page(
         &members.site_url,
         language,
         t,
-        (path, t.about_title, t.description_courses),
+        (path, t.about_search_title, t.about_description),
     );
     let offered = members.front_course(language).is_some();
     Ok((
-        page_headers(),
+        public_page_headers(),
         page_with_head(
             &visit,
-            (path, t.about_title),
+            (path, t.about_search_title),
             &head,
             &html! {
                 // As on the other sections' pages: the link says it, and the
@@ -1641,6 +1652,22 @@ impl Members {
         Some(prices.of(&set.slug)?.text(language))
     }
 
+    /// The pages to find the site by, for the sitemap: the courses on the
+    /// front page, the introduction and each form. The others, such as the
+    /// lessons and logging in, ask search engines not to index them.
+    pub fn public_paths(&self) -> Vec<String> {
+        let forms = self
+            .course
+            .sets()
+            .iter()
+            .filter(|set| set.kind == Kind::Form)
+            .map(Set::path);
+        ["/".to_string(), "/about".to_string()]
+            .into_iter()
+            .chain(forms)
+            .collect()
+    }
+
     /// The course the introduction offers: the first form's title.
     pub fn front_course(&self, language: Language) -> Option<String> {
         let set = self
@@ -2670,10 +2697,9 @@ async fn course_page(
             @if let Some(price) = &price { " · " (price) }
         }
     };
-    // As the front page: the site's title, and what search engines and
-    // link previews show of it.
+    // As the front page: what search engines and link previews show of it.
     let path = "/";
-    let title = t.site_title;
+    let title = t.search_title;
     let head = crate::sharing_head(
         &members.site_url,
         language,
@@ -2681,7 +2707,7 @@ async fn course_page(
         (path, title, t.description_courses),
     );
     Ok((
-        page_headers(),
+        public_page_headers(),
         page_with_head(
             &visit,
             (path, title),
@@ -2732,6 +2758,26 @@ async fn course_page(
         ),
     )
         .into_response())
+}
+
+/// The title of a set's page, and for a form, as a course to find the site
+/// by, what search engines and link previews show of it. Practices are for
+/// members.
+fn set_head<'a>(
+    members: &Members,
+    set: &'a Set,
+    language: Language,
+    t: &Translations,
+) -> (&'a str, Markup) {
+    let (title, description) = set
+        .search(language)
+        .unwrap_or((set.title(language), t.description_courses));
+    let head = html! {
+        @if set.kind == Kind::Form {
+            (crate::sharing_head(&members.site_url, language, t, (&set.path(), title, description)))
+        }
+    };
+    (title, head)
 }
 
 /// A set's lessons, and which of them the visitor may open.
@@ -2790,12 +2836,14 @@ async fn set_page(
             }
         }
     };
-    Ok((
-        page_headers(),
-        page(
+    let path = set.path();
+    let (title, head) = set_head(&members, set, language, t);
+    let mut response = (
+        public_page_headers(),
+        page_with_head(
             &visit,
-            &set.path(),
-            set.title(language),
+            (&path, title),
+            &head,
             &html! {
                 // A set of practices has its link above, the same, big; a
                 // form is under Courses.
@@ -2832,7 +2880,11 @@ async fn set_page(
             },
         ),
     )
-        .into_response())
+        .into_response();
+    if set.kind == Kind::Practices {
+        response.headers_mut().extend(page_headers());
+    }
+    Ok(response)
 }
 
 /// The blog's search, to which a movement's English name is added.
@@ -4404,7 +4456,7 @@ mod tests {
             "/slow-set?lang=en",
             "/slow-set/preparation?lang=en",
             "/nothing",
-            "/robots.txt",
+            "/security.txt",
         ] {
             let reply = site.get(uri, Some(&session)).await?;
             assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
@@ -4562,6 +4614,92 @@ mod tests {
             reply
                 .body
                 .contains(r#"<a href="/login?lang=en">Ask for a new link</a>"#)
+        );
+        Ok(())
+    }
+
+    /// The front page once asked not to be indexed, after the courses, until
+    /// then for members, became it.
+    #[tokio::test]
+    async fn search_engines_index_the_public_pages_only() -> TestResult {
+        let site = site(false).await?;
+        let robots = site.get("/robots.txt", None).await?;
+        assert_eq!(robots.status, StatusCode::OK);
+        assert!(
+            robots
+                .body
+                .contains("Sitemap: https://example.test/sitemap.xml")
+        );
+        let sitemap = site.get("/sitemap.xml", None).await?;
+        assert_eq!(sitemap.status, StatusCode::OK);
+        let public = ["/", "/about", "/courses/slow-set", "/courses/fast-set"];
+        assert_eq!(sitemap.body.matches("<loc>").count(), public.len() * 2);
+        for path in public {
+            for lang in ["en", "fi"] {
+                let uri = format!("{path}?lang={lang}");
+                let url = format!("https://example.test{uri}");
+                assert!(
+                    sitemap.body.contains(&format!("<loc>{url}</loc>")),
+                    "{uri}: {}",
+                    sitemap.body
+                );
+                let page = site.get(&uri, None).await?;
+                assert_eq!(page.status, StatusCode::OK, "{uri}");
+                assert!(!page.headers.contains_key("x-robots-tag"), "{uri}");
+                assert!(
+                    page.body
+                        .contains(&format!(r#"<link rel="canonical" href="{url}">"#)),
+                    "{uri}"
+                );
+                assert_eq!(page.body.matches(r#"name="description""#).count(), 1);
+            }
+        }
+        let session = site.register("ann@example.fi").await?;
+        for (uri, session) in [
+            ("/login", None),
+            ("/register", None),
+            ("/practices", None),
+            ("/account", Some(session.as_str())),
+            ("/courses/slow-set/preparation", Some(session.as_str())),
+        ] {
+            let page = site.get(uri, session).await?;
+            assert_eq!(page.status, StatusCode::OK, "{uri}");
+            assert_eq!(page.headers["x-robots-tag"], "noindex", "{uri}");
+            assert!(!page.body.contains("canonical"), "{uri}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn public_pages_have_titles_for_search_engines() -> TestResult {
+        let site = site(false).await?;
+        for (uri, title, heading) in [
+            (
+                "/?lang=en",
+                "Online Tai Chi Course",
+                "Online Tai Chi Teaching",
+            ),
+            ("/?lang=fi", "Taijin verkkokurssi", "Taijiopetusta verkossa"),
+            ("/about?lang=fi", "Taijiopettaja verkossa", "Tietoa"),
+            // Its own in course.toml, and without, the set's name
+            (
+                "/courses/slow-set?lang=en",
+                "Learn the Slow Set",
+                "<h2>Slow Set</h2>",
+            ),
+            ("/courses/fast-set?lang=en", "Fast Set", "<h2>Fast Set</h2>"),
+        ] {
+            let body = site.get(uri, None).await?.body;
+            assert!(
+                body.contains(&format!("<title>{title} ☯ taichichuan.mobi</title>")),
+                "{uri}: {body}"
+            );
+            assert!(body.contains(heading), "{uri}: {body}");
+        }
+        let body = site.get("/courses/slow-set?lang=fi", None).await?.body;
+        assert!(
+            body.contains(r#"<meta name="description" content="Kaikki 89 liikettä.">"#),
+            "{body}"
         );
         Ok(())
     }
@@ -7066,7 +7204,7 @@ mod tests {
             "{body}"
         );
         assert!(
-            body.contains(r#"<meta name="description" content="Learn Tai Chi online"#),
+            body.contains(r#"<meta name="description" content="I teach Tai Chi online"#),
             "{body}"
         );
         let reply = site.get("/about?lang=fi", None).await?;

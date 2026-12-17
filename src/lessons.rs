@@ -78,6 +78,9 @@
 //! title = { en = "Slow Set", fi = "Hidas sarja" }
 //! movements = 89               # how many movements the form has
 //! requires = ["other-set"]     # optional: sets to finish first, listed above
+//! [set.search]                 # optional: what search engines and link previews show
+//! title = { en = "Learn the Slow Set", fi = "Opi hidas sarja" }
+//! description = { en = "All the 89 movements.", fi = "Kaikki 89 liikettä." }
 //!
 //! [[set]]
 //! slug = "practices"
@@ -240,6 +243,15 @@ struct SetEntry {
     movements: Option<u8>,
     #[serde(default)]
     requires: Vec<String>,
+    search: Option<SearchEntry>,
+}
+
+/// What search engines and link previews show of a set's page.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchEntry {
+    title: Titles,
+    description: Titles,
 }
 
 #[derive(Deserialize)]
@@ -339,6 +351,7 @@ pub struct Set {
     pub slug: String,
     pub kind: Kind,
     titles: Titles,
+    search: Option<SearchEntry>,
     /// Positions of the sets to finish first.
     requires: Vec<usize>,
     pub lessons: Vec<Lesson>,
@@ -355,6 +368,14 @@ impl Set {
 
     pub fn title(&self, language: Language) -> &str {
         self.titles.get(language)
+    }
+
+    /// The title and description for search engines and link previews, if
+    /// the set has its own.
+    pub fn search(&self, language: Language) -> Option<(&str, &str)> {
+        self.search
+            .as_ref()
+            .map(|search| (search.title.get(language), search.description.get(language)))
     }
 
     /// The answers to choose from for `question`: its own choices, the
@@ -1244,6 +1265,14 @@ fn check_set(entry: &SetEntry, sets: &[Set]) -> Result<(Kind, Vec<usize>), Strin
     if sets.iter().any(|other| other.slug == *set) {
         return Err(format!("set {set:?} is listed twice"));
     }
+    if let Some(search) = &entry.search
+        && (search.title.any_empty() || search.description.any_empty())
+    {
+        return Err(format!(
+            "set {:?}: a title or description for search engines is empty",
+            entry.slug
+        ));
+    }
     if entry.title.any_empty() {
         return Err(format!("set {set:?}: a title is empty"));
     }
@@ -1412,6 +1441,7 @@ impl Course {
                 slug: entry.slug,
                 kind,
                 titles: entry.title,
+                search: entry.search,
                 requires,
                 lessons,
                 intro,
@@ -1419,10 +1449,8 @@ impl Course {
             });
         }
 
-        let mut course = Self {
-            sets,
-            intro: course_intro(dir)?,
-        };
+        let intro = course_intro(dir)?;
+        let mut course = Self { sets, intro };
         course.resolve_opens_after(opens_after)?;
         Ok(course)
     }
