@@ -741,6 +741,24 @@ async fn send_link(
         .accounts
         .new_link(&email, language, kind, Utc::now())
         .await?;
+    if token.is_none() && members.accounts.link_limit_reached(Utc::now()).await? {
+        tracing::warn!("Links to log in or register have hit their hourly limit");
+        let notifying = Arc::clone(members);
+        tokio::spawn(async move {
+            notifying
+                .notify_admin(
+                    "link-limit",
+                    "login and registration emails paused",
+                    &format!(
+                        "{} links to log in or register went out in the last hour, the most \
+                         there may be, so none go for now. Most likely someone is using the \
+                         forms to send email; the limit lifts by itself as the hour goes by.",
+                        accounts::LINKS_PER_HOUR
+                    ),
+                )
+                .await;
+        });
+    }
     if let Some(token) = token {
         let link = format!(
             "{}/login/confirm?token={token}&lang={}",
@@ -1854,6 +1872,17 @@ async fn stripe_webhook(
             }
             Err(error) => Failure::from(error).into_response(),
         },
+        Ok(Webhook::DisputeLost(intent)) => {
+            match members.accounts.refund(&intent, Utc::now()).await {
+                Ok(taken) => {
+                    for (user, set) in taken {
+                        tracing::info!(user, %set, payment = %intent, "A course taken back after a lost dispute");
+                    }
+                    StatusCode::OK.into_response()
+                }
+                Err(error) => Failure::from(error).into_response(),
+            }
+        }
     }
 }
 

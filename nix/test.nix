@@ -170,6 +170,21 @@
         webhook = status(f"-d '{{}}' {host}/stripe/webhook")
         assert webhook != "401", webhook
 
+    with subtest("nginx limits the forms that email links, and doesn't log the links"):
+        host = "-k -u timo:secret https://test.taichichuan.mobi"
+        status = lambda args: machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {args}")
+        # Pages may be loaded freely; only sending the form counts. (This
+        # instance has no members' pages: nginx limits all the same.)
+        for _ in range(10):
+            assert status(f"{host}/register") != "429"
+        sent = [status(f"-d 'email=flood@example.fi' {host}/register") for _ in range(8)]
+        assert "429" not in sent[:6], sent
+        assert sent[-1] == "429", sent
+        status(f"{host}/login/confirm?token=notlogged0123456789")
+        machine.succeed("test -n \"$(ls /var/log/nginx)\"")
+        machine.fail("grep -r notlogged0123456789 /var/log/nginx")
+        machine.fail("journalctl -b --no-pager | grep -q notlogged0123456789")
+
     with subtest("a disabled instance does not run"):
         machine.fail("systemctl cat taichichuan-mobi-off.service")
         machine.fail("ss -ltnH | grep >/dev/null ':3102 '")

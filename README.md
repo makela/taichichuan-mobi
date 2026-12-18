@@ -132,8 +132,9 @@ dashboard:
 
 - a product for each course, with a one-time price;
 - a webhook endpoint at `<site>/stripe/webhook` for the events
-  `checkout.session.completed`, `checkout.session.async_payment_succeeded`
-  and `charge.refunded`;
+  `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `charge.refunded` and `charge.dispute.closed` (a dispute the buyer won
+  takes the course back, like a full refund);
 - emails to customers about successful payments, for the receipts.
 
 To try payments in development, with test mode keys and the dev shell's Stripe

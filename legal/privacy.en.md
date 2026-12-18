@@ -1,4 +1,4 @@
-Updated 15 December 2026
+Updated 18 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -12,12 +12,14 @@ Email: timo@taichichuan.mobi
 ## What data, and why
 
 - **Account:** your email address, the language you chose, when you
-  registered, and when you last used the classes. They are used to log you in by emailed links and to give you the
-  classes. Basis: the contract between us (your account and these terms).
+  registered, and when you last used the classes; and if an unused account
+  is to be deleted, when the email telling you so was sent. They are used to
+  log you in by emailed links and to give you the classes. Basis: the
+  contract between us (your account and these terms).
 - **Developers:** if you help to develop the school, your email address is on
   a list of developers, also before you register. It is used to give your
-  account the development tools, and to let you register before the launch.
-  Basis: legitimate interest.
+  account the development tools and every course. Basis: legitimate
+  interest.
 - **Progress:** which classes you have passed, and when; which questions
   added to them since you have answered, and when; and which classes' videos
   you have watched to the end, and when (your browser reports it). It is
@@ -26,15 +28,20 @@ Email: timo@taichichuan.mobi
   contract.
 - **Courses:** which courses you have bought, when, and the amount paid, and
   if one was refunded, when; and the identifiers of your customer and
-  payments at Stripe. They are used to open the courses for you and to
-  confirm each purchase by email. Basis: contract.
+  payments at Stripe. Your customer at Stripe, with your email address, is
+  made when you first go to pay for a course, even if you then don't pay.
+  They are used to open the courses for you and to confirm each purchase by
+  email. Basis: contract.
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only,
   never to taichichuan.mobi. Stripe keeps payment records as the law
   requires. Basis: contract and the duty to keep accounts.
 - **Logging in:** a single cookie keeps you logged in for 30 days or until you
   log out. It is needed for the service, so no consent is asked for it. Login
   links work once, within 30 minutes. Only scrambled forms of the secrets in
-  cookies and links are stored.
+  cookies and links are stored. So that the forms can't be used to flood
+  anyone with email, the times links were sent to an address are kept for a
+  day, with the address only in a scrambled form. Basis: legitimate
+  interest.
 - **Server logs:** the web server logs requests, including IP addresses, to
   keep the service secure and to find faults. They are kept for at most 30
   days. Basis: legitimate interest.
@@ -67,8 +74,8 @@ used for marketing.
   kept. An email tells you a month before; logging in keeps the account.
 - A developer's address stays on the list of developers until you ask to be
   taken off it, or you no longer help to develop the school.
-- Login links are removed once used, or after 30 minutes. A login ends after
-  30 days, or when you log out.
+- Login links are removed once used, or after 30 minutes, and the times they
+  were sent after a day. A login ends after 30 days, or when you log out.
 
 ## Your rights
 

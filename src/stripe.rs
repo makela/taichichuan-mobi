@@ -199,6 +199,9 @@ pub enum Webhook {
     Paid(Box<PaidCheckout>),
     /// Take back the courses paid by this payment intent, refunded in full.
     Refunded(String),
+    /// Take back the courses paid by this payment intent, as the buyer won
+    /// a dispute (chargeback) about it at their bank.
+    DisputeLost(String),
     /// Nothing; the site doesn't follow this kind of event.
     Ignored(String),
 }
@@ -545,6 +548,15 @@ impl Stripe {
                     .and_then(serde_json::Value::as_str)
                     .map(|intent| Webhook::Refunded(intent.to_string()))
             }
+            // A dispute decided for the buyer: the money went back to them.
+            "charge.dispute.closed"
+                if object.get("status").and_then(serde_json::Value::as_str) == Some("lost") =>
+            {
+                object
+                    .get("payment_intent")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|intent| Webhook::DisputeLost(intent.to_string()))
+            }
             _ => None,
         };
         Ok(told.unwrap_or(Webhook::Ignored(event.kind)))
@@ -739,6 +751,23 @@ mod tests {
             ),
             Ok(Webhook::Ignored("charge.refunded".to_string()))
         );
+        assert_eq!(
+            event(
+                "charge.dispute.closed",
+                r#"{"status":"lost","payment_intent":"pi_1"}"#
+            ),
+            Ok(Webhook::DisputeLost("pi_1".to_string()))
+        );
+        // Won by the seller, or closed with a warning only: the course stays.
+        for status in ["won", "warning_closed"] {
+            assert_eq!(
+                event(
+                    "charge.dispute.closed",
+                    &format!(r#"{{"status":"{status}","payment_intent":"pi_1"}}"#)
+                ),
+                Ok(Webhook::Ignored("charge.dispute.closed".to_string()))
+            );
+        }
         assert_eq!(
             event("invoice.paid", r#"{"id":"in_1"}"#),
             Ok(Webhook::Ignored("invoice.paid".to_string()))

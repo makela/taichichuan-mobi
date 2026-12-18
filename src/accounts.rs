@@ -18,6 +18,12 @@ pub const LINK_LIFETIME: Duration = Duration::minutes(30);
 /// Links at most this often to one address, so the forms can't be used to
 /// flood someone's inbox.
 const LINK_INTERVAL: Duration = Duration::minutes(1);
+/// Links at most this many a day to one address.
+const LINKS_PER_ADDRESS_PER_DAY: i64 = 5;
+/// Links at most this many an hour in all, so that a script typing many
+/// addresses can't use up the email service's quota, after which nobody
+/// would get a link. Far more than people register or log in.
+pub const LINKS_PER_HOUR: i64 = 50;
 /// How long a browser stays logged in.
 pub const SESSION_LIFETIME: Duration = Duration::days(30);
 /// An account nobody has used for this long is deleted, unless it owns a
@@ -149,9 +155,10 @@ impl Accounts {
     }
 
     /// A new link for `email`, as the secret to put in it. None when no email
-    /// should go out: a login for an address without an account, or another
-    /// link sent to it moments ago. The page says the same either way, so it
-    /// doesn't tell who has an account.
+    /// should go out: a login for an address without an account, another
+    /// link sent to it moments ago, [`LINKS_PER_ADDRESS_PER_DAY`] sent to it
+    /// already, or [`LINKS_PER_HOUR`] sent in all. The page says the same
+    /// either way, so it doesn't tell who has an account.
     pub async fn new_link(
         &self,
         email: &str,
@@ -167,13 +174,18 @@ impl Accounts {
             return Ok(None);
         }
         // One statement, so that requests at the same moment can't all find
-        // no recent link and each send one.
+        // no recent link and each send one. (The daily and hourly counts are
+        // recorded just after, so requests at the very same moment may each
+        // still get one past them.)
         let token = new_token()?;
+        let address = hash(&email.to_lowercase());
         let inserted = sqlx::query(
             "INSERT INTO login_links (token_hash, email, language, created_at, expires_at, kind)
              SELECT ?, ?, ?, ?, ?, ?
              WHERE NOT EXISTS
-                 (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)",
+                 (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)
+             AND (SELECT count(*) FROM link_sends WHERE email_hash = ? AND sent_at > ?) < ?
+             AND (SELECT count(*) FROM link_sends WHERE sent_at > ?) < ?",
         )
         .bind(hash(&token))
         .bind(email)
@@ -183,9 +195,32 @@ impl Accounts {
         .bind(kind.code())
         .bind(email)
         .bind(timestamp(now - LINK_INTERVAL))
+        .bind(&address)
+        .bind(timestamp(now - Duration::days(1)))
+        .bind(LINKS_PER_ADDRESS_PER_DAY)
+        .bind(timestamp(now - Duration::hours(1)))
+        .bind(LINKS_PER_HOUR)
         .execute(&self.pool)
         .await?;
-        Ok((inserted.rows_affected() > 0).then_some(token))
+        if inserted.rows_affected() == 0 {
+            return Ok(None);
+        }
+        sqlx::query("INSERT INTO link_sends (email_hash, sent_at) VALUES (?, ?)")
+            .bind(&address)
+            .bind(timestamp(now))
+            .execute(&self.pool)
+            .await?;
+        Ok(Some(token))
+    }
+
+    /// Whether [`LINKS_PER_HOUR`] links have gone out in the last hour, so
+    /// that no more go to anyone for now.
+    pub async fn link_limit_reached(&self, now: DateTime<Utc>) -> Result<bool> {
+        let sent: i64 = sqlx::query_scalar("SELECT count(*) FROM link_sends WHERE sent_at > ?")
+            .bind(timestamp(now - Duration::hours(1)))
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(sent >= LINKS_PER_HOUR)
     }
 
     /// Forgets a link whose email could not be sent, so another can be asked
@@ -357,11 +392,15 @@ impl Accounts {
         Ok(())
     }
 
-    /// Deletes the login links and sessions that have expired, as the
-    /// privacy notice promises.
+    /// Deletes the login links and sessions that have expired, and the
+    /// record of links sent a day ago, as the privacy notice promises.
     pub async fn purge_expired(&self, now: DateTime<Utc>) -> Result<()> {
         sqlx::query("DELETE FROM login_links WHERE expires_at <= ?")
             .bind(timestamp(now))
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("DELETE FROM link_sends WHERE sent_at <= ?")
+            .bind(timestamp(now - Duration::days(1)))
             .execute(&self.pool)
             .await?;
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
@@ -1003,6 +1042,88 @@ mod tests {
                 .await?
                 .is_some(),
             "a new link at once after a failed email"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_to_one_address_are_limited_by_the_day() -> TestResult {
+        let accounts = accounts().await?;
+        let link = |minute| {
+            accounts.new_link("a@b.fi", Language::En, LinkKind::Register, time(12, minute))
+        };
+        for minute in 0..5 {
+            assert!(link(minute * 2).await?.is_some(), "link {minute}");
+        }
+        assert!(link(20).await?.is_none(), "a sixth the same day");
+        // In other case it's the same address.
+        assert!(
+            accounts
+                .new_link("A@B.fi", Language::En, LinkKind::Register, time(12, 30))
+                .await?
+                .is_none()
+        );
+        // Others still get theirs.
+        assert!(
+            accounts
+                .new_link("c@d.fi", Language::En, LinkKind::Register, time(12, 30))
+                .await?
+                .is_some()
+        );
+        // A day after the first, one more goes.
+        let next_day = time(12, 1) + Duration::days(1);
+        assert!(
+            accounts
+                .new_link("a@b.fi", Language::En, LinkKind::Register, next_day)
+                .await?
+                .is_some()
+        );
+        // The record is kept only a day.
+        accounts.purge_expired(next_day + Duration::days(1)).await?;
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM link_sends")
+            .fetch_one(&accounts.pool)
+            .await?;
+        assert_eq!(kept, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_in_all_are_limited_by_the_hour() -> TestResult {
+        let accounts = accounts().await?;
+        for n in 0..LINKS_PER_HOUR {
+            let email = format!("person{n}@example.fi");
+            assert!(
+                accounts
+                    .new_link(&email, Language::En, LinkKind::Register, time(12, 0))
+                    .await?
+                    .is_some()
+            );
+        }
+        assert!(accounts.link_limit_reached(time(12, 0)).await?);
+        assert!(
+            accounts
+                .new_link(
+                    "late@example.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    time(12, 30)
+                )
+                .await?
+                .is_none(),
+            "past the limit"
+        );
+        // An hour later links go again.
+        assert!(!accounts.link_limit_reached(time(13, 1)).await?);
+        assert!(
+            accounts
+                .new_link(
+                    "late@example.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    time(13, 1)
+                )
+                .await?
+                .is_some()
         );
         Ok(())
     }

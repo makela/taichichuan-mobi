@@ -170,19 +170,39 @@ let
         nginxLocations = lib.mkOption {
           type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
           readOnly = true;
-          default = {
-            "/".proxyPass = "http://${listenAddressOf config.host config.port}";
-            # Stripe can't log in: its webhook stays open though the rest of
-            # the host asks for a password (basicAuthFile).
-            "= /stripe/webhook" = {
+          default =
+            let
               proxyPass = "http://${listenAddressOf config.host config.port}";
-              extraConfig = "auth_basic off;";
+              # Each address may send the forms that email a link a few
+              # times a minute (the site limits the emails too)
+              emailsLinks = {
+                inherit proxyPass;
+                extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429;";
+              };
+            in
+            {
+              "/".proxyPass = proxyPass;
+              # Stripe can't log in: its webhook stays open though the rest of
+              # the host asks for a password (basicAuthFile).
+              "= /stripe/webhook" = {
+                inherit proxyPass;
+                extraConfig = "auth_basic off;";
+              };
+              "= /login" = emailsLinks;
+              "= /register" = emailsLinks;
+              # The emailed links have their secret in the address: not logged
+              "= /login/confirm" = {
+                inherit proxyPass;
+                extraConfig = "access_log off;";
+              };
             };
-          };
           defaultText = lib.literalExpression ''
             {
               "/".proxyPass = "http://127.0.0.1:3100";
               "= /stripe/webhook" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "auth_basic off;"; };
+              "= /login" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429;"; };
+              "= /register" = { …the same as /login… };
+              "= /login/confirm" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "access_log off;"; };
             }
           '';
           description = ''
@@ -190,7 +210,10 @@ let
             files included. For an nginx virtual host:
             locations = config.services.taichichuan-mobi.instances.<name>.nginxLocations;
             With a password on the host (basicAuthFile, e.g. for a test
-            site), Stripe's webhook is left without one.
+            site), Stripe's webhook is left without one. The forms that
+            email links are limited per address with the zone
+            taichichuan_mobi_links, which the module adds to nginx's http
+            block, and the links' addresses are left out of the access log.
           '';
         };
 
@@ -490,19 +513,32 @@ in
       lib.attrValues instances
     )) { };
 
-    # Defaults, so that a host can have e.g. a certificate of its own
-    services.nginx = lib.mkIf (hosted != { }) {
-      enable = true;
-      virtualHosts = lib.mkMerge (
-        lib.mapAttrsToList (_: instance: {
-          ${instance.domain} = {
-            enableACME = lib.mkDefault true;
-            forceSSL = lib.mkDefault true;
-            locations = instance.nginxLocations;
-          };
-        }) hosted
-      );
-    };
+    services.nginx = lib.mkMerge [
+      {
+        # The zone of nginxLocations' limit on the forms that email links:
+        # only sending a form counts, per client address
+        appendHttpConfig = ''
+          map $request_method $taichichuan_mobi_link_sender {
+            POST $binary_remote_addr;
+            default "";
+          }
+          limit_req_zone $taichichuan_mobi_link_sender zone=taichichuan_mobi_links:1m rate=6r/m;
+        '';
+      }
+      # Defaults, so that a host can have e.g. a certificate of its own
+      (lib.mkIf (hosted != { }) {
+        enable = true;
+        virtualHosts = lib.mkMerge (
+          lib.mapAttrsToList (_: instance: {
+            ${instance.domain} = {
+              enableACME = lib.mkDefault true;
+              forceSSL = lib.mkDefault true;
+              locations = instance.nginxLocations;
+            };
+          }) hosted
+        );
+      })
+    ];
     networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
       80
       443

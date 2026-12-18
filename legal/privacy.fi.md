@@ -1,4 +1,4 @@
-Päivitetty 15.12.2026
+Päivitetty 18.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -12,13 +12,13 @@ Sähköposti: timo@taichichuan.mobi
 ## Mitä tietoja ja miksi
 
 - **Tili:** sähköpostiosoitteesi, valitsemasi kieli, rekisteröitymisaikasi ja
-  milloin viimeksi käytit oppitunteja.
-  Niitä käytetään kirjautumiseen sähköpostilinkeillä ja oppituntien
+  milloin viimeksi käytit oppitunteja sekä, jos käyttämätön tili on
+  poistumassa, milloin siitä kertova sähköposti lähetettiin. Niitä käytetään kirjautumiseen sähköpostilinkeillä ja oppituntien
   tarjoamiseen. Peruste: sopimuksemme (tilisi ja käyttöehdot).
 - **Kehittäjät:** jos autat koulun kehittämisessä, sähköpostiosoitteesi on
   kehittäjien luettelossa jo ennen rekisteröitymistäsi. Sitä käytetään
-  kehitystyökalujen antamiseen tilillesi ja jotta voit rekisteröityä ennen
-  avaamista. Peruste: oikeutettu etu.
+  kehitystyökalujen ja kaikkien kurssien antamiseen tilillesi. Peruste:
+  oikeutettu etu.
 - **Edistyminen:** mitkä oppitunnit olet läpäissyt ja milloin, mihin
   niihin sittemmin lisättyihin kysymyksiin olet vastannut ja milloin sekä
   minkä oppituntien videot olet katsonut loppuun ja milloin (selaimesi
@@ -27,15 +27,20 @@ Sähköposti: timo@taichichuan.mobi
   kun olet katsonut sen videon. Peruste: sopimus.
 - **Kurssit:** mitkä kurssit olet ostanut, milloin ja millä summalla sekä
   milloin, jos jokin on hyvitetty, ja asiakkuutesi ja maksujesi tunnisteet
-  Stripessä. Niitä käytetään kurssien avaamiseen sinulle ja kunkin oston
-  vahvistamiseen sähköpostilla. Peruste: sopimus.
+  Stripessä. Asiakkuutesi Stripessä sähköpostiosoitteineen luodaan, kun
+  siirryt ensimmäisen kerran maksamaan kurssia, vaikket sitten maksaisi.
+  Niitä käytetään kurssien avaamiseen sinulle ja kunkin oston vahvistamiseen
+  sähköpostilla. Peruste: sopimus.
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain
   Stripelle eivätkä koskaan taichichuan.mobille. Stripe säilyttää maksutiedot lain
   vaatimalla tavalla. Peruste: sopimus ja kirjanpitovelvollisuus.
 - **Kirjautuminen:** yksi eväste pitää sinut kirjautuneena 30 päivää tai
   kunnes kirjaudut ulos. Se on palvelulle välttämätön, joten siihen ei kysytä
   suostumusta. Kirjautumislinkit toimivat kerran 30 minuutin ajan. Evästeiden
-  ja linkkien salaisuuksista tallennetaan vain sekoitetut muodot.
+  ja linkkien salaisuuksista tallennetaan vain sekoitetut muodot. Jotta
+  lomakkeilla ei voisi tulvia kenellekään sähköpostia, linkkien
+  lähetysajat osoitteeseen säilytetään vuorokauden, osoite vain
+  sekoitetussa muodossa. Peruste: oikeutettu etu.
 - **Palvelimen lokit:** verkkopalvelin kirjaa pyynnöt IP-osoitteineen
   palvelun turvaamiseksi ja vikojen selvittämiseksi. Niitä säilytetään
   enintään 30 päivää. Peruste: oikeutettu etu.
@@ -68,8 +73,8 @@ myydä tai käytetä markkinointiin.
   Sähköposti kertoo siitä kuukautta ennen; kirjautuminen säilyttää tilin.
 - Kehittäjän osoite säilyy kehittäjien luettelossa, kunnes pyydät poistamaan
   sen tai et enää auta koulun kehittämisessä.
-- Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua.
-  Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
+- Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua ja
+  niiden lähetysajat vuorokauden kuluttua. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
 
 ## Oikeutesi
 
