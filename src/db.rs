@@ -15,7 +15,10 @@ pub async fn open(url: &str) -> Result<SqlitePool, sqlx::Error> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .busy_timeout(std::time::Duration::from_secs(10))
-        .foreign_keys(true);
+        .foreign_keys(true)
+        // Deleted accounts are overwritten, not left in the file's free
+        // pages, where backups would copy them
+        .pragma("secure_delete", "ON");
     migrate(SqlitePoolOptions::new().connect_with(options).await?).await
 }
 

@@ -62,6 +62,8 @@ used for marketing.
   [Mailjet's privacy policy](https://www.mailjet.com/legal/privacy-policy/).
   The emails aren't tracked: whether you open them or click their links
   isn't recorded.
+- **A backup provider** keeps encrypted backups of the server, which it
+  cannot read.
 
 ## How long the data is kept
 
@@ -76,6 +78,8 @@ used for marketing.
   taken off it, or you no longer help to develop the school.
 - Login links are removed once used, or after 30 minutes, and the times they
   were sent after a day. A login ends after 30 days, or when you log out.
+- Backups of the server, for recovering from a failure, are kept for up to 3
+  months, so data deleted from the service is gone from them by then too.
 
 ## Your rights
 

@@ -61,6 +61,8 @@ myydä tai käytetä markkinointiin.
   [Mailjetin tietosuojakäytäntö](https://www.mailjet.com/legal/privacy-policy/).
   Sähköposteja ei seurata: niiden avaamista tai niiden linkkien
   klikkaamista ei kirjata.
+- **Varmuuskopiopalvelu** säilyttää palvelimen salattuja varmuuskopioita,
+  joita se ei voi lukea.
 
 ## Kuinka kauan tietoja säilytetään
 
@@ -75,6 +77,9 @@ myydä tai käytetä markkinointiin.
   sen tai et enää auta koulun kehittämisessä.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua ja
   niiden lähetysajat vuorokauden kuluttua. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
+- Palvelimen varmuuskopiot, joilla palvelu palautetaan vikatilanteessa,
+  säilytetään enintään 3 kuukautta, joten palvelusta poistetut tiedot
+  häviävät niistäkin viimeistään silloin.
 
 ## Oikeutesi
 
