@@ -1,4 +1,4 @@
-Päivitetty 18.12.2026
+Päivitetty 19.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -48,6 +48,9 @@ Sähköposti: timo@taichichuan.mobi
   ostovahvistukset ja tiliäsi koskevat ilmoitukset) kulkevat Mailjetin kautta,
   joka kirjaa ne vastaanottajineen niiden toimittamiseksi ja vikojen
   selvittämiseksi. Peruste: sopimus ja oikeutettu etu.
+- **Sinun sähköpostisi:** jos kirjoitat minulle, osoitettasi, viestiäsi ja
+  sen liitteitä, kuten kuvaa tai videota itsestäsi, käytetään sinulle
+  vastaamiseen. Peruste: oikeutettu etu.
 
 Sivustolla ei ole analytiikkaa, mainontaa eikä seurantaevästeitä, eikä tietoja
 myydä tai käytetä markkinointiin.
@@ -77,6 +80,8 @@ myydä tai käytetä markkinointiin.
   sen tai et enää auta koulun kehittämisessä.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua ja
   niiden lähetysajat vuorokauden kuluttua. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
+- Minulle lähettämäsi sähköpostit poistetaan vuoden kuluessa viimeisestä
+  viestistä tai aiemmin, jos pyydät.
 - Palvelimen varmuuskopiot, joilla palvelu palautetaan vikatilanteessa,
   säilytetään enintään 3 kuukautta, joten palvelusta poistetut tiedot
   häviävät niistäkin viimeistään silloin.

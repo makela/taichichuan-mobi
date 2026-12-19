@@ -1,4 +1,4 @@
-Updated 18 December 2026
+Updated 19 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -49,6 +49,9 @@ Email: timo@taichichuan.mobi
   notices about your account) go through Mailjet, which logs them with their
   recipients to deliver them and to find faults. Basis: contract and
   legitimate interest.
+- **Your emails:** if you write to me, your address, your message and
+  anything you attach, such as a photo or a video of yourself, are used to
+  answer you. Basis: legitimate interest.
 
 There are no analytics, advertising or tracking cookies, and no data is sold or
 used for marketing.
@@ -78,6 +81,8 @@ used for marketing.
   taken off it, or you no longer help to develop the school.
 - Login links are removed once used, or after 30 minutes, and the times they
   were sent after a day. A login ends after 30 days, or when you log out.
+- Emails you send me are deleted within a year of the last message, or sooner
+  if you ask.
 - Backups of the server, for recovering from a failure, are kept for up to 3
   months, so data deleted from the service is gone from them by then too.
 
