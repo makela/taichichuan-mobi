@@ -30,7 +30,10 @@ use crate::lessons::{
 use crate::mail::{self, Encryption, Mailer};
 use crate::names::{self, Direction, Form as NameForm};
 use crate::stripe::{self, PaidCheckout, Stripe, Webhook};
-use crate::{Language, LanguageQuery, Translations, handler_404, layout, linked_markup, not_found};
+use crate::{
+    Language, LanguageQuery, TEACHER_EMAIL, Translations, handler_404, layout, linked_markup,
+    not_found, teacher_mailto,
+};
 
 const SESSION_COOKIE: &str = "session";
 
@@ -2940,6 +2943,23 @@ fn blog_link(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -
     }
 }
 
+/// The way to ask the teacher about a lesson: an email that tells in its
+/// subject which one. The address is written out, for those whose browser
+/// opens no email program.
+fn ask_teacher(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -> Markup {
+    let mailto = teacher_mailto(&format!(
+        "{}: {}, {}",
+        t.ask_subject,
+        set.title(language),
+        lesson.title(language)
+    ));
+    html! {
+        p.ask-teacher {
+            (linked_markup(t.ask_teacher, &[("email", mailto.as_str(), TEACHER_EMAIL)]))
+        }
+    }
+}
+
 /// The lessons of the form at `position` whose names the visitor can
 /// practice: passed, and with names in Chinese too.
 fn passed_names<'a>(
@@ -3251,15 +3271,10 @@ async fn lesson_page(
                 (blog_link(t, set, lesson, language))
             }
             @if let Some(passing) = lesson.passing {
-                @if access == Access::Done && passing == Passing::Practice {
-                    @if paused {
-                        (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
+                @if access == Access::Done {
+                    @if passing != Passing::Practice {
+                        (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     }
-                    @if set_passed {
-                        (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
-                    }
-                } @else if access == Access::Done {
-                    (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     @if paused {
                         (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
                     }
@@ -3286,6 +3301,9 @@ async fn lesson_page(
         @if let Some(next) = next {
             (next_link(t, set, next, paused, language))
             (early_links(t, set, id, language))
+        }
+        @if access.is_open() {
+            (ask_teacher(t, set, lesson, language))
         }
         @if members.develops(visit.user.as_ref()) && lesson.passing.is_some() {
             (dev_progress_tools(set, lesson, access, waiting, language))
@@ -5890,6 +5908,29 @@ mod tests {
             "{}",
             reply.body
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn open_lessons_tell_how_to_ask_the_teacher() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        // Not yet open: nothing to ask about.
+        let reply = site
+            .get("/courses/slow-set/opening?lang=en", Some(&session))
+            .await?;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        assert!(!reply.body.contains("ask-teacher"), "{}", reply.body);
+        // The lesson is in the email's subject.
+        let reply = site
+            .get("/courses/slow-set/preparation?lang=fi", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"<p class="ask-teacher">Jäikö jokin epäselväksi? Kirjoita minulle osoitteeseen <a href="mailto:timo@taichichuan.mobi?subject=Kysymys%3A%20Hidas%20sarja%2C%20Valmistautuminen">timo@taichichuan.mobi</a>. Voit liittää"#), "{}", reply.body);
+        // Exercises have it too.
+        let reply = site
+            .get("/practices/silk-reeling?lang=en", Some(&session))
+            .await?;
+        assert!(reply.body.contains(r#"Write to me at <a href="mailto:timo@taichichuan.mobi?subject=Question%3A%20Practices%2C%20Silk%20Reeling">timo@taichichuan.mobi</a>"#), "{}", reply.body);
         Ok(())
     }
 

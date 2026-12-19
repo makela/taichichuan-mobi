@@ -1301,6 +1301,11 @@ a.button:hover {
   background: rgb(147 197 253 / 0.35);
 }
 
+/* Last on a lesson's page: how to ask the teacher about it */
+.ask-teacher {
+  margin: 1rem 2.25rem 0.5rem;
+}
+
 /* Under a movement's lesson: what the blog has written about it */
 .blog-link {
   margin: 0.25rem 2.25rem 0.5rem;
