@@ -2416,7 +2416,9 @@ fn video_player(src: &str, caption: &str, language: Language) -> String {
     let t = crate::Translations::for_language(language);
     html! {
         figure.lesson-video {
-            video controls preload="metadata" controlslist="nodownload" src=(src) {
+            // Named by its caption, so that screen readers tell videos apart
+            video controls preload="metadata" controlslist="nodownload" src=(src)
+                aria-label=[(!caption.is_empty()).then_some(caption)] {
                 (t.video_unsupported)
             }
             @if !caption.is_empty() {
@@ -2776,7 +2778,7 @@ mod tests {
         };
         let (html, names) = joined_text(source, "/courses/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
-        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure>\n<p>Between.</p>\n"), "{html}");
+        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\" aria-label=\"Swing &lt;hands&gt; front\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure>\n<p>Between.</p>\n"), "{html}");
         assert!(html.contains("<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
         // Other images stay images
         assert!(
@@ -2785,7 +2787,7 @@ mod tests {
         );
         let (html, _) = joined_text("![Edestä](front.mp4)", "/v/", &links, Language::Fi)?;
         assert!(
-            html.contains("src=\"/v/front.mp4?lang=fi\">Selaimesi ei pysty"),
+            html.contains("src=\"/v/front.mp4?lang=fi\" aria-label=\"Edestä\">Selaimesi ei pysty"),
             "{html}"
         );
         Ok(())
@@ -3562,6 +3564,15 @@ mod tests {
         let question = &set.lessons[5].questions[0];
         assert_eq!(question.places(), Some(2));
         assert!(!question.ordered());
+        // Each list has a name of its own for screen readers.
+        let t = crate::Translations::for_language(Language::En);
+        let lesson = &set.lessons[5];
+        let quiz =
+            crate::members::quiz_form(&t, set, lesson, &[(0, question)], Language::En, None).0;
+        for number in 1..=2 {
+            let list = format!(r#"<select name="q0" required aria-label="Answer {number}">"#);
+            assert!(quiz.contains(&list), "{quiz}");
+        }
         assert!(set.is_right(question, &["c", "d"]));
         assert!(set.is_right(question, &["d", "c"]));
         assert!(!set.is_right(question, &["c", "c"]));

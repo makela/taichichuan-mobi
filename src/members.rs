@@ -589,7 +589,14 @@ fn page_with_head(
 
 /// The form asking for a link to log in or to register. `email` is what was
 /// typed before, if anything.
-pub fn email_form(t: &Translations, language: Language, kind: LinkKind, email: &str) -> Markup {
+/// `invalid`: the address typed wasn't one, as the error above tells.
+pub fn email_form(
+    t: &Translations,
+    language: Language,
+    kind: LinkKind,
+    email: &str,
+    invalid: bool,
+) -> Markup {
     let action = match kind {
         LinkKind::Login => "/login",
         LinkKind::Register => "/register",
@@ -599,7 +606,8 @@ pub fn email_form(t: &Translations, language: Language, kind: LinkKind, email: &
     html! {
         form.email-form method="post" action=(href(action, language)) {
             label for="email" { (t.email_label) }
-            input #email type="email" name="email" value=(email) required autocomplete="email";
+            input #email type="email" name="email" value=(email) required autocomplete="email"
+                aria-invalid=[invalid.then_some("true")] aria-describedby=[invalid.then_some("error")];
             @if kind == LinkKind::Register {
                 label.checkbox {
                     input type="checkbox" name="terms" value="yes" required;
@@ -647,9 +655,9 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
             h2.visually-hidden { (title) }
             p { (intro) }
             @if let Some(error) = error {
-                p.error role="alert" { (error) }
+                p.error #error role="alert" { (error) }
             }
-            (email_form(t, language, kind, email))
+            (email_form(t, language, kind, email, error == Some(t.invalid_email)))
             p { (other) }
         },
     )
@@ -3796,7 +3804,7 @@ fn passed_lesson(
     let new = new_questions(lesson, progress);
     html! {
         (quiz_answers(t, set, lesson, &new, language))
-        p.lesson-passed #passed {
+        p.lesson-passed #passed tabindex="-1" {
             span.lesson-status.done { (PreEscaped(ICON_DONE)) }
             @if right { (t.quiz_right) " " }
             (t.lesson_done)
@@ -3881,7 +3889,7 @@ fn new_questions_note(
 /// A quiz lesson's questions, each with its choices in a random order.
 /// After a wrong answer, `kept` has the answers to choose again and the
 /// questions answered wrong, see [`QUIZ_WRONG_QUESTION`].
-fn quiz_form(
+pub(crate) fn quiz_form(
     t: &Translations,
     set: &Set,
     lesson: &Lesson,
@@ -3898,7 +3906,9 @@ fn quiz_form(
     };
     let action = href(&format!("{}/{}/answer", set.path(), lesson.slug), language);
     html! {
-        form.quiz #quiz method="post" action=(action) {
+        // Focusable, as the passed note is: after an answer the focus moves
+        // there with the page, and a screen reader goes on from there.
+        form.quiz #quiz method="post" action=(action) tabindex="-1" {
             @if kept.is_some() {
                 p.error role="alert" { (t.quiz_wrong) }
             }
@@ -3923,7 +3933,10 @@ fn quiz_form(
                             };
                             label.place {
                                 @if question.ordered() { (index + 1) ". " }
-                                select name=(name) required {
+                                // The number names a list in an order.
+                                @let label = (!question.ordered())
+                                    .then(|| t.quiz_place.replace("{number}", &(index + 1).to_string()));
+                                select name=(name) required aria-label=[label] {
                                     option value="" { (t.quiz_choose) }
                                     @for choice in choices {
                                         option value=(choice.value) selected[chosen == Some(choice.value)] {
@@ -4787,6 +4800,23 @@ mod tests {
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(reply.body.contains("Please check the email address."));
         assert!(reply.body.contains(r#"value="ann@""#));
+        // The field tells what's wrong with it, also to a screen reader.
+        assert!(
+            reply
+                .body
+                .contains(r#"aria-invalid="true" aria-describedby="error""#)
+        );
+        assert!(
+            reply
+                .body
+                .contains(r#"<p class="error" id="error" role="alert">"#)
+        );
+        // Not when only the terms weren't accepted
+        let reply = site
+            .post("/register?lang=en", None, "email=ann%40example.fi")
+            .await?;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!reply.body.contains("aria-invalid"), "{}", reply.body);
         assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
         Ok(())
     }
@@ -5247,7 +5277,7 @@ mod tests {
         let reply = site
             .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<form class="quiz" id="quiz" method="post" action="/courses/slow-set/opening/answer?lang=en"><fieldset><legend>What's the name of the next movement?</legend>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<form class="quiz" id="quiz" method="post" action="/courses/slow-set/opening/answer?lang=en" tabindex="-1"><fieldset><legend>What's the name of the next movement?</legend>"#), "{}", reply.body);
         assert!(reply.body.contains(
             r#"<input type="radio" name="q0" value="single-whip" required> Single Whip</label>"#
         ));
@@ -5359,7 +5389,7 @@ mod tests {
                 Some(&session),
             )
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this class.</p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed" tabindex="-1"><span class="lesson-status done">{ICON_DONE}</span>Right! You have passed this class.</p>"#)));
         assert!(reply.body.contains(
             r#"Next: <a href="/courses/slow-set/single-whip?lang=en" rel="next">Single Whip</a> →"#
         ));
@@ -5367,7 +5397,7 @@ mod tests {
         let reply = site
             .get("/courses/slow-set/opening?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed"><span class="lesson-status done">{ICON_DONE}</span>You have passed this class.</p>"#)));
+        assert!(reply.body.contains(&format!(r#"<p class="lesson-passed" id="passed" tabindex="-1"><span class="lesson-status done">{ICON_DONE}</span>You have passed this class.</p>"#)));
         assert!(!reply.body.contains(r#"class="quiz""#));
         // Answering again changes nothing.
         let reply = site
@@ -6490,7 +6520,7 @@ mod tests {
         let reply = site
             .get("/courses/slow-set/opening?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<figure class="lesson-video"><video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/opening/videos/video.mp4?lang=fi">"#));
+        assert!(reply.body.contains(r#"<figure class="lesson-video"><video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/opening/videos/video.mp4?lang=fi""#));
         assert!(reply.body.contains("<figcaption>Avaus edestä</figcaption>"));
         let reply = site
             .get("/courses/slow-set/preparation?lang=en", Some(&session))
@@ -6592,7 +6622,7 @@ mod tests {
         let reply = site
             .get("/courses/slow-set?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/videos/intro.mp4?lang=fi">"#));
+        assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/videos/intro.mp4?lang=fi""#));
         assert!(reply.body.contains("<figcaption>Koko sarja</figcaption>"));
         assert!(!reply.body.contains("<details"));
         // Once a lesson of the set is passed, the intro is folded, to open.

@@ -488,6 +488,10 @@ struct Translations {
     quiz_wrong_question: &'static str,
     quiz_right: &'static str,
     quiz_choose: &'static str,
+    /// What screen readers call each list of an answer in any order
+    quiz_place: &'static str,
+    /// For keyboards and screen readers, first on every page
+    skip_link: &'static str,
     /// Questions added to a lesson after the member passed it: the heading
     /// over them on the lesson, and the note in the list of lessons
     new_question: &'static str,
@@ -666,6 +670,8 @@ impl Translations {
                 quiz_wrong_question: "This one isn't right yet.",
                 quiz_right: "Right!",
                 quiz_choose: "Choose…",
+                quiz_place: "Answer {number}",
+                skip_link: "Skip to the content",
                 new_question: "New question",
                 new_questions: "New questions",
                 new_question_in: "There's a new question for you in {lesson}.",
@@ -810,6 +816,8 @@ impl Translations {
                 quiz_wrong_question: "Tämä ei ole vielä oikein.",
                 quiz_right: "Oikein!",
                 quiz_choose: "Valitse…",
+                quiz_place: "Vastaus {number}",
+                skip_link: "Siirry sisältöön",
                 new_question: "Uusi kysymys",
                 new_questions: "Uusia kysymyksiä",
                 new_question_in: "Sinulle on uusi kysymys oppitunnilla {lesson}.",
@@ -1028,6 +1036,9 @@ fn layout(
                 (head)
             }
             body {
+                // Seen only when the keyboard gets to it: past the links
+                // that are the same on every page.
+                a.skip-link href="#content" { (t.skip_link) }
                 // The logo, as high as the language and the site's name
                 // beside it together; the front page has the name as its
                 // heading. Under the line, `under_line`.
@@ -1056,7 +1067,7 @@ fn layout(
                 div.masthead {
                     (under_line)
                 }
-                main {
+                main #content tabindex="-1" {
                     (content)
                 }
                 // With `site_info` (the account page): the terms, the
@@ -1628,6 +1639,17 @@ mod tests {
         for lang in ["en", "fi"] {
             let (_, _, body) = get(&format!("/?lang={lang}"), None).await?;
             assert!(!body.contains('{'), "unresolved placeholder in {lang} page");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pages_start_with_a_link_past_the_menu() -> TestResult {
+        for (language, text) in [("en", "Skip to the content"), ("fi", "Siirry sisältöön")] {
+            let (_, _, body) = get(&format!("/?lang={language}"), None).await?;
+            let link = format!(r##"<body><a class="skip-link" href="#content">{text}</a>"##);
+            assert!(body.contains(&link), "{body}");
+            assert!(body.contains(r#"<main id="content" tabindex="-1">"#));
         }
         Ok(())
     }
