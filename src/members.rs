@@ -3663,11 +3663,13 @@ fn watch_first(
 ) -> Markup {
     let path = format!("{}/{}", set.path(), lesson.slug);
     html! {
-        p.watch-first {
+        p.watch-first role="status" {
             span.lesson-status.open { (PreEscaped(ICON_PLAY_SMALL)) }
-            span {
+            span.not-yet {
                 @if passing == Passing::Quiz { (t.watch_first_quiz) } @else { (t.watch_first_practice) }
             }
+            // Shown by the script while the video repeats
+            span.go-on hidden { a href=(href(&path, language)) { (t.watched_go_on) } }
         }
         noscript {
             @if passing == Passing::Quiz {
@@ -5186,6 +5188,12 @@ mod tests {
             "{body}"
         );
         assert!(body.contains("watched.js"), "{body}");
+        // The video can be repeated and slowed down; a script sees to it
+        assert_eq!(body.matches("video-tools.js").count(), 1, "{body}");
+        assert!(
+            body.contains(r#"<span class="go-on" hidden><a href="/courses/form/a?lang=en">You've watched the video: go on</a></span>"#),
+            "{body}"
+        );
         assert!(
             body.contains(r#"data-video="/courses/form/a/videos/video.mp4" data-post="/courses/form/a/watched?lang=en""#),
             "{body}"

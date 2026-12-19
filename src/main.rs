@@ -575,6 +575,8 @@ struct Translations {
     /// been watched to the end
     watch_first_quiz: &'static str,
     watch_first_practice: &'static str,
+    /// The link in their place once it's watched, while the video repeats
+    watched_go_on: &'static str,
     /// Without scripts, saying a class's video is watched
     watched_button: &'static str,
     tomorrow: &'static str,
@@ -593,6 +595,11 @@ struct Translations {
     server_error: &'static str,
     /// Under a lesson's first video, see `lessons::render_lesson_text`
     video_unsupported: &'static str,
+    /// The buttons under a video
+    video_speed: &'static str,
+    video_speed_slower: &'static str,
+    video_speed_half: &'static str,
+    video_repeat: &'static str,
     /// In place of a video for visitors not logged in, see
     /// `lessons::video_placeholder`
     video_placeholder: &'static str,
@@ -737,6 +744,7 @@ impl Translations {
                 pause_today: "That's all for now. Practice these movements; the next class opens {when}.",
                 watch_first_quiz: "The questions appear here once you've watched the video to the end.",
                 watch_first_practice: "The class is passed once you've watched the video to the end.",
+                watched_go_on: "You've watched the video: go on",
                 watched_button: "I've watched the video",
                 tomorrow: "tomorrow",
                 opens_tomorrow_label: "Opens tomorrow",
@@ -749,6 +757,10 @@ impl Translations {
                 server_error_title: "Something went wrong",
                 server_error: "Please try again in a while.",
                 video_unsupported: "Your browser can't play this video.",
+                video_speed: "Speed",
+                video_speed_slower: "0.75×",
+                video_speed_half: "0.5×",
+                video_repeat: "Repeat",
                 video_placeholder: "{login} or {register} to watch the video.",
                 lesson_count: "{count} classes",
                 practice_count: "{count} practices",
@@ -883,6 +895,7 @@ impl Translations {
                 pause_today: "Tämä riittää tältä erää. Harjoittele näitä liikkeitä; seuraava oppitunti avautuu {when}.",
                 watch_first_quiz: "Kysymykset tulevat tähän, kun olet katsonut videon loppuun.",
                 watch_first_practice: "Oppitunti merkitään läpäistyksi, kun olet katsonut videon loppuun.",
+                watched_go_on: "Olet katsonut videon: jatka tästä",
                 watched_button: "Olen katsonut videon",
                 tomorrow: "huomenna",
                 opens_tomorrow_label: "Avautuu huomenna",
@@ -895,6 +908,10 @@ impl Translations {
                 server_error_title: "Jokin meni vikaan",
                 server_error: "Yritä hetken päästä uudelleen.",
                 video_unsupported: "Selaimesi ei pysty toistamaan tätä videota.",
+                video_speed: "Nopeus",
+                video_speed_slower: "0,75×",
+                video_speed_half: "0,5×",
+                video_repeat: "Toista jatkuvasti",
                 video_placeholder: "{login} tai {register} katsoaksesi videon.",
                 lesson_count: "{count} oppituntia",
                 practice_count: "{count} harjoitusta",
@@ -1034,6 +1051,9 @@ fn layout(
                     link rel="preload" href=(font) as="font" type="font/woff2" crossorigin;
                 }
                 (head)
+                @if content.0.contains(r#"class="video-tools""#) {
+                    script src=(assets::url("video-tools.js")) defer {}
+                }
             }
             body {
                 // Seen only when the keyboard gets to it: past the links

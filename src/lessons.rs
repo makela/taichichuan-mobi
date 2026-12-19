@@ -2411,7 +2411,7 @@ fn video_placeholder(caption: &str, language: Language) -> String {
 
 const ICON_PLAY: &str = r#"<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 15v18l15-9z" fill="currentColor"/></svg>"#;
 
-/// A lesson's video player, with its caption.
+/// A lesson's video player, with its buttons and caption.
 fn video_player(src: &str, caption: &str, language: Language) -> String {
     let t = crate::Translations::for_language(language);
     html! {
@@ -2420,6 +2420,17 @@ fn video_player(src: &str, caption: &str, language: Language) -> String {
             video controls preload="metadata" controlslist="nodownload" src=(src)
                 aria-label=[(!caption.is_empty()).then_some(caption)] {
                 (t.video_unsupported)
+            }
+            // For practicing along, see dist/video-tools.js. Hidden without
+            // scripts.
+            div.video-tools {
+                span role="group" aria-label=(t.video_speed) {
+                    span aria-hidden="true" { (t.video_speed) }
+                    @for (speed, label) in [("1", "1×"), ("0.75", t.video_speed_slower), ("0.5", t.video_speed_half)] {
+                        button type="button" data-speed=(speed) aria-pressed=(if speed == "1" { "true" } else { "false" }) { (label) }
+                    }
+                }
+                button type="button" data-repeat aria-pressed="false" { (t.video_repeat) }
             }
             @if !caption.is_empty() {
                 figcaption { (caption) }
@@ -2778,8 +2789,16 @@ mod tests {
         };
         let (html, names) = joined_text(source, "/courses/a/b/videos/", &links, Language::En)?;
         assert_eq!(names, ["front.mp4", "steps.mp4"]);
-        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\" aria-label=\"Swing &lt;hands&gt; front\">Your browser can't play this video.</video><figcaption>Swing &lt;hands&gt; front</figcaption></figure>\n<p>Between.</p>\n"), "{html}");
-        assert!(html.contains("<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video></figure>\n"), "{html}");
+        assert!(html.starts_with("<p>Before.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/front.mp4?lang=en\" aria-label=\"Swing &lt;hands&gt; front\">Your browser can't play this video.</video><div class=\"video-tools\">"), "{html}");
+        assert!(html.contains("</div><figcaption>Swing &lt;hands&gt; front</figcaption></figure>\n<p>Between.</p>\n"), "{html}");
+        // Each has the buttons for practicing along
+        for button in [
+            r#"<button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>"#,
+            r#"<button type="button" data-repeat aria-pressed="false">Repeat</button>"#,
+        ] {
+            assert_eq!(html.matches(button).count(), 2, "{html}");
+        }
+        assert!(html.contains("<p>Between.</p>\n<figure class=\"lesson-video\"><video controls preload=\"metadata\" controlslist=\"nodownload\" src=\"/courses/a/b/videos/steps.mp4?lang=en\">Your browser can't play this video.</video><div class=\"video-tools\">"), "{html}");
         // Other images stay images
         assert!(
             html.contains(r#"<img src="p.png" alt="A picture" />"#),
