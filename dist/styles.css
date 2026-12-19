@@ -121,7 +121,7 @@ footer {
   opacity: 1;
   margin-left: 1rem;
   margin-right: 1rem;
-  font-size: 0.8125rem;
+  font-size: 0.9375rem;
   text-align: left;
   padding-top: 1rem;
   padding-bottom: 3rem;
@@ -442,8 +442,15 @@ p {
   color: #93c5fd;
 }
 
+/* Dimmed, but still readable: 60% gives a contrast of about 5:1. Its number
+   and notes are dimmed with it, not a second time. */
 .lessons li.locked {
-  opacity: 0.55;
+  opacity: 0.6;
+}
+
+.lessons li.locked .movement-numbers,
+.lessons li.locked .lesson-meta {
+  opacity: 1;
 }
 
 /* Waiting for tomorrow after a pause: not passed yet, so not in the green
@@ -483,7 +490,7 @@ p {
 p.lesson-meta {
   margin-top: 1rem;
   padding-bottom: 0;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 /* Above a lesson's title, the set it is in: its name in the headings'
@@ -711,7 +718,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 /* Members' pages */
 .member-nav {
   margin-top: 0.5rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   opacity: 0.8;
   text-align: right;
 }
@@ -828,7 +835,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 
 .quiz fieldset.wrong > .error {
   margin: 0 0 0.5rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .quiz legend {
@@ -955,7 +962,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 
 .lesson-video figcaption {
   margin-top: 0.25rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   opacity: 0.8;
 }
 
@@ -971,7 +978,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 
 /* A link to a reiteration where the movement comes again in the form */
 .form-place {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 /* Questions added to a lesson after the member passed it: amber, apart
@@ -988,7 +995,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 /* Developers only: the set's questions in all, above its lessons. */
 p.question-totals {
   margin: 0.5rem 2.25rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   color: #94a3b8;
 }
 
@@ -1167,7 +1174,7 @@ header.compact .logo svg {
 
   header.compact .site-tagline {
     display: block;
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
   }
 
   header.compact .tagline-separator {
