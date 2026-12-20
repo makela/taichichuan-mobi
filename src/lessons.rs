@@ -1289,7 +1289,7 @@ fn set_path(kind: Kind, slug: &str) -> String {
 }
 
 /// The site's pages at the top level, besides practices.
-const TOP_LEVEL_PAGES: [&str; 11] = [
+const TOP_LEVEL_PAGES: [&str; 12] = [
     "account",
     "courses",
     "favicon.ico",
@@ -1298,6 +1298,7 @@ const TOP_LEVEL_PAGES: [&str; 11] = [
     "logout",
     "privacy",
     "register",
+    "reminders",
     "static",
     "stripe",
     "terms",

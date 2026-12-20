@@ -715,6 +715,12 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   align-self: center;
 }
 
+/* The offer of reminders, close under the note on the pause */
+.lesson-reminders {
+  margin: 0.5rem 2.25rem 0.75rem;
+  font-size: 0.9375rem;
+}
+
 /* Members' pages */
 .member-nav {
   margin-top: 0.5rem;

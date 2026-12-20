@@ -1,5 +1,6 @@
-//! The emails: login links, purchase confirmations and warnings; and how they are sent: by SMTP, e.g. through the server's own mail server, or,
-//! without `SMTP_HOST`, only logged.
+//! The emails: login links, purchase confirmations, reminders and warnings;
+//! and how they are sent: by SMTP, e.g. through the server's own mail
+//! server, or, without `SMTP_HOST`, only logged.
 
 use lettre::message::header::{ContentType, HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
@@ -144,10 +145,13 @@ pub fn login_link(
         from,
         to,
         language,
-        subject,
-        &[greeting, &intro],
-        (button, link),
-        &[&format!("{expiry} {ignore}")],
+        &Letter {
+            subject,
+            before: &[greeting, &intro],
+            button: (button, link),
+            after: &[&format!("{expiry} {ignore}")],
+            off: None,
+        },
     )
 }
 
@@ -191,10 +195,13 @@ pub fn inactivity_warning(
         from,
         to,
         language,
-        subject,
-        &[greeting, &intro],
-        (button, login_link),
-        &[outro],
+        &Letter {
+            subject,
+            before: &[greeting, &intro],
+            button: (button, login_link),
+            after: &[outro],
+            off: None,
+        },
     )
 }
 
@@ -245,10 +252,81 @@ pub fn course_bought(
         from,
         to,
         language,
-        &subject,
-        &before,
-        (button, link),
-        &[outro],
+        &Letter {
+            subject: &subject,
+            before: &before,
+            button: (button, link),
+            after: &[outro],
+            off: None,
+        },
+    )
+}
+
+/// The lesson a member takes next, for a reminder.
+pub struct NextLesson<'a> {
+    /// The course it's in, and how many of its `lessons` are passed.
+    pub set: &'a str,
+    pub passed: usize,
+    pub lessons: usize,
+    pub title: &'a str,
+    pub link: &'a str,
+}
+
+/// The reminder that the lesson `next` is waiting, as written in
+/// `language`, with the link `off` to get no more of them.
+pub fn reminder(
+    from: &Mailbox,
+    to: &str,
+    language: Language,
+    next: &NextLesson,
+    off: &str,
+) -> Result<Message, String> {
+    let NextLesson {
+        set,
+        passed,
+        lessons,
+        title,
+        link,
+    } = next;
+    let (subject, greeting, intro, advice, button, why, off_label) = match language {
+        Language::En => (
+            format!("Your next class is waiting: {title}"),
+            "Hi!",
+            format!(
+                "You are partway through the {set}: {passed} of {lessons} classes passed. Next is \
+                 {title}."
+            ),
+            "Go over the movements you already know first.",
+            "Go to the class",
+            "You get this because you asked to be reminded. At most two come, until you visit \
+             the site again.",
+            "Turn the reminders off",
+        ),
+        Language::Fi => (
+            format!("Seuraava oppituntisi odottaa: {title}"),
+            "Hei!",
+            format!(
+                "{set} on sinulla kesken: {passed}/{lessons} oppituntia läpäisty. \
+                 Seuraavana on {title}."
+            ),
+            "Kertaa ensin jo oppimasi liikkeet.",
+            "Siirry oppitunnille",
+            "Saat tämän, koska pyysit muistutusta. Niitä tulee enintään kaksi, kunnes käyt taas \
+             sivustolla.",
+            "Lopeta muistutukset",
+        ),
+    };
+    email(
+        from,
+        to,
+        language,
+        &Letter {
+            subject: &subject,
+            before: &[greeting, &intro, advice],
+            button: (button, link),
+            after: &[why],
+            off: Some((off_label, off)),
+        },
     )
 }
 
@@ -275,6 +353,23 @@ fn untracked(builder: lettre::message::MessageBuilder) -> lettre::message::Messa
         ))
 }
 
+/// Headers for the mail program's own "Unsubscribe": a press of it posts to
+/// the link `off`, without opening it (RFC 8058).
+fn unsubscribable(
+    builder: lettre::message::MessageBuilder,
+    off: &str,
+) -> lettre::message::MessageBuilder {
+    builder
+        .raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("List-Unsubscribe"),
+            format!("<{off}>"),
+        ))
+        .raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("List-Unsubscribe-Post"),
+            "List-Unsubscribe=One-Click".to_string(),
+        ))
+}
+
 /// A plain note to the site's admin about something to do by hand.
 pub fn admin_notice(
     from: &Mailbox,
@@ -291,17 +386,28 @@ pub fn admin_notice(
         .map_err(|error| error.to_string())
 }
 
-/// An email as they all are: paragraphs, a button with its link, more
-/// paragraphs and the signature with the site and the business ID, as HTML and as plain text.
-fn email(
-    from: &Mailbox,
-    to: &str,
-    language: Language,
-    subject: &str,
-    before: &[&str],
-    (button, link): (&str, &str),
-    after: &[&str],
-) -> Result<Message, String> {
+/// What an email says: paragraphs, a button with its link and more
+/// paragraphs.
+struct Letter<'a> {
+    subject: &'a str,
+    before: &'a [&'a str],
+    button: (&'a str, &'a str),
+    after: &'a [&'a str],
+    /// In the emails one can stop getting, the link for it, after the rest;
+    /// mail programs show it as "Unsubscribe" too.
+    off: Option<(&'a str, &'a str)>,
+}
+
+/// An email as they all are: the letter and the signature with the site and
+/// the business ID, as HTML and as plain text.
+fn email(from: &Mailbox, to: &str, language: Language, letter: &Letter) -> Result<Message, String> {
+    let Letter {
+        subject,
+        before,
+        button: (button, link),
+        after,
+        off,
+    } = *letter;
     let to: Mailbox = to.parse().map_err(|error| format!("{to}: {error}"))?;
     let business_id = match language {
         Language::En => "Business ID",
@@ -309,9 +415,10 @@ fn email(
     };
     let signature = format!("Taiji-Timo · {} · {business_id} 2212553-3", site_of(link));
     let text = format!(
-        "{}\n\n{link}\n\n{}\n\nTimo\n{signature}\n",
+        "{}\n\n{link}\n\n{}\n\n{}Timo\n{signature}\n",
         before.join("\n\n"),
-        after.join("\n\n")
+        after.join("\n\n"),
+        off.map_or(String::new(), |(label, off)| format!("{label}: {off}\n\n"))
     );
     let html = html! {
         (maud::DOCTYPE)
@@ -330,6 +437,9 @@ fn email(
                         }
                     }
                     @for paragraph in after { p { (paragraph) } }
+                    @if let Some((label, off)) = off {
+                        p { a href=(off) style="color:#182939" { (label) } }
+                    }
                     p {
                         "Timo" br;
                         span style="color:#5b6b7a;font-size:14px" { (signature) }
@@ -338,10 +448,14 @@ fn email(
             }
         }
     };
-    untracked(Message::builder())
+    let mut builder = untracked(Message::builder())
         .from(from.clone())
         .to(to)
-        .subject(subject)
+        .subject(subject);
+    if let Some((_, off)) = off {
+        builder = unsubscribable(builder, off);
+    }
+    builder
         .multipart(MultiPart::alternative_plain_html(text, html.into_string()))
         .map_err(|error| error.to_string())
 }

@@ -35,6 +35,10 @@ use crate::{
     not_found, teacher_mailto,
 };
 
+mod reminders;
+
+pub use reminders::next_round as next_reminders;
+
 const SESSION_COOKIE: &str = "session";
 
 /// How many wrong choices a quiz question offers besides the answer.
@@ -257,6 +261,12 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/account", get(account_page))
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
+        .route("/reminders", post(reminders::change))
+        .route("/reminders/try", post(reminders::send_now))
+        .route(
+            "/reminders/off",
+            get(reminders::off_page).post(reminders::turn_off),
+        )
         .route("/courses/videos/{file}", get(course_video))
         .route("/stripe/webhook", post(stripe_webhook))
         .route("/terms", get(terms_page))
@@ -907,6 +917,11 @@ async fn confirm(
     if let Some(old) = &visit.session {
         members.accounts.end_session(old).await?;
     }
+    // The emails follow the language the member uses the site in.
+    members
+        .accounts
+        .set_language(user.id, visit.language)
+        .await?;
     let token = members.accounts.new_session(user.id, now).await?;
     tracing::info!(user = user.id, "Logged in");
     Ok((
@@ -990,6 +1005,7 @@ async fn account_page(
                         }
                     }
                 }
+                (reminders::account_section(&members, t, user, language))
                 h2 { (t.data_title) }
                 p { (t.data_info) }
                 p { a href=(href("/account/data", language)) download { (t.data_download) } }
@@ -2221,18 +2237,22 @@ impl Progress {
 impl Members {
     /// The progress of `visit`'s user, if logged in.
     async fn progress(&self, visit: &Visit) -> Result<Option<Progress>, Failure> {
-        let Some(user) = &visit.user else {
-            return Ok(None);
-        };
-        Ok(Some(Progress {
+        match &visit.user {
+            Some(user) => self.progress_of(user, Utc::now()).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn progress_of(&self, user: &User, now: DateTime<Utc>) -> Result<Progress, Failure> {
+        Ok(Progress {
             courses: self.courses(user).await?,
             completed: self.accounts.completed(user.id).await?,
             passed_today: self
                 .accounts
-                .completed_since(user.id, day_start(Utc::now()))
+                .completed_since(user.id, day_start(now))
                 .await?,
             new_questions: self.accounts.new_questions(user.id).await?,
-        }))
+        })
     }
 
     /// The slugs of the forms `user` owns as courses: those bought, and for
@@ -3285,6 +3305,8 @@ async fn lesson_page(
                     }
                     @if paused {
                         (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
+                        @let turned_on = given.contains(&("reminders".to_string(), "on".to_string()));
+                        @if let Some(offer) = reminders::offer(&visit, &lesson.key, turned_on) { (offer) }
                     }
                     @if set_passed {
                         (set_passed_note(&members.course, id.set, progress.as_ref(), t, language))
@@ -4495,6 +4517,352 @@ mod tests {
             "a member's kept"
         );
         assert!(id("back@example.test").await?.is_some(), "came back");
+        Ok(())
+    }
+
+    /// The emails sent after the first `sent`, with quoted-printable undone.
+    async fn emails_after(site: &Site, sent: usize) -> Vec<(String, String)> {
+        site.outbox.messages().await[sent..]
+            .iter()
+            .map(|(envelope, raw)| {
+                let to = envelope.to().iter().map(ToString::to_string).collect();
+                (to, raw.replace("=\r\n", "").replace("=3D", "="))
+            })
+            .collect()
+    }
+
+    /// The address in an email's link to turn the reminders off.
+    fn off_link(email: &str) -> Option<String> {
+        let header = email.split("List-Unsubscribe: <").nth(1)?;
+        let link = header.split('>').next()?;
+        Some(link.strip_prefix("https://example.test")?.to_string())
+    }
+
+    /// Registers `email` with the course, the first lesson passed; their id
+    /// and session.
+    async fn student(
+        site: &Site,
+        email: &str,
+    ) -> Result<(i64, String), Box<dyn std::error::Error>> {
+        let session = site.register(email).await?;
+        let accounts = &site.members.accounts;
+        let user = accounts.user_by_email(email).await?.ok_or("no user")?;
+        accounts.give_courses(user.id).await?;
+        let long_ago = Utc::now() - Duration::days(60);
+        accounts
+            .complete(user.id, "slow-set/preparation", long_ago)
+            .await?;
+        Ok((user.id, session))
+    }
+
+    #[test]
+    fn reminders_go_out_at_ten_in_finland() {
+        let utc = |text: &str| text.parse::<DateTime<Utc>>();
+        for (now, next) in [
+            ("2026-12-20T07:59:59Z", "2026-12-20T08:00:00Z"),
+            ("2026-12-20T08:00:00Z", "2026-12-21T08:00:00Z"),
+            // Past midnight, but before the day begins at 4:00
+            ("2026-12-20T23:00:00Z", "2026-12-21T08:00:00Z"),
+            // Summer time, and the nights it begins and ends
+            ("2026-07-01T06:59:00Z", "2026-07-01T07:00:00Z"),
+            ("2026-03-28T12:00:00Z", "2026-03-29T07:00:00Z"),
+            ("2026-10-24T12:00:00Z", "2026-10-25T08:00:00Z"),
+        ] {
+            assert_eq!(utc(now).map(next_reminders), utc(next), "{now}");
+        }
+    }
+
+    /// Two reminders at most while away, a week and a month after the last
+    /// visit, and again once back
+    #[tokio::test]
+    async fn reminds_twice_until_the_member_is_back() -> TestResult {
+        let site = site(false).await?;
+        let (id, session) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        accounts.set_reminders(id, true, Utc::now()).await?;
+        let seen = Utc::now();
+        accounts.set_last_seen(id, seen).await?;
+        let sent = site.outbox.messages().await.len();
+        let mut days = Vec::new();
+        for day in 1..90 {
+            let before = site.outbox.messages().await.len();
+            let now = seen + Duration::days(day) + Duration::minutes(1);
+            site.members.send_reminders(now).await?;
+            if site.outbox.messages().await.len() > before {
+                days.push(day);
+            }
+        }
+        assert_eq!(days, [7, 30]);
+        let emails = emails_after(&site, sent).await;
+        for (to, email) in &emails {
+            assert_eq!(to, "ann@example.fi");
+            for says in [
+                "Subject: Your next class is waiting: ",
+                "1 of 3 classes passed",
+                "https://example.test/courses/slow-set/opening?lang=en",
+                "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+                "Turn the reminders off: https://example.test/reminders/off?lang=en&token=",
+            ] {
+                assert!(email.contains(says), "{says}: {email}");
+            }
+        }
+        // A visit starts the count again.
+        accounts
+            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .await?;
+        site.get("/?lang=en", Some(&session)).await?;
+        site.members.send_reminders(Utc::now()).await?;
+        assert_eq!(site.outbox.messages().await.len(), sent + 2, "just back");
+        site.members
+            .send_reminders(Utc::now() + Duration::days(8))
+            .await?;
+        assert_eq!(site.outbox.messages().await.len(), sent + 3);
+        Ok(())
+    }
+
+    /// A first reminder late for some reason isn't followed by the second
+    /// the next day
+    #[tokio::test]
+    async fn a_late_first_reminder_puts_the_second_off() -> TestResult {
+        let site = site(false).await?;
+        let (id, _) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        accounts.set_reminders(id, true, Utc::now()).await?;
+        let now = Utc::now();
+        accounts.set_last_seen(id, now - Duration::days(40)).await?;
+        let sent = site.outbox.messages().await.len();
+        for (day, emails) in [(0, 1), (1, 1), (19, 1), (21, 2), (60, 2)] {
+            site.members
+                .send_reminders(now + Duration::days(day))
+                .await?;
+            let count = site.outbox.messages().await.len() - sent;
+            assert_eq!(count, emails, "day {day}");
+        }
+        Ok(())
+    }
+
+    /// Only those who asked, who have a class to go on to
+    #[tokio::test]
+    async fn reminds_nobody_without_a_reason() -> TestResult {
+        let site = site(false).await?;
+        let accounts = &site.members.accounts;
+        let now = Utc::now();
+        let away = now - Duration::days(8);
+        let sets = site.members.course.sets();
+
+        let (silent, _) = student(&site, "silent@example.fi").await?;
+        let (finished, _) = student(&site, "finished@example.fi").await?;
+        for lesson in sets.iter().flat_map(|set| &set.lessons) {
+            accounts.complete(finished, &lesson.key, away).await?;
+        }
+        let (starting, _) = student(&site, "starting@example.fi").await?;
+        accounts
+            .uncomplete(starting, &["slow-set/preparation"])
+            .await?;
+        // The free lessons passed, and the course not bought
+        let (free, _) = student(&site, "free@example.fi").await?;
+        for set in sets {
+            accounts.take_course(free, &set.slug).await?;
+        }
+        accounts.complete(free, "slow-set/opening", away).await?;
+        let (paused, _) = student(&site, "paused@example.fi").await?;
+        accounts.complete(paused, "slow-set/opening", now).await?;
+        for id in [finished, starting, free, paused] {
+            accounts.set_reminders(id, true, now).await?;
+        }
+        for id in [silent, finished, starting, free, paused] {
+            accounts.set_last_seen(id, away).await?;
+        }
+        let sent = site.outbox.messages().await.len();
+        site.members.send_reminders(now).await?;
+        assert_eq!(emails_after(&site, sent).await, []);
+        // The pause is over the next day: it wasn't counted as sent.
+        site.members.send_reminders(now + Duration::days(2)).await?;
+        let emails = emails_after(&site, sent).await;
+        assert_eq!(emails.len(), 1, "{emails:?}");
+        assert_eq!(emails[0].0, "paused@example.fi");
+        Ok(())
+    }
+
+    /// The link in a reminder turns them off without logging in, but not by
+    /// being opened; and the mail program's own button does at once
+    #[tokio::test]
+    async fn a_reminders_link_turns_them_off() -> TestResult {
+        let site = site(false).await?;
+        let (id, session) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let on = || async {
+            let user = accounts.user_by_id(id).await?;
+            Ok::<_, sqlx::Error>(user.is_some_and(|user| user.reminders))
+        };
+        accounts.set_reminders(id, true, Utc::now()).await?;
+        accounts
+            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .await?;
+        let sent = site.outbox.messages().await.len();
+        site.members.send_reminders(Utc::now()).await?;
+        let emails = emails_after(&site, sent).await;
+        let link = off_link(&emails[0].1).ok_or("no link")?;
+
+        let page = site.get(&link, None).await?;
+        assert_eq!(page.status, StatusCode::OK);
+        assert!(page.body.contains("no more reminders"), "{}", page.body);
+        assert_eq!(page.headers["x-robots-tag"], "noindex");
+        assert!(on().await?, "only opened");
+        let page = site.post(&link, None, "").await?;
+        assert_eq!(page.status, StatusCode::OK);
+        assert!(page.body.contains("The reminders are off"), "{}", page.body);
+        assert!(!on().await?);
+        // Opening it again says they're off, and the same link works after
+        // they've been turned on again.
+        let page = site.get(&link, None).await?;
+        assert!(page.body.contains("The reminders are off"), "{}", page.body);
+        site.post("/reminders?lang=en", Some(&session), "on=yes")
+            .await?;
+        assert!(on().await?);
+        let one_click = site.post(&link, None, "List-Unsubscribe=One-Click").await?;
+        assert_eq!(one_click.status, StatusCode::OK);
+        assert!(!on().await?);
+
+        for wrong in ["", "&token=", "&token=x", "&token=%22%3E"] {
+            let uri = format!("/reminders/off?lang=en{wrong}");
+            assert_eq!(site.get(&uri, None).await?.status, StatusCode::NOT_FOUND);
+            let reply = site.post(&uri, None, "").await?;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        }
+        Ok(())
+    }
+
+    /// Offered in the note on a pause while they're off, and on the account
+    /// page either way
+    #[tokio::test]
+    async fn reminders_are_offered_at_a_pause() -> TestResult {
+        let site = site(false).await?;
+        let (id, session) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let offer = "Remind me by email";
+        let lesson = "/courses/slow-set/opening?lang=en";
+        let page = site.get(lesson, Some(&session)).await?;
+        assert!(!page.body.contains(offer), "not passed: {}", page.body);
+        accounts
+            .complete(id, "slow-set/opening", Utc::now())
+            .await?;
+        let page = site.get(lesson, Some(&session)).await?;
+        assert!(page.body.contains(offer), "{}", page.body);
+        let reply = site
+            .post(
+                "/reminders?lang=en",
+                Some(&session),
+                "on=yes&lesson=slow-set%2Fopening",
+            )
+            .await?;
+        assert_eq!(
+            reply.location(),
+            "/courses/slow-set/opening?lang=en&reminders=on#reminders"
+        );
+        let page = site
+            .get(&format!("{lesson}&reminders=on"), Some(&session))
+            .await?;
+        assert!(
+            page.body.contains("if you&#39;re away") || page.body.contains("if you're away"),
+            "{}",
+            page.body
+        );
+        let page = site.get(lesson, Some(&session)).await?;
+        assert!(!page.body.contains(offer) && !page.body.contains("away for a week"));
+
+        let page = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(page.body.contains("The reminders are on."), "{}", page.body);
+        assert!(!page.body.contains("Development"), "{}", page.body);
+        let data = site.get("/account/data?lang=en", Some(&session)).await?;
+        let data: serde_json::Value = serde_json::from_str(&data.body)?;
+        assert!(data["account"]["reminders_on_since"].is_string(), "{data}");
+        // Somewhere else than a lesson of the course, back to the account
+        let reply = site
+            .post(
+                "/reminders?lang=en",
+                Some(&session),
+                "on=no&lesson=%2F%2Fevil.example%2Fx",
+            )
+            .await?;
+        assert_eq!(reply.location(), "/account?lang=en#reminders");
+        let page = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(page.body.contains("The reminders are off."));
+
+        let reply = site.post("/reminders?lang=en", None, "on=yes").await?;
+        assert_eq!(reply.location(), "/login?lang=en");
+        let reply = site
+            .post("/reminders/try?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "not a developer");
+        Ok(())
+    }
+
+    /// The emails are in the language the member last logged in or turned
+    /// the reminders on in, not the one they registered in
+    #[tokio::test]
+    async fn emails_follow_the_language_in_use() -> TestResult {
+        let site = site(false).await?;
+        let (id, session) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let language = || async {
+            let user = accounts.user_by_id(id).await?;
+            Ok::<_, sqlx::Error>(user.map(|user| user.language))
+        };
+        assert_eq!(language().await?, Some(Language::En));
+        site.post("/reminders?lang=fi", Some(&session), "on=yes")
+            .await?;
+        assert_eq!(language().await?, Some(Language::Fi));
+        accounts
+            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .await?;
+        let sent = site.outbox.messages().await.len();
+        site.members.send_reminders(Utc::now()).await?;
+        let emails = emails_after(&site, sent).await;
+        assert!(emails[0].1.contains("Siirry oppitunnille"), "{emails:?}");
+        assert!(emails[0].1.contains("kesken: 1/3 oppituntia"), "{emails:?}");
+        assert!(emails[0].1.contains("/opening?lang=fi"), "{emails:?}");
+
+        // Turning them off says nothing of the language.
+        site.post("/reminders?lang=en", Some(&session), "on=no")
+            .await?;
+        assert_eq!(language().await?, Some(Language::Fi));
+        // Reading pages doesn't change it, logging in does.
+        site.get("/account?lang=en", Some(&session)).await?;
+        assert_eq!(language().await?, Some(Language::Fi));
+        let token = accounts
+            .new_link(
+                "ann@example.fi",
+                Language::En,
+                LinkKind::Login,
+                Utc::now() + Duration::minutes(2),
+            )
+            .await?
+            .ok_or("no link")?;
+        site.post("/login/confirm?lang=en", None, &format!("token={token}"))
+            .await?;
+        assert_eq!(language().await?, Some(Language::En));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_developer_gets_the_reminder_at_once() -> TestResult {
+        let site = developer_site().await?;
+        let (id, session) = student(&site, "ann@example.fi").await?;
+        let accounts = &site.members.accounts;
+        let reply = site
+            .post("/reminders/try?lang=fi", Some(&session), "")
+            .await?;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "they're off");
+        accounts.set_reminders(id, true, Utc::now()).await?;
+        let sent = site.outbox.messages().await.len();
+        for _ in 0..2 {
+            let reply = site
+                .post("/reminders/try?lang=fi", Some(&session), "")
+                .await?;
+            assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+        }
+        assert_eq!(emails_after(&site, sent).await.len(), 2);
         Ok(())
     }
 

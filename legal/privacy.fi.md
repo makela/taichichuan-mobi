@@ -1,4 +1,4 @@
-Päivitetty 19.12.2026
+Päivitetty 20.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -34,6 +34,14 @@ Sähköposti: timo@taichichuan.mobi
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain
   Stripelle eivätkä koskaan taichichuan.mobille. Stripe säilyttää maksutiedot lain
   vaatimalla tavalla. Peruste: sopimus ja kirjanpitovelvollisuus.
+- **Muistutukset:** vain jos pyydät niitä, sinua muistutetaan sähköpostilla
+  odottavasta oppitunnista, kun olet ollut jonkin aikaa poissa. Se, milloin
+  viimeksi käytit oppitunteja ja miten pitkällä olet, ratkaisee, milloin
+  muistutus lähetetään ja mitä siinä lukee. Lisäksi tallennetaan, mistä
+  lähtien muistutukset ovat olleet päällä, milloin viimeisin lähetettiin,
+  montako on lähetetty viime käyntisi jälkeen, ja salaisuus linkkiin, jolla
+  ne lopetetaan. Peruste: suostumuksesi, jonka voit perua milloin tahansa
+  tilisivulla tai jokaisen muistutuksen linkistä.
 - **Kirjautuminen:** yksi eväste pitää sinut kirjautuneena 30 päivää tai
   kunnes kirjaudut ulos. Se on palvelulle välttämätön, joten siihen ei kysytä
   suostumusta. Kirjautumislinkit toimivat kerran 30 minuutin ajan. Evästeiden
@@ -45,9 +53,10 @@ Sähköposti: timo@taichichuan.mobi
   palvelun turvaamiseksi ja vikojen selvittämiseksi. Niitä säilytetään
   enintään 30 päivää. Peruste: oikeutettu etu.
 - **Sähköpostit:** sinulle lähetettävät sähköpostit (kirjautumislinkit,
-  ostovahvistukset ja tiliäsi koskevat ilmoitukset) kulkevat Mailjetin kautta,
-  joka kirjaa ne vastaanottajineen niiden toimittamiseksi ja vikojen
-  selvittämiseksi. Peruste: sopimus ja oikeutettu etu.
+  ostovahvistukset, tiliäsi koskevat ilmoitukset ja pyytämäsi muistutukset)
+  kulkevat Mailjetin kautta, joka kirjaa ne vastaanottajineen niiden
+  toimittamiseksi ja vikojen selvittämiseksi. Peruste: sopimus ja oikeutettu
+  etu, muistutuksissa suostumuksesi.
 - **Sinun sähköpostisi:** jos kirjoitat minulle, osoitettasi, viestiäsi ja
   sen liitteitä, kuten kuvaa tai videota itsestäsi, käytetään sinulle
   vastaamiseen. Peruste: oikeutettu etu.
@@ -78,6 +87,8 @@ myydä tai käytetä markkinointiin.
   Sähköposti kertoo siitä kuukautta ennen; kirjautuminen säilyttää tilin.
 - Kehittäjän osoite säilyy kehittäjien luettelossa, kunnes pyydät poistamaan
   sen tai et enää auta koulun kehittämisessä.
+- Muistutuksia varten tallennetut tiedot säilytetään yhtä kauan kuin tilisi,
+  myös kun olet lopettanut ne, jotta vanhojen muistutusten linkit toimivat.
 - Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua ja
   niiden lähetysajat vuorokauden kuluttua. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
 - Minulle lähettämäsi sähköpostit poistetaan vuoden kuluessa viimeisestä

@@ -1,4 +1,4 @@
-Updated 19 December 2026
+Updated 20 December 2026
 
 This notice tells what personal data taichichuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -35,6 +35,13 @@ Email: timo@taichichuan.mobi
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only,
   never to taichichuan.mobi. Stripe keeps payment records as the law
   requires. Basis: contract and the duty to keep accounts.
+- **Reminders:** only if you ask for them, you are reminded by email that your
+  next class is waiting when you've been away for a while. When you last used
+  the classes and how far you are tell when to send one and what it says.
+  Also stored: since when the reminders are on, when the last one was sent,
+  how many since your last visit, and a secret for the link that turns them
+  off. Basis: your consent, which you can withdraw at any time on the account
+  page or by the link in each reminder.
 - **Logging in:** a single cookie keeps you logged in for 30 days or until you
   log out. It is needed for the service, so no consent is asked for it. Login
   links work once, within 30 minutes. Only scrambled forms of the secrets in
@@ -45,10 +52,11 @@ Email: timo@taichichuan.mobi
 - **Server logs:** the web server logs requests, including IP addresses, to
   keep the service secure and to find faults. They are kept for at most 30
   days. Basis: legitimate interest.
-- **Emails:** the emails sent to you (login links, purchase confirmations and
-  notices about your account) go through Mailjet, which logs them with their
-  recipients to deliver them and to find faults. Basis: contract and
-  legitimate interest.
+- **Emails:** the emails sent to you (login links, purchase confirmations,
+  notices about your account and the reminders you've asked for) go through
+  Mailjet, which logs them with their recipients to deliver them and to find
+  faults. Basis: contract and legitimate interest, and for the reminders,
+  your consent.
 - **Your emails:** if you write to me, your address, your message and
   anything you attach, such as a photo or a video of yourself, are used to
   answer you. Basis: legitimate interest.
@@ -79,6 +87,8 @@ used for marketing.
   kept. An email tells you a month before; logging in keeps the account.
 - A developer's address stays on the list of developers until you ask to be
   taken off it, or you no longer help to develop the school.
+- What's stored for the reminders is kept as long as your account, also after
+  you turn them off, so that the links in old reminders keep working.
 - Login links are removed once used, or after 30 minutes, and the times they
   were sent after a day. A login ends after 30 days, or when you log out.
 - Emails you send me are deleted within a year of the last message, or sooner

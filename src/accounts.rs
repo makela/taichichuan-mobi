@@ -2,8 +2,8 @@
 //! link sent by email, the sessions of logged in browsers, and the lessons
 //! each member has passed.
 //!
-//! The secrets in links and cookies are only stored as their SHA-256, so the
-//! database alone doesn't let anyone log in.
+//! The secrets in login links and cookies are only stored as their SHA-256,
+//! so the database alone doesn't let anyone log in.
 
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,14 @@ pub const SESSION_LIFETIME: Duration = Duration::days(30);
 pub const INACTIVE_AFTER: Duration = Duration::days(730);
 /// The warning email goes this long before.
 pub const WARNING_AHEAD: Duration = Duration::days(30);
+/// Those who have asked for reminders get one when they've been away this
+/// long,
+pub const FIRST_REMINDER_AFTER: Duration = Duration::days(7);
+/// and a second and last one when this long.
+pub const SECOND_REMINDER_AFTER: Duration = Duration::days(30);
+/// The second never comes sooner than this after the first, however late
+/// that was.
+const REMINDERS_APART: Duration = Duration::days(20);
 /// When the site was last used is written at most this often, not on every
 /// page.
 const SEEN_EVERY: Duration = Duration::days(1);
@@ -76,6 +84,26 @@ pub struct User {
     pub language: Language,
     /// The Stripe customer of their payments, if they have bought a course.
     pub stripe_customer_id: Option<String>,
+    /// Whether they have asked to be reminded of the next lesson by email.
+    pub reminders: bool,
+}
+
+/// A reminder to send.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reminder {
+    pub user: User,
+    /// The secret in its link to turn the reminders off.
+    pub token: String,
+    /// How many went before it since the last visit.
+    sent: i64,
+}
+
+fn reminder_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Reminder> {
+    Ok(Reminder {
+        user: user_from_row(row)?,
+        token: row.try_get("reminder_token")?,
+        sent: row.try_get("reminders_sent")?,
+    })
 }
 
 fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<User> {
@@ -85,6 +113,9 @@ fn user_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<User> {
         email: row.try_get("email")?,
         language: Language::from_code(&language).unwrap_or(Language::En),
         stripe_customer_id: row.try_get("stripe_customer_id")?,
+        reminders: row
+            .try_get::<Option<String>, _>("reminders_since")?
+            .is_some(),
     })
 }
 
@@ -273,7 +304,7 @@ impl Accounts {
         .await?;
         sqlx::query(
             "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL,
-             inactivity_warning_tried_at = NULL WHERE email = ?",
+             inactivity_warning_tried_at = NULL, reminders_sent = 0 WHERE email = ?",
         )
         .bind(timestamp(now))
         .bind(&email)
@@ -318,8 +349,8 @@ impl Accounts {
     }
 
     /// Who is logged in with the cookie secret `token`, if anyone. Using the
-    /// site counts as being seen, and lifts a warning that the account is to
-    /// be deleted.
+    /// site counts as being seen, lifts a warning that the account is to be
+    /// deleted, and starts the count of reminders again.
     pub async fn session_user(&self, token: &str, now: DateTime<Utc>) -> Result<Option<User>> {
         let user = sqlx::query(
             "SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id
@@ -335,7 +366,7 @@ impl Accounts {
         if let Some(user) = &user {
             sqlx::query(
                 "UPDATE users SET last_seen_at = ?, inactivity_warned_at = NULL,
-                 inactivity_warning_tried_at = NULL
+                 inactivity_warning_tried_at = NULL, reminders_sent = 0
                  WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
             )
             .bind(timestamp(now))
@@ -345,6 +376,104 @@ impl Accounts {
             .await?;
         }
         Ok(user)
+    }
+
+    /// Has the emails of `user_id` written in `language` from now on.
+    pub async fn set_language(&self, user_id: i64, language: Language) -> Result<()> {
+        sqlx::query("UPDATE users SET language = ? WHERE id = ?")
+            .bind(language.code())
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Turns the reminders of `user_id` on or off.
+    pub async fn set_reminders(&self, user_id: i64, on: bool, now: DateTime<Utc>) -> Result<()> {
+        if on {
+            sqlx::query(
+                "UPDATE users SET reminders_since = COALESCE(reminders_since, ?),
+                 reminder_token = COALESCE(reminder_token, ?) WHERE id = ?",
+            )
+            .bind(timestamp(now))
+            .bind(new_token()?)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        } else {
+            sqlx::query("UPDATE users SET reminders_since = NULL WHERE id = ?")
+                .bind(user_id)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Whether the reminders with the secret `token` are on; None if it's
+    /// nobody's.
+    pub async fn reminders_by_token(&self, token: &str) -> Result<Option<bool>> {
+        sqlx::query_scalar("SELECT reminders_since IS NOT NULL FROM users WHERE reminder_token = ?")
+            .bind(token)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Turns off the reminders with the secret `token`. Whether it was
+    /// anyone's.
+    pub async fn reminders_off_by_token(&self, token: &str) -> Result<bool> {
+        let found = sqlx::query("UPDATE users SET reminders_since = NULL WHERE reminder_token = ?")
+            .bind(token)
+            .execute(&self.pool)
+            .await?;
+        Ok(found.rows_affected() > 0)
+    }
+
+    /// The reminders due at `now`: on, and their users away for
+    /// [`FIRST_REMINDER_AFTER`], or after the first one, for
+    /// [`SECOND_REMINDER_AFTER`]. No more than those two until they're back.
+    pub async fn to_remind(&self, now: DateTime<Utc>) -> Result<Vec<Reminder>> {
+        sqlx::query(
+            "SELECT * FROM users WHERE reminders_since IS NOT NULL
+             AND ((reminders_sent = 0 AND last_seen_at < ?)
+                 OR (reminders_sent = 1 AND last_seen_at < ? AND reminded_at < ?))
+             ORDER BY id",
+        )
+        .bind(timestamp(now - FIRST_REMINDER_AFTER))
+        .bind(timestamp(now - SECOND_REMINDER_AFTER))
+        .bind(timestamp(now - REMINDERS_APART))
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(reminder_from_row)
+        .collect()
+    }
+
+    /// The reminder of `user_id`, due or not, if they are on.
+    pub async fn reminder_of(&self, user_id: i64) -> Result<Option<Reminder>> {
+        sqlx::query("SELECT * FROM users WHERE id = ? AND reminders_since IS NOT NULL")
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(reminder_from_row)
+            .transpose()
+    }
+
+    /// Notes `reminder` sent, unless its user has come back or turned them
+    /// off since it was found due. Whether it was noted, and is to be sent.
+    pub async fn mark_reminded(&self, reminder: &Reminder, now: DateTime<Utc>) -> Result<bool> {
+        let marked = sqlx::query(
+            "UPDATE users SET reminders_sent = reminders_sent + 1, reminded_at = ?
+             WHERE id = ? AND reminders_since IS NOT NULL AND reminders_sent = ?
+             AND last_seen_at < ?",
+        )
+        .bind(timestamp(now))
+        .bind(reminder.user.id)
+        .bind(reminder.sent)
+        .bind(timestamp(now - FIRST_REMINDER_AFTER))
+        .execute(&self.pool)
+        .await?;
+        Ok(marked.rows_affected() > 0)
     }
 
     /// The accounts to warn now that they'll be deleted: unused for nearly
@@ -600,6 +729,9 @@ impl Accounts {
                 "last_seen": user.try_get::<Option<String>, _>("last_seen_at")?,
                 "warned_of_deletion": user.try_get::<Option<String>, _>("inactivity_warned_at")?,
                 "warning_of_deletion_first_tried": user.try_get::<Option<String>, _>("inactivity_warning_tried_at")?,
+                "reminders_on_since": user.try_get::<Option<String>, _>("reminders_since")?,
+                "last_reminder": user.try_get::<Option<String>, _>("reminded_at")?,
+                "reminders_since_last_visit": user.try_get::<i64, _>("reminders_sent")?,
             },
             "stripe_customer": user.try_get::<Option<String>, _>("stripe_customer_id")?,
             "courses": purchases

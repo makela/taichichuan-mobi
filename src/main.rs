@@ -137,7 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 const EMAILS_FINISH_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Starts the members' background work: the daily sweep of unused accounts,
-/// deleting expired links and sessions, and fetching the prices missing.
+/// the daily reminders, deleting expired links and sessions, and fetching the prices missing.
 fn spawn_upkeep(members: &Arc<Members>) {
     let sweeping = members.clone();
     tokio::spawn(async move {
@@ -146,6 +146,19 @@ fn spawn_upkeep(members: &Arc<Members>) {
                 tracing::error!(%error, "Failed to look for unused accounts");
             }
             tokio::time::sleep(crate::members::SWEEP_EVERY).await;
+        }
+    });
+    let reminding = members.clone();
+    tokio::spawn(async move {
+        loop {
+            let now = chrono::Utc::now();
+            let wait = crate::members::next_reminders(now) - now;
+            // A second late, so that the next round found is surely the next day's.
+            let late = std::time::Duration::from_secs(1);
+            tokio::time::sleep(wait.to_std().unwrap_or_default() + late).await;
+            if let Err(error) = reminding.send_reminders(chrono::Utc::now()).await {
+                tracing::error!(%error, "Failed to look for members to remind");
+            }
         }
     });
     let purging = members.clone();
@@ -545,6 +558,20 @@ struct Translations {
     account_title: &'static str,
     logged_in_as: &'static str,
     logout: &'static str,
+    account_inline: &'static str,
+    reminders_title: &'static str,
+    reminders_info: &'static str,
+    reminders_are_on: &'static str,
+    reminders_are_off: &'static str,
+    reminders_turn_on: &'static str,
+    reminders_turn_off: &'static str,
+    reminders_offer: &'static str,
+    /// After pressing the button above, under a class
+    reminders_turned_on: &'static str,
+    /// On the page a reminder's link opens
+    reminders_off_intro: &'static str,
+    reminders_turned_off: &'static str,
+    reminders_unknown: &'static str,
     data_title: &'static str,
     data_info: &'static str,
     data_download: &'static str,
@@ -722,6 +749,18 @@ impl Translations {
                 account_title: "Account",
                 logged_in_as: "Logged in as",
                 logout: "Log out",
+                account_inline: "account page",
+                reminders_title: "Reminders",
+                reminders_info: "If you stop partway through a course, I can remind you by email that your next class is waiting: after a week, and once more after a month.",
+                reminders_are_on: "The reminders are on.",
+                reminders_are_off: "The reminders are off.",
+                reminders_turn_on: "Turn the reminders on",
+                reminders_turn_off: "Turn the reminders off",
+                reminders_offer: "Remind me by email if I forget to come back",
+                reminders_turned_on: "I'll remind you by email if you're away for a week. You can turn the reminders off on your {account}.",
+                reminders_off_intro: "Press the button to get no more reminders of your next class.",
+                reminders_turned_off: "The reminders are off. You can turn them on again on your {account}.",
+                reminders_unknown: "This link doesn't work. You can turn the reminders on and off on your {account}.",
                 data_title: "Your data",
                 data_info: "You can download everything stored about you here as a machine-readable file (JSON): your account, courses, progress and logins. Payment records are kept by Stripe.",
                 data_download: "Download your data",
@@ -874,6 +913,18 @@ impl Translations {
                 account_title: "Tili",
                 logged_in_as: "Kirjautuneena",
                 logout: "Kirjaudu ulos",
+                account_inline: "tilisivullasi",
+                reminders_title: "Muistutukset",
+                reminders_info: "Jos kurssi jää sinulta kesken, voin muistuttaa sähköpostilla, että seuraava oppituntisi odottaa: viikon kuluttua ja vielä kerran kuukauden kuluttua.",
+                reminders_are_on: "Muistutukset ovat päällä.",
+                reminders_are_off: "Muistutukset eivät ole päällä.",
+                reminders_turn_on: "Ota muistutukset käyttöön",
+                reminders_turn_off: "Lopeta muistutukset",
+                reminders_offer: "Muistuta sähköpostilla, jos unohdan palata",
+                reminders_turned_on: "Muistutan sinua sähköpostilla, jos olet viikon poissa. Voit lopettaa muistutukset {account}.",
+                reminders_off_intro: "Paina painiketta, niin et saa enää muistutuksia seuraavasta oppitunnistasi.",
+                reminders_turned_off: "Muistutukset on lopetettu. Voit ottaa ne uudelleen käyttöön {account}.",
+                reminders_unknown: "Tämä linkki ei toimi. Voit ottaa muistutukset käyttöön ja lopettaa ne {account}.",
                 data_title: "Tietosi",
                 data_info: "Voit ladata kaikki sinusta täällä tallennetut tiedot koneluettavana tiedostona (JSON): tilisi, kurssisi, edistymisesi ja kirjautumisesi. Maksutiedot säilyttää Stripe.",
                 data_download: "Lataa tietosi",
