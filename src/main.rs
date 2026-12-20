@@ -575,8 +575,9 @@ struct Translations {
     /// been watched to the end
     watch_first_quiz: &'static str,
     watch_first_practice: &'static str,
-    /// The link in their place once it's watched, while the video repeats
-    watched_go_on: &'static str,
+    /// Told to screen readers when they come while the video repeats
+    watched_quiz: &'static str,
+    watched_practice: &'static str,
     /// Without scripts, saying a class's video is watched
     watched_button: &'static str,
     tomorrow: &'static str,
@@ -744,7 +745,8 @@ impl Translations {
                 pause_today: "That's all for now. Practice these movements; the next class opens {when}.",
                 watch_first_quiz: "The questions appear here once you've watched the video to the end.",
                 watch_first_practice: "The class is passed once you've watched the video to the end.",
-                watched_go_on: "You've watched the video: go on",
+                watched_quiz: "The questions are now below the video.",
+                watched_practice: "The class is passed.",
                 watched_button: "I've watched the video",
                 tomorrow: "tomorrow",
                 opens_tomorrow_label: "Opens tomorrow",
@@ -895,7 +897,8 @@ impl Translations {
                 pause_today: "Tämä riittää tältä erää. Harjoittele näitä liikkeitä; seuraava oppitunti avautuu {when}.",
                 watch_first_quiz: "Kysymykset tulevat tähän, kun olet katsonut videon loppuun.",
                 watch_first_practice: "Oppitunti merkitään läpäistyksi, kun olet katsonut videon loppuun.",
-                watched_go_on: "Olet katsonut videon: jatka tästä",
+                watched_quiz: "Kysymykset ovat nyt videon alla.",
+                watched_practice: "Oppitunti on läpäisty.",
                 watched_button: "Olen katsonut videon",
                 tomorrow: "huomenna",
                 opens_tomorrow_label: "Avautuu huomenna",

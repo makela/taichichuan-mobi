@@ -3665,11 +3665,9 @@ fn watch_first(
     html! {
         p.watch-first role="status" {
             span.lesson-status.open { (PreEscaped(ICON_PLAY_SMALL)) }
-            span.not-yet {
+            span {
                 @if passing == Passing::Quiz { (t.watch_first_quiz) } @else { (t.watch_first_practice) }
             }
-            // Shown by the script while the video repeats
-            span.go-on hidden { a href=(href(&path, language)) { (t.watched_go_on) } }
         }
         noscript {
             @if passing == Passing::Quiz {
@@ -3684,6 +3682,7 @@ fn watch_first(
             src=(crate::assets::url("watched.js"))
             data-video={ (path) "/videos/" (OWN_VIDEO) }
             data-post=(href(&format!("{path}/watched"), language))
+            data-opened=(if passing == Passing::Quiz { t.watched_quiz } else { t.watched_practice })
             defer {}
     }
 }
@@ -5191,11 +5190,7 @@ mod tests {
         // The video can be repeated and slowed down; a script sees to it
         assert_eq!(body.matches("video-tools.js").count(), 1, "{body}");
         assert!(
-            body.contains(r#"<span class="go-on" hidden><a href="/courses/form/a?lang=en">You've watched the video: go on</a></span>"#),
-            "{body}"
-        );
-        assert!(
-            body.contains(r#"data-video="/courses/form/a/videos/video.mp4" data-post="/courses/form/a/watched?lang=en""#),
+            body.contains(r#"data-video="/courses/form/a/videos/video.mp4" data-post="/courses/form/a/watched?lang=en" data-opened="The class is passed.""#),
             "{body}"
         );
         assert!(body.contains(r#"<noscript><form class="email-form" method="post" action="/courses/form/a/complete?lang=en"><button type="submit">I've watched the video</button></form></noscript>"#), "{body}");
