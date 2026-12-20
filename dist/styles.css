@@ -908,9 +908,10 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   outline-offset: 2px;
 }
 
-/* A video in a lesson's text, with its caption, lined up with the text */
+/* A video in a lesson's text, with its caption, lined up with the text. More
+   space after it, so it's clear which video a caption and tools belong to. */
 .lesson-video {
-  margin: 0.5rem 2.25rem 0.5rem;
+  margin: 0.5rem 2.25rem 1.5rem;
 }
 
 /* A video right under a lesson's names, as far from the last name as a
@@ -1022,12 +1023,10 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   outline-offset: 2px;
 }
 
-/* On a narrow screen the tools are right under the caption, and the next
-   video further away, so it's clear which video they belong to */
+/* On a narrow screen the tools are right under the caption */
 @media (max-width: 40rem) {
   .lesson-video {
     row-gap: 0;
-    margin-bottom: 1.5rem;
   }
 
   .lesson-video video {
