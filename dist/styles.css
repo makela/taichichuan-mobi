@@ -960,13 +960,29 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   color: inherit;
 }
 
-/* Under a video: its speed, and repeating it, for practicing along */
+/* The caption under a video on the left, its tools on the right; a long
+   caption takes a line of its own */
+.lesson-video {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+.lesson-video video,
+.video-placeholder {
+  flex: none;
+  width: 100%;
+}
+
+/* A video's speed, and repeating it, for practicing along: fainter than
+   the caption, as they're only extra */
 .video-tools {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-  margin-top: 0.5rem;
+  justify-content: flex-end;
+  gap: 0 0.5rem;
+  margin-left: auto;
   font-size: 0.9375rem;
 }
 
@@ -978,30 +994,27 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 
 .video-tools > span {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
 }
 
 .video-tools button {
   font: inherit;
-  min-height: 2rem;
-  padding: 0.15rem 0.6rem;
+  min-height: 1.75rem;
+  padding: 0 0.4rem;
   border-radius: 0.375rem;
-  border: 1px solid rgb(147 197 253 / 0.5);
+  border: 1px solid transparent;
   background: none;
-  color: var(--font-color);
+  color: #94a3b8;
   cursor: pointer;
 }
 
 .video-tools button:hover {
-  background: rgb(147 197 253 / 0.2);
+  color: var(--font-color);
 }
 
-/* The one in use, told by more than the fill: its border is full */
+/* The one in use, told by more than its color: it has a border */
 .video-tools button[aria-pressed="true"] {
-  border-color: #93c5fd;
-  background: rgb(147 197 253 / 0.35);
+  border-color: rgb(147 197 253 / 0.5);
+  color: var(--font-color);
 }
 
 .video-tools button:focus-visible {
@@ -1010,9 +1023,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
 }
 
 .lesson-video figcaption {
-  margin-top: 0.25rem;
   font-size: 0.9375rem;
-  opacity: 0.8;
 }
 
 
