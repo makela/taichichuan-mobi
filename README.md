@@ -115,8 +115,9 @@ Members who ask for it, by a button at a pause or on the account page, are
 reminded by email that their next lesson is waiting: a week after their last
 visit and once more after a month, at 10:00 Finnish time, if that lesson is open
 to them (`src/members/reminders.rs`). A link in each turns them off without
-logging in, as does the mail program's own "Unsubscribe". Developers can email
-themselves the reminder at once on the account page.
+logging in. The mail program's own "Unsubscribe" would too, but Mailjet puts
+its own address in place of ours, so it only tells Mailjet. Developers can
+email themselves the reminder at once on the account page.
 
 Developers, listed by email address in the file `DEVELOPERS_FILE`, have the
 development tools without development mode: owning every course, starting

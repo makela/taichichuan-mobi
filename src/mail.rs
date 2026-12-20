@@ -354,7 +354,8 @@ fn untracked(builder: lettre::message::MessageBuilder) -> lettre::message::Messa
 }
 
 /// Headers for the mail program's own "Unsubscribe": a press of it posts to
-/// the link `off`, without opening it (RFC 8058).
+/// the link `off`, without opening it (RFC 8058). Mailjet replaces them with
+/// its own (seen 2026-12-20); other mail servers pass them on.
 fn unsubscribable(
     builder: lettre::message::MessageBuilder,
     off: &str,
