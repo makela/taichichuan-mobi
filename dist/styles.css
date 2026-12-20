@@ -1022,6 +1022,27 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   outline-offset: 2px;
 }
 
+/* On a narrow screen the tools are right under the caption, and the next
+   video further away, so it's clear which video they belong to */
+@media (max-width: 40rem) {
+  .lesson-video {
+    row-gap: 0;
+    margin-bottom: 1.5rem;
+  }
+
+  .lesson-video video {
+    margin-bottom: 0.25rem;
+  }
+
+  .lesson-video figcaption {
+    flex-basis: 100%;
+  }
+
+  .video-tools {
+    margin-left: 0;
+  }
+}
+
 .lesson-video figcaption {
   font-size: 0.9375rem;
 }
