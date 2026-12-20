@@ -3674,7 +3674,7 @@ const OWN_VIDEO: &str = "video.mp4";
 
 /// In place of the questions, or the way on from a lesson passed by
 /// practice, until the lesson's video has been watched to the end: a note,
-/// and the script that reports the video watched and shows the page again.
+/// and the script that reports the video watched and shows what comes next.
 /// Without scripts, the questions, or a button saying the video is watched.
 fn watch_first(
     t: &Translations,

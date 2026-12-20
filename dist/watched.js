@@ -1,9 +1,9 @@
 // Reports a class's own video watched, once it has played to the end with
 // most of it actually played (seeking past a part doesn't count), and then
-// shows the page again: with the questions, or the class passed. While the
-// video repeats, only what's below the class's text is replaced, so that the
-// video plays on. A nudge to watch the video, not a check: see
-// Members::needs_watching in members.rs.
+// replaces what's below the class's text: with the questions, or the class
+// passed. The page isn't loaded again, so that the reader's place, the full
+// screen and a repeating video stay as they are. A nudge to watch the video,
+// not a check: see Members::needs_watching in members.rs.
 // data-video is the start of the video's address, data-post where to report,
 // data-opened what to tell screen readers when the rest is replaced.
 (() => {
@@ -74,21 +74,28 @@
       try {
         reported = (await fetch(post, { method: "POST", credentials: "same-origin" })).ok;
       } catch {
-        // Offline: watching it again reports it again.
+        // Offline: tried again after the next round, or once back online.
       }
     }
-    if (reported && video.loop) {
+    if (reported) {
       try {
         replaced = await replaceBelow();
+        if (!replaced && !video.loop) {
+          // Not the page expected, e.g. logged out: shown as it is.
+          location.reload();
+        }
       } catch {
-        // Offline: tried again after the next round.
+        // Offline, as above.
       }
-    } else if (reported) {
-      location.reload();
     }
     busy = false;
   };
   video.addEventListener("ended", watched);
+  addEventListener("online", () => {
+    if (video.ended) {
+      watched();
+    }
+  });
   // A repeating video doesn't end, it goes back to the start.
   let last = 0;
   video.addEventListener("timeupdate", () => {
