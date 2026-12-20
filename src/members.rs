@@ -31,8 +31,8 @@ use crate::mail::{self, Encryption, Mailer};
 use crate::names::{self, Direction, Form as NameForm};
 use crate::stripe::{self, PaidCheckout, Stripe, Webhook};
 use crate::{
-    Language, LanguageQuery, TEACHER_EMAIL, Translations, handler_404, layout, linked_markup,
-    not_found, teacher_mailto,
+    Language, LanguageQuery, Translations, handler_404, layout, linked_markup, not_found,
+    teacher_mailto,
 };
 
 mod reminders;
@@ -2972,8 +2972,7 @@ fn blog_link(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -
 }
 
 /// The way to ask the teacher about a lesson: an email that tells in its
-/// subject which one. The address is written out, for those whose browser
-/// opens no email program.
+/// subject which one.
 fn ask_teacher(t: &Translations, set: &Set, lesson: &Lesson, language: Language) -> Markup {
     let mailto = teacher_mailto(&format!(
         "{}: {}, {}",
@@ -2983,7 +2982,7 @@ fn ask_teacher(t: &Translations, set: &Set, lesson: &Lesson, language: Language)
     ));
     html! {
         p.ask-teacher {
-            (linked_markup(t.ask_teacher, &[("email", mailto.as_str(), TEACHER_EMAIL)]))
+            (linked_markup(t.ask_teacher, &[("email", mailto.as_str(), t.ask_teacher_link)]))
         }
     }
 }
@@ -6326,12 +6325,12 @@ mod tests {
         let reply = site
             .get("/courses/slow-set/preparation?lang=fi", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"<p class="ask-teacher">Jäikö jokin epäselväksi? Kirjoita minulle osoitteeseen <a href="mailto:timo@taichichuan.mobi?subject=Kysymys%3A%20Hidas%20sarja%2C%20Valmistautuminen">timo@taichichuan.mobi</a>. Voit liittää"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"<p class="ask-teacher">Jäikö jokin epäselväksi? Kirjoita <a href="mailto:timo@taichichuan.mobi?subject=Kysymys%3A%20Hidas%20sarja%2C%20Valmistautuminen">minulle</a>.</p>"#), "{}", reply.body);
         // Exercises have it too.
         let reply = site
             .get("/practices/silk-reeling?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(r#"Write to me at <a href="mailto:timo@taichichuan.mobi?subject=Question%3A%20Practices%2C%20Silk%20Reeling">timo@taichichuan.mobi</a>"#), "{}", reply.body);
+        assert!(reply.body.contains(r#"Write to <a href="mailto:timo@taichichuan.mobi?subject=Question%3A%20Practices%2C%20Silk%20Reeling">me</a>.</p>"#), "{}", reply.body);
         Ok(())
     }
 

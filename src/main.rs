@@ -532,8 +532,9 @@ struct Translations {
     /// movement's {name} where the language has a place for it
     blog_posts: &'static str,
     blog_posts_exercise: &'static str,
-    /// Under an open lesson, with the teacher's address
+    /// Under an open lesson; {email} is a link to write to the teacher
     ask_teacher: &'static str,
+    ask_teacher_link: &'static str,
     /// The subject of that email, before the lesson's name
     ask_subject: &'static str,
     after_lessons: &'static str,
@@ -726,7 +727,8 @@ impl Translations {
                 names_again: "New round",
                 blog_posts: "Read about {name} in the Tai Chi Wayfarer blog.",
                 blog_posts_exercise: "Read about {name} in the Tai Chi Wayfarer blog.",
-                ask_teacher: "Is something unclear? Write to me at {email}. You can attach a photo or a video of yourself.",
+                ask_teacher: "Is something unclear? Write to {email}.",
+                ask_teacher_link: "me",
                 ask_subject: "Question",
                 after_lessons: "After",
                 next_lesson: "Next",
@@ -890,7 +892,8 @@ impl Translations {
                 names_again: "Uusi kierros",
                 blog_posts: "Lue lisää liikkeestä {name} Tai Chi Wayfarer\u{a0}-\u{2060}blogista (englanniksi).",
                 blog_posts_exercise: "Lue lisää harjoituksesta {name} Tai Chi Wayfarer\u{a0}-\u{2060}blogista (englanniksi).",
-                ask_teacher: "Jäikö jokin epäselväksi? Kirjoita minulle osoitteeseen {email}. Voit liittää mukaan kuvan tai videon itsestäsi.",
+                ask_teacher: "Jäikö jokin epäselväksi? Kirjoita {email}.",
+                ask_teacher_link: "minulle",
                 ask_subject: "Kysymys",
                 after_lessons: "Edeltävä liike",
                 next_lesson: "Seuraava",
@@ -1285,7 +1288,7 @@ fn quote(t: &Translations) -> Markup {
 /// (`courses_offered`) and the private classes, then who teaches it.
 /// The teacher's address, for booking a private class and asking about a
 /// lesson.
-pub(crate) const TEACHER_EMAIL: &str = "timo@taichichuan.mobi";
+const TEACHER_EMAIL: &str = "timo@taichichuan.mobi";
 
 /// An email to the teacher, its subject filled in.
 pub(crate) fn teacher_mailto(subject: &str) -> String {
