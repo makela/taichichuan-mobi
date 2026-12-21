@@ -258,6 +258,7 @@ pub fn router(members: Arc<Members>) -> Router {
         .route("/register", get(register_page).post(register))
         .route("/login/confirm", get(confirm_page).post(confirm))
         .route("/logout", post(logout))
+        .route("/logout/others", post(logout_others))
         .route("/account", get(account_page))
         .route("/account/data", get(download_data))
         .route("/account/delete", post(delete_account))
@@ -960,6 +961,22 @@ async fn logout(
         .into_response())
 }
 
+/// Logs the member out in every other browser, e.g. one left logged in on
+/// someone else's computer, and keeps them logged in in this one.
+async fn logout_others(
+    State(members): State<Arc<Members>>,
+    query: Result<Query<LanguageQuery>, QueryRejection>,
+    headers: HeaderMap,
+) -> Page {
+    let visit = members.visit(query, &headers).await?;
+    let (Some(user), Some(token)) = (&visit.user, &visit.session) else {
+        return Ok(redirect("/login", visit.language));
+    };
+    let ended = members.accounts.end_other_sessions(user.id, token).await?;
+    tracing::info!(user = user.id, ended, "Logged out their other devices");
+    Ok(redirect("/account", visit.language))
+}
+
 async fn account_page(
     State(members): State<Arc<Members>>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
@@ -971,6 +988,15 @@ async fn account_page(
     };
     let (language, t) = (visit.language, &visit.t);
     let purchases = members.accounts.purchases(user.id).await?;
+    let others = match &visit.session {
+        Some(token) => {
+            members
+                .accounts
+                .other_sessions(user.id, token, Utc::now())
+                .await?
+        }
+        None => Vec::new(),
+    };
     let title = |slug: &str| {
         members
             .course
@@ -989,6 +1015,20 @@ async fn account_page(
                 p { (t.logged_in_as) " " strong { (user.email) } }
                 form.email-form method="post" action=(href("/logout", language)) {
                     button type="submit" { (t.logout) }
+                }
+                @if let Some(first) = others.first() {
+                    p #other-devices {
+                        @if others.len() == 1 {
+                            (t.other_device.replace("{date}", &date(first, language)))
+                        } @else {
+                            (t.other_devices
+                                .replace("{n}", &others.len().to_string())
+                                .replace("{date}", &date(first, language)))
+                        }
+                    }
+                    form.email-form method="post" action=(href("/logout/others", language)) {
+                        button type="submit" { (t.logout_others) }
+                    }
                 }
                 h2 #courses { (t.courses_title) }
                 @if purchases.is_empty() {
@@ -6745,6 +6785,66 @@ mod tests {
 
         let reply = dev("opening", "nonsense").await?;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn other_devices_are_counted_and_logged_out() -> TestResult {
+        let site = site(false).await?;
+        let session = site.register("ann@example.fi").await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("other-devices"), "{}", reply.body);
+        assert!(!reply.body.contains("/logout/others"));
+
+        let accounts = &site.members.accounts;
+        let user = accounts
+            .user_by_email("ann@example.fi")
+            .await?
+            .ok_or("no user")?;
+        let phone_since = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 3, 9, 0, 0)
+            .single()
+            .ok_or("time")?;
+        let phone = accounts.new_session(user.id, phone_since).await?;
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(
+            reply
+                .body
+                .contains("You're also logged in on another device or browser, since 2026-12-03."),
+            "{}",
+            reply.body
+        );
+        assert!(reply.body.contains(r#"action="/logout/others?lang=en""#));
+
+        let laptop = accounts.new_session(user.id, Utc::now()).await?;
+        let reply = site.get("/account?lang=fi", Some(&session)).await?;
+        assert!(
+            reply.body.contains(
+                "Olet kirjautuneena myös 2 muulla laitteella tai selaimella, ensimmäisellä 3.12.2026 alkaen."
+            ),
+            "{}",
+            reply.body
+        );
+
+        // Someone else's account isn't counted, nor touched.
+        let ben = site.register("ben@example.fi").await?;
+
+        let reply = site
+            .post("/logout/others?lang=en", Some(&session), "")
+            .await?;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        assert_eq!(reply.location(), "/account?lang=en");
+        for other in [&phone, &laptop] {
+            assert!(accounts.session_user(other, Utc::now()).await?.is_none());
+        }
+        assert!(accounts.session_user(&session, Utc::now()).await?.is_some());
+        assert!(accounts.session_user(&ben, Utc::now()).await?.is_some());
+        let reply = site.get("/account?lang=en", Some(&session)).await?;
+        assert!(!reply.body.contains("other-devices"));
+
+        // Logged out, it only leads to logging in.
+        let reply = site.post("/logout/others?lang=en", None, "").await?;
+        assert_eq!(reply.location(), "/login?lang=en");
+        assert!(accounts.session_user(&ben, Utc::now()).await?.is_some());
         Ok(())
     }
 

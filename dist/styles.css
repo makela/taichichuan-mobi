@@ -737,6 +737,13 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
   gap: 0.5rem 0.75rem;
 }
 
+/* A paragraph already leaves room under itself, as much as a form does:
+   a form right after one doesn't add its own, so its buttons have as much
+   space above them as below. */
+p + .email-form {
+  margin-top: 0;
+}
+
 /* Development only: the buttons changing progress, under a lesson */
 .email-form.dev-tools {
   margin-top: 1.25rem;

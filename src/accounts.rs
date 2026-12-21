@@ -608,6 +608,39 @@ impl Accounts {
         Ok(())
     }
 
+    /// When the user's other live sessions, besides the one of `token`,
+    /// were started, oldest first: the browsers they are also logged in on.
+    pub async fn other_sessions(
+        &self,
+        user_id: i64,
+        token: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT created_at FROM sessions
+             WHERE user_id = ? AND token_hash <> ? AND expires_at > ?
+             ORDER BY created_at",
+        )
+        .bind(user_id)
+        .bind(hash(token))
+        .bind(timestamp(now))
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Logs the user out everywhere but in the browser of `token`, returning
+    /// how many sessions ended.
+    pub async fn end_other_sessions(&self, user_id: i64, token: &str) -> Result<u64> {
+        Ok(
+            sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?")
+                .bind(user_id)
+                .bind(hash(token))
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
+    }
+
     pub async fn end_session(&self, token: &str) -> Result<()> {
         sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(hash(token))
