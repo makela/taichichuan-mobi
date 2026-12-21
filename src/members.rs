@@ -2670,6 +2670,15 @@ impl Members {
         }
     }
 
+    /// The set to finish before the one at `position` opens, if any. A
+    /// visitor has finished none.
+    fn missing_set(&self, position: usize, progress: Option<&Progress>) -> Option<usize> {
+        match progress {
+            Some(progress) => self.course.missing_set(position, &progress.completed),
+            None => self.course.missing_set(position, &HashSet::new()),
+        }
+    }
+
     /// Why a locked lesson or set isn't open yet, with links to what opens it.
     fn lock_text(&self, t: &Translations, language: Language, access: Access) -> Markup {
         match access {
@@ -2772,6 +2781,10 @@ async fn course_page(
             Kind::Form => t.lesson_count,
             Kind::Practices => t.practice_count,
         };
+        // What opens it, also for visitors: logging in wouldn't be enough.
+        if let Some(required) = members.missing_set(position, progress.as_ref()) {
+            return members.lock_text(t, language, Access::NeedsSet(required));
+        }
         let price = members.price_of(set, progress.as_ref(), language);
         let Some(progress) = &progress else {
             return html! {
@@ -2779,9 +2792,6 @@ async fn course_page(
                 @if let Some(price) = &price { " · " (price) }
             };
         };
-        if let Some(required) = members.course.missing_set(position, &progress.completed) {
-            return members.lock_text(t, language, Access::NeedsSet(required));
-        }
         let passed = members.course.passed(position, &progress.completed);
         let status = match set.kind {
             Kind::Practices => html! { (count.replace("{count}", &total.to_string())) },
@@ -2894,9 +2904,7 @@ async fn set_page(
     };
     let progress = members.progress(&visit).await?;
     let t = &visit.t;
-    let missing = progress
-        .as_ref()
-        .and_then(|progress| members.course.missing_set(position, &progress.completed));
+    let missing = members.missing_set(position, progress.as_ref());
     let passed_note = set_passed_line(&members.course, position, progress.as_ref(), t);
     let developer = members.develops(visit.user.as_ref());
     let item = |lesson_position: usize, lesson: &Lesson| {
@@ -2953,7 +2961,9 @@ async fn set_page(
                     p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
                 (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
-                @if visit.user.is_none() {
+                // Logging in doesn't open a set that waits for another: that
+                // is told below, with a link to the other.
+                @if visit.user.is_none() && missing.is_none() {
                     (needs_login(t, language))
                 }
                 (members.course_offer(&visit, set, progress.as_ref()))
@@ -5321,6 +5331,24 @@ mod tests {
                 .body
                 .contains(r#"href="/courses/slow-set/preparation"#)
         );
+
+        // The Fast Set opens after the Slow Set, not by logging in.
+        let opens = r#"Opens when <a href="/courses/slow-set?lang=en">Slow Set</a> is finished."#;
+        let reply = site.get("/?lang=en", None).await?;
+        assert!(
+            reply.body.contains(&format!(
+                r#"Fast Set</a><span class="lesson-meta"> · {opens}</span>"#
+            )),
+            "{}",
+            reply.body
+        );
+        let reply = site.get("/courses/fast-set?lang=en", None).await?;
+        assert!(
+            reply.body.contains(&format!("<p>{opens}</p>")),
+            "{}",
+            reply.body
+        );
+        assert!(!reply.body.contains(login), "{}", reply.body);
 
         for uri in ["/courses/slow-set/preparation?lang=en", "/account?lang=en"] {
             let reply = site.get(uri, None).await?;
