@@ -3278,11 +3278,11 @@ fn lesson_page_meta(t: &Translations, set: &Set, lesson: &Lesson, language: Lang
                 @if set_link {
                     a href=(set_href(set, None, language)) { (set.title(language)) }
                 }
-                span.lesson-place-details {
-                    @if set.kind == Kind::Form {
-                        " · " (movements_text(t, &lesson.movements))
-                    }
-                    @if lesson.free {
+                @if set.kind == Kind::Form {
+                    span.lesson-place-details { " · " (movements_text(t, &lesson.movements)) }
+                }
+                @if lesson.free {
+                    span.lesson-free {
                         @if set_link { " · " }
                         (t.free)
                     }
@@ -3537,7 +3537,7 @@ fn lesson_meta(
             }
         }
         @if lesson.free {
-            span.lesson-meta { " · " (t.free) }
+            span.lesson-meta.lesson-free { " · " (t.free) }
         }
         @if access == Access::NeedsTomorrow {
             span.lesson-meta.tomorrow { " · " (with_when(t.opens_tomorrow, t)) }
@@ -5324,7 +5324,7 @@ mod tests {
         assert!(reply.body.contains(login), "{}", reply.body);
         // Locked, until they log in
         assert!(reply.body.contains(&format!(
-            r#"<ol class="lessons by-movement"><li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Preparation<span class="lesson-meta"> · Free</span></span></li><li class="locked"><span class="movement-numbers">2</span>"#
+            r#"<ol class="lessons by-movement"><li class="locked"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Preparation<span class="lesson-meta lesson-free"> · Free</span></span></li><li class="locked"><span class="movement-numbers">2</span>"#
         )));
         assert!(
             !reply
@@ -5413,7 +5413,7 @@ mod tests {
             .await?;
         assert_eq!(reply.status, StatusCode::OK);
         assert!(reply.body.contains(
-            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3 · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><div class="lesson-intro"><p>Raise the arms.</p></div><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text">
+            r#"<p class="lesson-meta lesson-place"><a href="/courses/slow-set?lang=en">Slow Set</a><span class="lesson-place-details"> · Movements 2–3</span><span class="lesson-free"> · Free</span></p><p class="lesson-after">← After: <a href="/courses/slow-set/preparation?lang=en#movement-1" rel="prev">Preparation</a></p><div class="lesson-intro"><p>Raise the arms.</p></div><div class="lesson-name numbered"><span class="movement-number">2</span><div><h2>Opening</h2></div></div><div class="lesson-text">
 <figure class="lesson-video">"#
         ), "{}", reply.body);
         assert!(reply.body.contains(r#"<form class="quiz""#));
@@ -5545,7 +5545,7 @@ mod tests {
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
             .await?;
-        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/courses/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta"> · Free</span></span></li>"#)));
+        assert!(reply.body.contains(&format!(r#"<li class="done"><span class="movement-numbers">1</span><span class="lesson-entry"><span class="lesson-status done" role="img" aria-label="Passed" title="Passed">{ICON_DONE}</span><a href="/courses/slow-set/preparation?lang=en">Preparation</a><span class="lesson-meta lesson-free"> · Free</span></span></li>"#)));
         Ok(())
     }
 
@@ -6416,7 +6416,7 @@ mod tests {
         // Without a course the practices are open too, but for one
         // waiting for a lesson.
         let reply = site.get("/practices?lang=en", Some(&session)).await?;
-        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/standing?lang=en">Standing</a><span class="lesson-meta"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
+        assert!(reply.body.contains(&format!(r#"<ul class="lessons"><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/standing?lang=en">Standing</a><span class="lesson-meta lesson-free"> · Free</span></span></li><li class="open"><span class="lesson-entry"><span class="lesson-status open" role="img" aria-label="Open" title="Open">{ICON_OPEN}</span><a href="/practices/silk-reeling?lang=en">Silk Reeling</a></span></li><li class="locked"><span class="lesson-entry"><span class="lesson-status locked" role="img" aria-label="Locked" title="Locked">{ICON_LOCKED}</span>Push Hands</span>"#)), "{}", reply.body);
         let reply = site
             .get("/practices/standing?lang=en", Some(&session))
             .await?;
@@ -6699,7 +6699,7 @@ mod tests {
         assert!(
             reply
                 .body
-                .contains("Preparation</a><span class=\"lesson-meta\"> · Free</span><span class=\"lesson-meta no-questions\"> · No questions</span>"),
+                .contains("Preparation</a><span class=\"lesson-meta lesson-free\"> · Free</span><span class=\"lesson-meta no-questions\"> · No questions</span>"),
             "{}",
             reply.body
         );

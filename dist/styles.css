@@ -517,6 +517,14 @@ p.lesson-place {
   opacity: 0.7;
 }
 
+/* "Free" in green, beside a lesson in the list and above a lesson's title:
+   the passed lessons' green, a little dimmed as the notes beside it are */
+.lesson-meta.lesson-free,
+.lesson-place .lesson-free {
+  color: #86efac;
+  opacity: 0.9;
+}
+
 /* The title close under it, and the line on the lessons it comes after
    between them */
 .lesson-place + h2,
