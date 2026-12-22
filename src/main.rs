@@ -35,6 +35,32 @@ use tower_livereload::LiveReloadLayer;
 use tracing::Level;
 use tracing_subscriber::EnvFilter;
 
+/// `check-content <dir>`: whether the course in `dir` is ready to publish,
+/// without starting the site. It would refuse to start on the same
+/// mistakes; and as the copy replaces the server's videos, the videos the
+/// texts show must be there.
+fn check_content(dir: &Path) -> Result<(), String> {
+    let course = lessons::Course::load(dir)?;
+    let missing = course.missing_videos(dir);
+    if !missing.is_empty() {
+        return Err(format!(
+            "videos the texts show aren't in {}: {}",
+            dir.display(),
+            missing.join(", ")
+        ));
+    }
+    tracing::info!(
+        sets = course.sets().len(),
+        lessons = course
+            .sets()
+            .iter()
+            .map(|set| set.lessons.len())
+            .sum::<usize>(),
+        "The course is ready to publish"
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load .env before tracing so that RUST_LOG from it applies; variables
@@ -54,6 +80,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::error!(%error, "Failed to load environment file");
             return Err(error.into());
         }
+    }
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, content_dir] = args.as_slice()
+        && command == "check-content"
+    {
+        return Ok(check_content(Path::new(content_dir))?);
     }
 
     let static_dir = std::env::var("STATIC_DIR").unwrap_or("dist".to_string());

@@ -27,6 +27,13 @@
       {
         packages.default = callPackage ./nix/package.nix { craneLib = (crane.mkLib pkgs).overrideToolchain rustOf; };
 
+        # Checks a course before publishing it, as the content repository's
+        # `just publish` does: `nix run .#check-content -- <dir>`
+        packages.check-content = writeShellApplication {
+          name = "check-content";
+          text = ''exec ${self.packages.${system}.default}/bin/taichichuan-mobi check-content "$@"'';
+        };
+
         # Runs the NixOS module in a virtual machine, see nix/test.nix
         checks.module = import ./nix/test.nix { inherit pkgs self; };
 

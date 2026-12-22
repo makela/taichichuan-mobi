@@ -65,7 +65,11 @@ made-up example. A form's lessons can also include reiterations
 (`reiteration = true`) of movements taught in lessons above them, passed in
 their place like the others; without a title, one is named after its
 movements. The server refuses to start if the course has mistakes, such as a
-movement taught in two lessons, and says what is wrong.
+movement taught in two lessons, and says what is wrong. To check a course
+without starting the server, run `nix run .#check-content -- <dir>`; it also
+fails on videos the texts show that aren't in the directory, as publishing
+copies them from there. The content repository's `just publish` runs it before
+copying.
 
 A lesson's text shows videos where it puts them, written like Markdown images
 on lines of their own, `![Caption](front.mp4)`, with the files in the lesson's

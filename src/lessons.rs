@@ -1502,6 +1502,34 @@ impl Course {
         &self.sets
     }
 
+    /// The videos the texts show that aren't in their directories, as paths
+    /// under `dir`, the course's, sorted: before publishing, where the copy
+    /// replaces the server's videos too.
+    pub fn missing_videos(&self, dir: &Path) -> Vec<String> {
+        let intros = std::iter::once(&self.intro)
+            .chain(self.sets.iter().flat_map(|set| [&set.intro, &set.done]))
+            .map(|intro| (&intro.dir, &intro.videos));
+        let lessons = self
+            .sets
+            .iter()
+            .flat_map(|set| &set.lessons)
+            .map(|lesson| (&lesson.dir, &lesson.videos));
+        let mut missing: Vec<String> = intros
+            .chain(lessons)
+            .flat_map(|(text_dir, videos)| videos.iter().map(move |name| text_dir.join(name)))
+            .filter(|path| !path.is_file())
+            .map(|path| {
+                path.strip_prefix(dir)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        missing.sort();
+        missing.dedup();
+        missing
+    }
+
     /// The course's intro as HTML, empty if it has none: with its videos,
     /// or without them for visitors not logged in.
     pub fn intro(&self, language: Language, videos: bool) -> &str {
@@ -3976,6 +4004,52 @@ mod tests {
         }
         assert_eq!(place_of("video.mp4", &[1, 3]), Some(1));
         assert_eq!(place_of("movement-3.mp4", &[1, 3]), None);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_videos_are_listed_for_publishing() -> TestResult {
+        let course = set("a", "movements = 1");
+        let lessons = form_lesson("x", "[1]", "");
+        let content = TempContent::new("missing-videos", &course, &[("a", &lessons, &["x"])])?;
+        assert_eq!(
+            Course::load(&content.0)?.missing_videos(&content.0),
+            [] as [String; 0]
+        );
+
+        std::fs::write(
+            content.0.join("en.md"),
+            "Hi.
+
+![Hello](hello.mp4)
+",
+        )?;
+        std::fs::write(
+            content.0.join("fi.md"),
+            "Hei.
+
+![Hei](hello.mp4)
+",
+        )?;
+        let lesson_dir = content.0.join("a").join("x");
+        std::fs::write(
+            lesson_dir.join("en.md"),
+            "![Front](front.mp4)
+
+![Side](side.mp4)
+",
+        )?;
+        std::fs::write(
+            lesson_dir.join("fi.md"),
+            "![Edestä](front.mp4)
+",
+        )?;
+        std::fs::write(lesson_dir.join("side.mp4"), "")?;
+        let loaded = Course::load(&content.0)?;
+        assert_eq!(
+            loaded.missing_videos(&content.0),
+            ["a/x/front.mp4", "hello.mp4"]
+        );
         Ok(())
     }
 
