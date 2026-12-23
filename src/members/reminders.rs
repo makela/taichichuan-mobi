@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use maud::{Markup, html};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -25,8 +25,8 @@ const ANCHOR: &str = "reminders";
 
 /// When the next round of reminders goes out after `now`: at 10:00 Finnish
 /// time, six hours after the day begins for pauses.
-pub fn next_round(now: DateTime<Utc>) -> DateTime<Utc> {
-    let round = |day: DateTime<Utc>| day + Duration::hours(6);
+pub fn next_round(now: Timestamp) -> Timestamp {
+    let round = |day: Timestamp| day + SignedDuration::from_hours(6);
     let today = round(day_start(now));
     if now < today {
         today
@@ -38,7 +38,7 @@ pub fn next_round(now: DateTime<Utc>) -> DateTime<Utc> {
 impl Members {
     /// Emails the members due a reminder at `now` whose next lesson is open.
     /// One that fails is logged, and the others go on.
-    pub async fn send_reminders(&self, now: DateTime<Utc>) -> Result<(), String> {
+    pub async fn send_reminders(&self, now: Timestamp) -> Result<(), String> {
         let due = self
             .accounts
             .to_remind(now)
@@ -70,7 +70,7 @@ impl Members {
     /// Sends `reminder` if its user's next lesson is open and they haven't
     /// come back since it was found due. Whether it was sent. It's noted
     /// first, so that no fault can send it over and over.
-    async fn remind(&self, reminder: &Reminder, now: DateTime<Utc>) -> Result<bool, String> {
+    async fn remind(&self, reminder: &Reminder, now: Timestamp) -> Result<bool, String> {
         let Some(message) = self.reminder_email(reminder, now).await? else {
             return Ok(false);
         };
@@ -86,7 +86,7 @@ impl Members {
     async fn reminder_email(
         &self,
         reminder: &Reminder,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<lettre::Message>, String> {
         let user = &reminder.user;
         let language = user.language;
@@ -206,7 +206,7 @@ pub(super) async fn change(
     let on = form.on == "yes";
     members
         .accounts
-        .set_reminders(user.id, on, Utc::now())
+        .set_reminders(user.id, on, Timestamp::now())
         .await?;
     if on {
         // To be written in the language they are asked for in.
@@ -246,7 +246,7 @@ pub(super) async fn send_now(
     let reminder = members.accounts.reminder_of(user.id).await?;
     let message = match &reminder {
         Some(reminder) => members
-            .reminder_email(reminder, Utc::now())
+            .reminder_email(reminder, Timestamp::now())
             .await
             .map_err(Failure)?,
         None => None,

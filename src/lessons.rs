@@ -207,12 +207,13 @@
 //! `opens_after` once that lesson is passed; a free one can't wait. Free lessons
 //! and practices are only in sets that require no other set.
 
-use chrono::{DateTime, Datelike, Days, NaiveDate, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use maud::{PreEscaped, html};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use crate::Language;
 
@@ -1691,34 +1692,22 @@ pub struct Learner<'a> {
 /// When the day of `now` began for pauses between lessons: at 4:00 Finnish
 /// time, so that practicing past midnight doesn't make it the next day.
 #[must_use]
-pub fn day_start(now: DateTime<Utc>) -> DateTime<Utc> {
-    let local = now.naive_utc() + finnish_offset(now);
-    let day = (local - TimeDelta::hours(4)).date();
-    let start = day.and_hms_opt(4, 0, 0).unwrap_or(local);
-    // In UTC by the offset at the start itself, which differs from now's
-    // on the morning summer time ends. Read two hours before 4:00 local,
-    // the offset is that of the start, as the clocks change at 1:00 UTC.
-    let offset = finnish_offset((start - TimeDelta::hours(2)).and_utc());
-    (start - offset).and_utc()
+pub fn day_start(now: Timestamp) -> Timestamp {
+    let local = now.to_zoned_datetime(FINLAND.clone()).datetime();
+    let day = (local - SignedDuration::from_hours(4)).date();
+    day.at(4, 0, 0, 0)
+        .to_zoned_datetime(FINLAND.clone())
+        .map_or(now, |start| start.timestamp())
 }
 
-/// How far Finnish time is ahead of UTC at `now`: three hours in summer
-/// time, which runs from 1:00 UTC on the last Sunday of March to 1:00 UTC
-/// on the last Sunday of October, as everywhere in the EU, else two.
-fn finnish_offset(now: DateTime<Utc>) -> TimeDelta {
-    let last_sunday = |month| {
-        NaiveDate::from_ymd_opt(now.year(), month, 31).map(|last| {
-            let back = last.weekday().num_days_from_sunday();
-            (last - Days::new(u64::from(back)))
-                .and_hms_opt(1, 0, 0)
-                .map(|time| time.and_utc())
-        })
-    };
-    match (last_sunday(3).flatten(), last_sunday(10).flatten()) {
-        (Some(start), Some(end)) if start <= now && now < end => TimeDelta::hours(3),
-        _ => TimeDelta::hours(2),
-    }
-}
+/// Finnish time, by the system's time zones, which are updated with the
+/// system, or without them, by those built in.
+static FINLAND: LazyLock<TimeZone> = LazyLock::new(|| {
+    TimeZone::get("Europe/Helsinki").unwrap_or_else(|error| {
+        tracing::error!(%error, "No Finnish time: the days begin by UTC");
+        TimeZone::UTC
+    })
+});
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
@@ -3776,9 +3765,9 @@ mod tests {
 
     #[test]
     fn days_start_at_four_in_finnish_time() -> TestResult {
-        let start = |now: &str| -> Result<String, chrono::ParseError> {
+        let start = |now: &str| -> Result<String, jiff::Error> {
             Ok(day_start(now.parse()?)
-                .format("%Y-%m-%dT%H:%MZ")
+                .strftime("%Y-%m-%dT%H:%MZ")
                 .to_string())
         };
         // Winter, UTC+2: 5:00 is today, 3:00 still yesterday.

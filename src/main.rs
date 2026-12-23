@@ -175,7 +175,7 @@ fn spawn_upkeep(members: &Arc<Members>) {
     let sweeping = members.clone();
     tokio::spawn(async move {
         loop {
-            if let Err(error) = sweeping.sweep_inactive(chrono::Utc::now()).await {
+            if let Err(error) = sweeping.sweep_inactive(jiff::Timestamp::now()).await {
                 tracing::error!(%error, "Failed to look for unused accounts");
             }
             tokio::time::sleep(crate::members::SWEEP_EVERY).await;
@@ -184,12 +184,13 @@ fn spawn_upkeep(members: &Arc<Members>) {
     let reminding = members.clone();
     tokio::spawn(async move {
         loop {
-            let now = chrono::Utc::now();
-            let wait = crate::members::next_reminders(now) - now;
+            let now = jiff::Timestamp::now();
+            let wait = crate::members::next_reminders(now).duration_since(now);
             // A second late, so that the next round found is surely the next day's.
             let late = std::time::Duration::from_secs(1);
-            tokio::time::sleep(wait.to_std().unwrap_or_default() + late).await;
-            if let Err(error) = reminding.send_reminders(chrono::Utc::now()).await {
+            tokio::time::sleep(std::time::Duration::try_from(wait).unwrap_or_default() + late)
+                .await;
+            if let Err(error) = reminding.send_reminders(jiff::Timestamp::now()).await {
                 tracing::error!(%error, "Failed to look for members to remind");
             }
         }
@@ -197,7 +198,7 @@ fn spawn_upkeep(members: &Arc<Members>) {
     let purging = members.clone();
     tokio::spawn(async move {
         loop {
-            if let Err(error) = purging.purge_expired(chrono::Utc::now()).await {
+            if let Err(error) = purging.purge_expired(jiff::Timestamp::now()).await {
                 tracing::error!(%error, "Failed to delete expired links and sessions");
             }
             tokio::time::sleep(crate::members::PURGE_EVERY).await;

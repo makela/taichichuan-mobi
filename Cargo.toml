@@ -6,10 +6,11 @@ license = "MIT"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["tokio"] }
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 dotenvy = "0.15.7"
 getrandom = { version = "0.4.3", default-features = false }
 hmac = "0.13.0"
+# The system's time zones, else those built in: see FINLAND in src/lessons.rs
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always", "tzdb-zoneinfo"] }
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "hostname"] }
 maud = { version = "0.27.0", features = ["axum"] }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }

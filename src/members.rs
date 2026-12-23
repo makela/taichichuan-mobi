@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use lettre::message::Mailbox;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
@@ -22,7 +22,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User};
+use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User, days};
 use crate::lessons::{
     Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Question, Section, Set,
     Shown, VideoGroup, day_start, render_markdown,
@@ -164,13 +164,13 @@ impl Members {
             site_url: site_url.trim_end_matches('/').to_string(),
             dev,
         };
-        members.note_questions(Utc::now()).await?;
+        members.note_questions(Timestamp::now()).await?;
         Ok(members)
     }
 
     /// Records the course's quiz questions, those not known yet as coming
     /// at `now`, see `Accounts::note_questions`.
-    async fn note_questions(&self, now: DateTime<Utc>) -> Result<(), String> {
+    async fn note_questions(&self, now: Timestamp) -> Result<(), String> {
         let questions: Vec<(&str, &str)> = self
             .course
             .sets()
@@ -476,7 +476,7 @@ impl Members {
         let language = Language::from_request(&LanguageQuery::or_default(query), headers);
         let session = self.session_token(headers);
         let user = match &session {
-            Some(token) => self.accounts.session_user(token, Utc::now()).await?,
+            Some(token) => self.accounts.session_user(token, Timestamp::now()).await?,
             None => None,
         };
         Ok(Visit {
@@ -503,7 +503,7 @@ impl Members {
         format!(
             "{}={token}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
             self.session_cookie_name(),
-            SESSION_LIFETIME.num_seconds(),
+            SESSION_LIFETIME.as_secs(),
             if self.dev { "" } else { "; Secure" }
         )
     }
@@ -775,9 +775,14 @@ async fn send_link(
     };
     let token = members
         .accounts
-        .new_link(&email, language, kind, Utc::now())
+        .new_link(&email, language, kind, Timestamp::now())
         .await?;
-    if token.is_none() && members.accounts.link_limit_reached(Utc::now()).await? {
+    if token.is_none()
+        && members
+            .accounts
+            .link_limit_reached(Timestamp::now())
+            .await?
+    {
         tracing::warn!("Links to log in or register have hit their hourly limit");
         let notifying = Arc::clone(members);
         tokio::spawn(async move {
@@ -925,7 +930,7 @@ async fn confirm(
             .collect();
         return Ok(Redirect::to(&format!("{page}&token={token}")).into_response());
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     let Some(user) = members.accounts.use_link(&form.token, now).await? else {
         return Ok(expired_link(&visit));
     };
@@ -1006,7 +1011,7 @@ async fn account_page(
         Some(token) => {
             members
                 .accounts
-                .other_sessions(user.id, token, Utc::now())
+                .other_sessions(user.id, token, Timestamp::now())
                 .await?
         }
         None => Vec::new(),
@@ -1338,7 +1343,7 @@ pub const PURGE_EVERY: std::time::Duration = std::time::Duration::from_mins(5);
 impl Members {
     /// Deletes the expired login links and sessions; run every
     /// [`PURGE_EVERY`].
-    pub async fn purge_expired(&self, now: chrono::DateTime<Utc>) -> Result<(), String> {
+    pub async fn purge_expired(&self, now: Timestamp) -> Result<(), String> {
         self.accounts
             .purge_expired(now)
             .await
@@ -1351,7 +1356,7 @@ impl Members {
     /// Accounts with a course are left alone: it's theirs for good. Run every [`SWEEP_EVERY`]; an email or
     /// a deletion that fails is logged and tried again the next time, and
     /// the others go on.
-    pub async fn sweep_inactive(&self, now: chrono::DateTime<Utc>) -> Result<(), String> {
+    pub async fn sweep_inactive(&self, now: Timestamp) -> Result<(), String> {
         for user in self
             .accounts
             .to_warn(now)
@@ -1374,7 +1379,7 @@ impl Members {
     /// Emails `user` that their unused account will be deleted. The first
     /// try is noted, so that an address the warning can't reach doesn't
     /// keep the account for good.
-    async fn warn_unused(&self, user: &User, now: chrono::DateTime<Utc>) {
+    async fn warn_unused(&self, user: &User, now: Timestamp) {
         match self.accounts.mark_warning_tried(user.id, now).await {
             Ok(true) => {}
             Ok(false) => return,
@@ -1428,7 +1433,7 @@ impl Members {
     /// Deletes `user`'s unused account and its Stripe customer, unless they
     /// have come back since it was found: checked before the customer is
     /// deleted, and again in the deleting statement.
-    async fn delete_unused(&self, user: &User, now: chrono::DateTime<Utc>) {
+    async fn delete_unused(&self, user: &User, now: Timestamp) {
         match self.accounts.is_due(user.id, now).await {
             Ok(true) => {}
             Ok(false) => return,
@@ -1521,7 +1526,7 @@ impl Members {
     /// recorded, if any: a payment of no account, or of a course owned
     /// already, is told to the admin to refund.
     async fn record_paid(&self, paid: &PaidCheckout) -> Result<Option<i64>, Failure> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let (user, owned, new) = {
             // By the customer, stored before its checkout: the user id in
             // the metadata could be a deleted account's, given to someone
@@ -1606,13 +1611,7 @@ impl Members {
 
     /// Emails `user` the confirmation of the course `set` bought in `paid`,
     /// or tells the admin to send it by hand.
-    async fn confirm_purchase(
-        &self,
-        user: &User,
-        set: &Set,
-        paid: &PaidCheckout,
-        now: DateTime<Utc>,
-    ) {
+    async fn confirm_purchase(&self, user: &User, set: &Set, paid: &PaidCheckout, now: Timestamp) {
         let price = stripe::Price {
             id: String::new(),
             amount: paid.amount,
@@ -1956,7 +1955,7 @@ async fn stripe_webhook(
         .get("stripe-signature")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    match stripe.webhook(&body, signature, Utc::now().timestamp()) {
+    match stripe.webhook(&body, signature, Timestamp::now().as_second()) {
         Err(error) => {
             tracing::warn!(%error, "Refused a Stripe webhook");
             StatusCode::BAD_REQUEST.into_response()
@@ -1969,17 +1968,19 @@ async fn stripe_webhook(
             Ok(_) => StatusCode::OK.into_response(),
             Err(failure) => failure.into_response(),
         },
-        Ok(Webhook::Refunded(intent)) => match members.accounts.refund(&intent, Utc::now()).await {
-            Ok(refunded) => {
-                for (user, set) in refunded {
-                    tracing::info!(user, %set, payment = %intent, "A course refunded");
+        Ok(Webhook::Refunded(intent)) => {
+            match members.accounts.refund(&intent, Timestamp::now()).await {
+                Ok(refunded) => {
+                    for (user, set) in refunded {
+                        tracing::info!(user, %set, payment = %intent, "A course refunded");
+                    }
+                    StatusCode::OK.into_response()
                 }
-                StatusCode::OK.into_response()
+                Err(error) => Failure::from(error).into_response(),
             }
-            Err(error) => Failure::from(error).into_response(),
-        },
+        }
         Ok(Webhook::DisputeLost(intent)) => {
-            match members.accounts.refund(&intent, Utc::now()).await {
+            match members.accounts.refund(&intent, Timestamp::now()).await {
                 Ok(taken) => {
                     for (user, set) in taken {
                         tracing::info!(user, %set, payment = %intent, "A course taken back after a lost dispute");
@@ -2317,12 +2318,12 @@ impl Members {
     /// The progress of `visit`'s user, if logged in.
     async fn progress(&self, visit: &Visit) -> Result<Option<Progress>, Failure> {
         match &visit.user {
-            Some(user) => self.progress_of(user, Utc::now()).await.map(Some),
+            Some(user) => self.progress_of(user, Timestamp::now()).await.map(Some),
             None => Ok(None),
         }
     }
 
-    async fn progress_of(&self, user: &User, now: DateTime<Utc>) -> Result<Progress, Failure> {
+    async fn progress_of(&self, user: &User, now: Timestamp) -> Result<Progress, Failure> {
         Ok(Progress {
             courses: self.courses(user).await?,
             completed: self.accounts.completed(user.id).await?,
@@ -2681,7 +2682,7 @@ impl Members {
             return Ok((progress, access, false));
         }
         self.accounts
-            .complete(user.id, &lesson.key, Utc::now())
+            .complete(user.id, &lesson.key, Timestamp::now())
             .await?;
         let progress = self.progress(visit).await?;
         let access = self.access(id, progress.as_ref());
@@ -2752,7 +2753,7 @@ impl Members {
             }
             Access::NeedsPrevious => html! { (t.needs_previous) },
             Access::NeedsTomorrow => {
-                html! { (with_when(t.needs_tomorrow, t)) (next_day_reload(Utc::now())) }
+                html! { (with_when(t.needs_tomorrow, t)) (next_day_reload(Timestamp::now())) }
             }
             Access::Open | Access::Done | Access::NeedsLogin => html! {},
         }
@@ -2762,18 +2763,18 @@ impl Members {
 /// For a page that says a class opens tomorrow: a script that reloads it
 /// once the next day for pauses has begun, at [`day_start`]'s time, so
 /// that one left open overnight opens the class without a refresh.
-fn next_day_reload(now: chrono::DateTime<Utc>) -> Markup {
+fn next_day_reload(now: Timestamp) -> Markup {
     let next = next_day(now);
     // A second late, so that the page reloaded is surely of the new day.
-    let seconds = (next - now).num_seconds() + 1;
+    let seconds = next.duration_since(now).as_secs() + 1;
     html! { script src=(crate::assets::url("next-day.js")) data-in=(seconds) defer {} }
 }
 
 /// When the next day for pauses begins after `now`.
-fn next_day(now: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+fn next_day(now: Timestamp) -> Timestamp {
     // A day from 4:00 to 4:00 is 23 to 25 hours long: 26 hours after one
     // begins is always in the next.
-    day_start(day_start(now) + Duration::hours(26))
+    day_start(day_start(now) + SignedDuration::from_hours(26))
 }
 
 /// `text` with its `{when}`: "tomorrow" as the server says it, marked with
@@ -2783,10 +2784,10 @@ fn next_day(now: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
 /// one practicing past midnight in Finland.
 fn with_when(text: &str, t: &Translations) -> Markup {
     let (before, after) = text.split_once("{when}").unwrap_or((text, ""));
-    let next = next_day(Utc::now());
+    let next = next_day(Timestamp::now());
     html! {
         (before)
-        time.opens datetime=(next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        time.opens datetime=(accounts::timestamp(next))
             data-today=(t.when_today) data-tomorrow=(t.when_tomorrow) { (t.tomorrow) }
         (after)
     }
@@ -2886,7 +2887,7 @@ async fn course_page(
                 // A course waiting for tomorrow: the script that shows when
                 // it opens, and reloads the page then.
                 @if members.course.sets().iter().enumerate().any(|(position, set)| set.kind == Kind::Form && members.waits_tomorrow(position, progress.as_ref())) {
-                    (next_day_reload(Utc::now()))
+                    (next_day_reload(Timestamp::now()))
                 }
                 // The practices are in the navigation.
                 ul.lessons {
@@ -2995,7 +2996,7 @@ async fn set_page(
                 // A set of practices has its link above, the same, big; a
                 // form is under Courses.
                 h2 class=[(set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
-                @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Utc::now())) }
+                @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Timestamp::now())) }
                 @if let Some(next) = members.next_up(position, progress.as_ref()) {
                     p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
@@ -3392,7 +3393,7 @@ async fn lesson_page(
                         (passed_lesson(t, set, lesson, progress.as_ref(), language, (right_answer, wrong_answer)))
                     }
                     @if paused {
-                        (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Utc::now())) }))
+                        (pause_note(&html! { (with_when(t.pause_today, t)) (next_day_reload(Timestamp::now())) }))
                         @let turned_on = given.contains(&("reminders".to_string(), "on".to_string()));
                         @if let Some(offer) = reminders::offer(&visit, &lesson.key, turned_on) { (offer) }
                     }
@@ -3537,7 +3538,7 @@ async fn dev_progress(
         DEV_SKIP_VIDEO if lesson.video(OWN_VIDEO).is_some() => {
             members
                 .accounts
-                .watch(user.id, &lesson.key, Utc::now())
+                .watch(user.id, &lesson.key, Timestamp::now())
                 .await?;
             (vec![], vec![])
         }
@@ -3545,7 +3546,7 @@ async fn dev_progress(
     };
     // Passed yesterday at the latest, also those passed today already,
     // so that no pause holds back the lesson started at.
-    let yesterday = Utc::now() - Duration::days(1);
+    let yesterday = Timestamp::now() - days(1);
     for key in &to_pass {
         members
             .accounts
@@ -3818,7 +3819,7 @@ async fn watched_video(
     }
     members
         .accounts
-        .watch(user.id, &lesson.key, Utc::now())
+        .watch(user.id, &lesson.key, Timestamp::now())
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -4215,7 +4216,7 @@ async fn pass_lesson(
 ) -> Page {
     members
         .accounts
-        .complete(user.id, &lesson.key, Utc::now())
+        .complete(user.id, &lesson.key, Timestamp::now())
         .await?;
     if let Some(next) = set.lessons.get(id.lesson + 1) {
         return Ok(Redirect::to(&set_href(set, Some(next), language)).into_response());
@@ -4281,7 +4282,7 @@ async fn answer_quiz(
             if review {
                 members
                     .accounts
-                    .answer_question(user.id, &question.key, Utc::now())
+                    .answer_question(user.id, &question.key, Timestamp::now())
                     .await?;
             }
             answered.push(&question.key);
@@ -4300,7 +4301,7 @@ async fn answer_quiz(
         .into_response());
     }
     if !review {
-        let now = Utc::now();
+        let now = Timestamp::now();
         members.accounts.complete(user.id, &lesson.key, now).await?;
         // Answered, so never new to them, even when the lesson seems passed
         // before a question came, as after the development tools move the
@@ -4556,8 +4557,8 @@ mod tests {
     async fn warns_then_deletes_an_unused_account() -> TestResult {
         let site = site(false).await?;
         let accounts = &site.members.accounts;
-        let now = Utc::now();
-        let long_ago = now - accounts::INACTIVE_AFTER + accounts::WARNING_AHEAD - Duration::days(1);
+        let now = Timestamp::now();
+        let long_ago = now - accounts::INACTIVE_AFTER + accounts::WARNING_AHEAD - days(1);
         let id = |email: &'static str| async move {
             accounts
                 .user_by_email(email)
@@ -4598,11 +4599,9 @@ mod tests {
         assert_eq!(page.status, StatusCode::OK);
 
         // Not before the warning's month is out
-        site.members
-            .sweep_inactive(now + Duration::days(29))
-            .await?;
+        site.members.sweep_inactive(now + days(29)).await?;
         assert!(id("gone@example.test").await?.is_some());
-        let later = now + accounts::WARNING_AHEAD + Duration::days(1);
+        let later = now + accounts::WARNING_AHEAD + days(1);
         site.members.sweep_inactive(later).await?;
         assert!(id("gone@example.test").await?.is_none(), "deleted");
         assert!(
@@ -4641,7 +4640,7 @@ mod tests {
         let accounts = &site.members.accounts;
         let user = accounts.user_by_email(email).await?.ok_or("no user")?;
         accounts.give_courses(user.id).await?;
-        let long_ago = Utc::now() - Duration::days(60);
+        let long_ago = Timestamp::now() - days(60);
         accounts
             .complete(user.id, "slow-set/preparation", long_ago)
             .await?;
@@ -4649,8 +4648,8 @@ mod tests {
     }
 
     #[test]
-    fn reminders_go_out_at_ten_in_finland() {
-        let utc = |text: &str| text.parse::<DateTime<Utc>>();
+    fn reminders_go_out_at_ten_in_finland() -> TestResult {
+        let utc = |text: &str| text.parse::<Timestamp>();
         for (now, next) in [
             ("2026-12-20T07:59:59Z", "2026-12-20T08:00:00Z"),
             ("2026-12-20T08:00:00Z", "2026-12-21T08:00:00Z"),
@@ -4661,8 +4660,9 @@ mod tests {
             ("2026-03-28T12:00:00Z", "2026-03-29T07:00:00Z"),
             ("2026-10-24T12:00:00Z", "2026-10-25T08:00:00Z"),
         ] {
-            assert_eq!(utc(now).map(next_reminders), utc(next), "{now}");
+            assert_eq!(next_reminders(utc(now)?), utc(next)?, "{now}");
         }
+        Ok(())
     }
 
     /// Two reminders at most while away, a week and a month after the last
@@ -4672,20 +4672,20 @@ mod tests {
         let site = site(false).await?;
         let (id, session) = student(&site, "ann@example.fi").await?;
         let accounts = &site.members.accounts;
-        accounts.set_reminders(id, true, Utc::now()).await?;
-        let seen = Utc::now();
+        accounts.set_reminders(id, true, Timestamp::now()).await?;
+        let seen = Timestamp::now();
         accounts.set_last_seen(id, seen).await?;
         let sent = site.outbox.messages().await.len();
-        let mut days = Vec::new();
+        let mut reminded = Vec::new();
         for day in 1..90 {
             let before = site.outbox.messages().await.len();
-            let now = seen + Duration::days(day) + Duration::minutes(1);
+            let now = seen + days(day) + SignedDuration::from_mins(1);
             site.members.send_reminders(now).await?;
             if site.outbox.messages().await.len() > before {
-                days.push(day);
+                reminded.push(day);
             }
         }
-        assert_eq!(days, [7, 30]);
+        assert_eq!(reminded, [7, 30]);
         let emails = emails_after(&site, sent).await;
         for (to, email) in &emails {
             assert_eq!(to, "ann@example.fi");
@@ -4701,13 +4701,13 @@ mod tests {
         }
         // A visit starts the count again.
         accounts
-            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .set_last_seen(id, Timestamp::now() - days(8))
             .await?;
         site.get("/?lang=en", Some(&session)).await?;
-        site.members.send_reminders(Utc::now()).await?;
+        site.members.send_reminders(Timestamp::now()).await?;
         assert_eq!(site.outbox.messages().await.len(), sent + 2, "just back");
         site.members
-            .send_reminders(Utc::now() + Duration::days(8))
+            .send_reminders(Timestamp::now() + days(8))
             .await?;
         assert_eq!(site.outbox.messages().await.len(), sent + 3);
         Ok(())
@@ -4720,14 +4720,12 @@ mod tests {
         let site = site(false).await?;
         let (id, _) = student(&site, "ann@example.fi").await?;
         let accounts = &site.members.accounts;
-        accounts.set_reminders(id, true, Utc::now()).await?;
-        let now = Utc::now();
-        accounts.set_last_seen(id, now - Duration::days(40)).await?;
+        accounts.set_reminders(id, true, Timestamp::now()).await?;
+        let now = Timestamp::now();
+        accounts.set_last_seen(id, now - days(40)).await?;
         let sent = site.outbox.messages().await.len();
         for (day, emails) in [(0, 1), (1, 1), (19, 1), (21, 2), (60, 2)] {
-            site.members
-                .send_reminders(now + Duration::days(day))
-                .await?;
+            site.members.send_reminders(now + days(day)).await?;
             let count = site.outbox.messages().await.len() - sent;
             assert_eq!(count, emails, "day {day}");
         }
@@ -4739,8 +4737,8 @@ mod tests {
     async fn reminds_nobody_without_a_reason() -> TestResult {
         let site = site(false).await?;
         let accounts = &site.members.accounts;
-        let now = Utc::now();
-        let away = now - Duration::days(8);
+        let now = Timestamp::now();
+        let away = now - days(8);
         let sets = site.members.course.sets();
 
         let (silent, _) = student(&site, "silent@example.fi").await?;
@@ -4770,7 +4768,7 @@ mod tests {
         site.members.send_reminders(now).await?;
         assert_eq!(emails_after(&site, sent).await, []);
         // The pause is over the next day: it wasn't counted as sent.
-        site.members.send_reminders(now + Duration::days(2)).await?;
+        site.members.send_reminders(now + days(2)).await?;
         let emails = emails_after(&site, sent).await;
         assert_eq!(emails.len(), 1, "{emails:?}");
         assert_eq!(emails[0].0, "paused@example.fi");
@@ -4788,12 +4786,12 @@ mod tests {
             let user = accounts.user_by_id(id).await?;
             Ok::<_, sqlx::Error>(user.is_some_and(|user| user.reminders))
         };
-        accounts.set_reminders(id, true, Utc::now()).await?;
+        accounts.set_reminders(id, true, Timestamp::now()).await?;
         accounts
-            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .set_last_seen(id, Timestamp::now() - days(8))
             .await?;
         let sent = site.outbox.messages().await.len();
-        site.members.send_reminders(Utc::now()).await?;
+        site.members.send_reminders(Timestamp::now()).await?;
         let emails = emails_after(&site, sent).await;
         let link = off_link(&emails[0].1).ok_or("no link")?;
 
@@ -4838,7 +4836,7 @@ mod tests {
         let page = site.get(lesson, Some(&session)).await?;
         assert!(!page.body.contains(offer), "not passed: {}", page.body);
         accounts
-            .complete(id, "slow-set/opening", Utc::now())
+            .complete(id, "slow-set/opening", Timestamp::now())
             .await?;
         let page = site.get(lesson, Some(&session)).await?;
         assert!(page.body.contains(offer), "{}", page.body);
@@ -4907,10 +4905,10 @@ mod tests {
             .await?;
         assert_eq!(language().await?, Some(Language::Fi));
         accounts
-            .set_last_seen(id, Utc::now() - Duration::days(8))
+            .set_last_seen(id, Timestamp::now() - days(8))
             .await?;
         let sent = site.outbox.messages().await.len();
-        site.members.send_reminders(Utc::now()).await?;
+        site.members.send_reminders(Timestamp::now()).await?;
         let emails = emails_after(&site, sent).await;
         assert!(emails[0].1.contains("Siirry oppitunnille"), "{emails:?}");
         assert!(emails[0].1.contains("kesken: 1/3 oppituntia"), "{emails:?}");
@@ -4928,7 +4926,7 @@ mod tests {
                 "ann@example.fi",
                 Language::En,
                 LinkKind::Login,
-                Utc::now() + Duration::minutes(2),
+                Timestamp::now() + SignedDuration::from_mins(2),
             )
             .await?
             .ok_or("no link")?;
@@ -4947,7 +4945,7 @@ mod tests {
             .post("/reminders/try?lang=fi", Some(&session), "")
             .await?;
         assert_eq!(reply.status, StatusCode::CONFLICT, "they're off");
-        accounts.set_reminders(id, true, Utc::now()).await?;
+        accounts.set_reminders(id, true, Timestamp::now()).await?;
         let sent = site.outbox.messages().await.len();
         for _ in 0..2 {
             let reply = site
@@ -5016,7 +5014,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
+            .complete(user.id, "slow-set/opening", Timestamp::now() - days(1))
             .await?;
         let page = site.get("/account?lang=en", Some(&session)).await?;
         assert!(page.body.contains("Download your data"), "{}", page.body);
@@ -5438,7 +5436,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(ann.id, "slow-set/preparation", Utc::now())
+            .complete(ann.id, "slow-set/preparation", Timestamp::now())
             .await?;
         let reply = site
             .get("/courses/slow-set?lang=en", Some(&session))
@@ -5579,7 +5577,7 @@ mod tests {
 
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now() - Duration::days(1))
+            .complete(user.id, "slow-set/opening", Timestamp::now() - days(1))
             .await?;
         let reply = site
             .get("/courses/slow-set/single-whip?lang=en", Some(&session))
@@ -5655,7 +5653,7 @@ mod tests {
         let user = site
             .members
             .accounts
-            .session_user(&session, Utc::now())
+            .session_user(&session, Timestamp::now())
             .await?
             .ok_or("no user")?;
         let lesson = "/courses/form/a?lang=en";
@@ -5747,12 +5745,12 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/preparation", Utc::now())
+            .complete(user.id, "slow-set/preparation", Timestamp::now())
             .await?;
         // Its video watched, see `the_questions_wait_for_the_video`.
         site.members
             .accounts
-            .watch(user.id, "slow-set/opening", Utc::now())
+            .watch(user.id, "slow-set/opening", Timestamp::now())
             .await?;
 
         // A quiz lesson asks its questions, its answer among other lessons.
@@ -5862,7 +5860,7 @@ mod tests {
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
-                .complete(user.id, lesson, Utc::now() - Duration::days(1))
+                .complete(user.id, lesson, Timestamp::now() - days(1))
                 .await?;
         }
         let reply = site
@@ -5906,7 +5904,7 @@ mod tests {
         site.members.accounts.give_courses(user.id).await?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/preparation", Utc::now())
+            .complete(user.id, "slow-set/preparation", Timestamp::now())
             .await?;
 
         // Opening pauses: passed today, it says so and links on all the same.
@@ -5927,7 +5925,7 @@ mod tests {
         let body = untimed(&reply.body);
         assert!(body.contains(&format!(r#"<p class="lesson-pause"><span class="lesson-status tomorrow">{ICON_TOMORROW}</span><span>That's all for now. Practice these movements; the next class opens <time>tomorrow</time>.<script"#)), "{body}");
         // The page shows the time it opens in the reader's own time.
-        let next = next_day(Utc::now()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let next = accounts::timestamp(next_day(Timestamp::now()));
         assert!(reply.body.contains(&format!(r#"<time class="opens" datetime="{next}" data-today="today at {{time}}" data-tomorrow="tomorrow at {{time}}">tomorrow</time>"#)), "{}", reply.body);
         // The next lesson is linked, to see what comes, with when it opens.
         assert!(body.contains(r#"<p class="lesson-nav lesson-next waiting">Next: <a href="/courses/slow-set/single-whip?lang=en">Single Whip</a><span class="lesson-meta tomorrow"> · Opens <time>tomorrow</time></span></p>"#), "{body}");
@@ -6034,7 +6032,7 @@ mod tests {
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
-                .complete(user.id, lesson, Utc::now() - Duration::days(1))
+                .complete(user.id, lesson, Timestamp::now() - days(1))
                 .await?;
         }
 
@@ -6142,17 +6140,17 @@ mod tests {
             .complete(
                 user.id,
                 "slow-set/preparation",
-                Utc::now() - Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_hours(1),
             )
             .await?;
         // Opening's questions came just now.
         accounts
             .note_questions(
                 &[("slow-set/gone#0", "slow-set/gone")],
-                Utc::now() - Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_hours(1),
             )
             .await?;
-        site.members.note_questions(Utc::now()).await?;
+        site.members.note_questions(Timestamp::now()).await?;
         let reply = site
             .post(
                 "/courses/slow-set/opening/answer?lang=en",
@@ -6186,7 +6184,7 @@ mod tests {
             .await?
             .ok_or("no user")?;
         let accounts = &site.members.accounts;
-        let earlier = Utc::now() - Duration::hours(1);
+        let earlier = Timestamp::now() - SignedDuration::from_hours(1);
         for lesson in ["slow-set/preparation", "slow-set/opening"] {
             accounts.complete(user.id, lesson, earlier).await?;
         }
@@ -6194,7 +6192,7 @@ mod tests {
         accounts
             .note_questions(&[("slow-set/gone#0", "slow-set/gone")], earlier)
             .await?;
-        site.members.note_questions(Utc::now()).await?;
+        site.members.note_questions(Timestamp::now()).await?;
 
         let note = r#"There are 2 new questions for you. Start from <a href="/courses/slow-set/opening?lang=en#new">Opening</a>."#;
         let reply = site.get("/?lang=en", Some(&session)).await?;
@@ -6286,7 +6284,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/preparation", Utc::now())
+            .complete(user.id, "slow-set/preparation", Timestamp::now())
             .await?;
 
         let reply = site
@@ -6529,7 +6527,7 @@ mod tests {
         for key in ["slow-set/preparation", "slow-set/opening"] {
             site.members
                 .accounts
-                .complete(user.id, key, Utc::now())
+                .complete(user.id, key, Timestamp::now())
                 .await?;
         }
         let reply = site
@@ -6539,7 +6537,7 @@ mod tests {
         // single-whip is passed by a quiz, so it is marked here directly.
         site.members
             .accounts
-            .complete(user.id, "slow-set/single-whip", Utc::now())
+            .complete(user.id, "slow-set/single-whip", Timestamp::now())
             .await?;
         let reply = site.get("/?lang=en", Some(&session)).await?;
         assert!(
@@ -6569,7 +6567,7 @@ mod tests {
         let accounts = &site.members.accounts;
         accounts.give_courses(user.id).await?;
         for lesson in ["preparation", "opening", "single-whip"] {
-            let day_before = Utc::now() - Duration::days(1);
+            let day_before = Timestamp::now() - days(1);
             accounts
                 .complete(user.id, &format!("slow-set/{lesson}"), day_before)
                 .await?;
@@ -6839,7 +6837,7 @@ mod tests {
         dev("opening", DEV_START_HERE).await?;
         site.members
             .accounts
-            .complete(user.id, "slow-set/opening", Utc::now())
+            .complete(user.id, "slow-set/opening", Timestamp::now())
             .await?;
         assert_eq!(status(whip).await?, StatusCode::FORBIDDEN);
         dev("single-whip", DEV_START_HERE).await?;
@@ -6873,9 +6871,7 @@ mod tests {
             .user_by_email("ann@example.fi")
             .await?
             .ok_or("no user")?;
-        let phone_since = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 3, 9, 0, 0)
-            .single()
-            .ok_or("time")?;
+        let phone_since = "2026-12-03T09:00:00Z".parse()?;
         let phone = accounts.new_session(user.id, phone_since).await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
@@ -6887,7 +6883,7 @@ mod tests {
         );
         assert!(reply.body.contains(r#"action="/logout/others?lang=en""#));
 
-        let laptop = accounts.new_session(user.id, Utc::now()).await?;
+        let laptop = accounts.new_session(user.id, Timestamp::now()).await?;
         let reply = site.get("/account?lang=fi", Some(&session)).await?;
         assert!(
             reply.body.contains(
@@ -6906,17 +6902,37 @@ mod tests {
         assert_eq!(reply.status, StatusCode::SEE_OTHER);
         assert_eq!(reply.location(), "/account?lang=en");
         for other in [&phone, &laptop] {
-            assert!(accounts.session_user(other, Utc::now()).await?.is_none());
+            assert!(
+                accounts
+                    .session_user(other, Timestamp::now())
+                    .await?
+                    .is_none()
+            );
         }
-        assert!(accounts.session_user(&session, Utc::now()).await?.is_some());
-        assert!(accounts.session_user(&ben, Utc::now()).await?.is_some());
+        assert!(
+            accounts
+                .session_user(&session, Timestamp::now())
+                .await?
+                .is_some()
+        );
+        assert!(
+            accounts
+                .session_user(&ben, Timestamp::now())
+                .await?
+                .is_some()
+        );
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(!reply.body.contains("other-devices"));
 
         // Logged out, it only leads to logging in.
         let reply = site.post("/logout/others?lang=en", None, "").await?;
         assert_eq!(reply.location(), "/login?lang=en");
-        assert!(accounts.session_user(&ben, Utc::now()).await?.is_some());
+        assert!(
+            accounts
+                .session_user(&ben, Timestamp::now())
+                .await?
+                .is_some()
+        );
         Ok(())
     }
 
@@ -6942,9 +6958,7 @@ mod tests {
             amount: 8900,
             currency: "eur",
         };
-        let bought = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 7, 12, 0, 0)
-            .single()
-            .ok_or("time")?;
+        let bought = "2026-12-07T12:00:00Z".parse()?;
         accounts
             .record_purchase(user.id, "slow-set", &payment, bought)
             .await?;
@@ -6956,7 +6970,7 @@ mod tests {
             "{}",
             reply.body
         );
-        accounts.refund("pi_1", Utc::now()).await?;
+        accounts.refund("pi_1", Timestamp::now()).await?;
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert!(
             reply
@@ -7057,7 +7071,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .complete(ann.id, "slow-set/preparation", Utc::now())
+            .complete(ann.id, "slow-set/preparation", Timestamp::now())
             .await?;
         let reply = site
             .get("/courses/slow-set/opening?lang=fi", Some(&session))
@@ -7295,7 +7309,7 @@ mod tests {
             .ok_or("no user")?;
         site.members
             .accounts
-            .give_course(user.id, "form", Utc::now())
+            .give_course(user.id, "form", Timestamp::now())
             .await?;
         Ok((site, session))
     }
@@ -7840,7 +7854,11 @@ mod tests {
         object: &serde_json::Value,
     ) -> Result<StatusCode, Box<dyn std::error::Error>> {
         let payload = serde_json::json!({ "type": kind, "data": { "object": object } }).to_string();
-        let signature = stripe::sign("whsec_test", payload.as_bytes(), Utc::now().timestamp());
+        let signature = stripe::sign(
+            "whsec_test",
+            payload.as_bytes(),
+            Timestamp::now().as_second(),
+        );
         webhook(site, &payload, &signature).await
     }
 
@@ -8043,7 +8061,7 @@ mod tests {
 
         // The buyer gets a confirmation, once, though the webhook comes too.
         let paid = fake.checkout("cs_test_1").ok_or("no checkout")?;
-        let wrong = stripe::sign("whsec_other", b"{}", Utc::now().timestamp());
+        let wrong = stripe::sign("whsec_other", b"{}", Timestamp::now().as_second());
         assert_eq!(webhook(&site, "{}", &wrong).await?, StatusCode::BAD_REQUEST);
         assert_eq!(
             signed_webhook(&site, "checkout.session.completed", &paid).await?,
@@ -8264,10 +8282,10 @@ mod tests {
         assert_eq!(fake.count("DELETE /v1/customers/cus_gone "), 1);
 
         // The sweep of unused accounts deletes such an account too.
-        let later = Utc::now() + accounts::INACTIVE_AFTER + Duration::days(1);
+        let later = Timestamp::now() + accounts::INACTIVE_AFTER + days(1);
         site.members.sweep_inactive(later).await?;
         site.members
-            .sweep_inactive(later + accounts::WARNING_AHEAD + Duration::days(1))
+            .sweep_inactive(later + accounts::WARNING_AHEAD + days(1))
             .await?;
         assert!(accounts.user_by_email("bob@example.fi").await?.is_none());
         assert_eq!(fake.count("DELETE /v1/customers/cus_gone_too"), 1);

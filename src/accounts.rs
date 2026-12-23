@@ -5,7 +5,7 @@
 //! The secrets in login links and cookies are only stored as their SHA-256,
 //! so the database alone doesn't let anyone log in.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use std::collections::HashSet;
@@ -14,10 +14,10 @@ use std::fmt::Write;
 use crate::Language;
 
 /// How long an emailed link works.
-pub const LINK_LIFETIME: Duration = Duration::minutes(30);
+pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 /// Links at most this often to one address, so the forms can't be used to
 /// flood someone's inbox.
-const LINK_INTERVAL: Duration = Duration::minutes(1);
+const LINK_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 /// Links at most this many a day to one address.
 const LINKS_PER_ADDRESS_PER_DAY: i64 = 5;
 /// Links at most this many an hour in all, so that a script typing many
@@ -25,30 +25,36 @@ const LINKS_PER_ADDRESS_PER_DAY: i64 = 5;
 /// would get a link. Far more than people register or log in.
 pub const LINKS_PER_HOUR: i64 = 50;
 /// How long a browser stays logged in.
-pub const SESSION_LIFETIME: Duration = Duration::days(30);
+pub const SESSION_LIFETIME: SignedDuration = days(30);
 /// An account nobody has used for this long is deleted, unless it owns a
 /// course: no need to keep the data any longer (the privacy notice says so).
-pub const INACTIVE_AFTER: Duration = Duration::days(730);
+pub const INACTIVE_AFTER: SignedDuration = days(730);
 /// The warning email goes this long before.
-pub const WARNING_AHEAD: Duration = Duration::days(30);
+pub const WARNING_AHEAD: SignedDuration = days(30);
 /// Those who have asked for reminders get one when they've been away this
 /// long,
-pub const FIRST_REMINDER_AFTER: Duration = Duration::days(7);
+pub const FIRST_REMINDER_AFTER: SignedDuration = days(7);
 /// and a second and last one when this long.
-pub const SECOND_REMINDER_AFTER: Duration = Duration::days(30);
+pub const SECOND_REMINDER_AFTER: SignedDuration = days(30);
 /// The second never comes sooner than this after the first, however late
 /// that was.
-const REMINDERS_APART: Duration = Duration::days(20);
+const REMINDERS_APART: SignedDuration = days(20);
 /// When the site was last used is written at most this often, not on every
 /// page.
-const SEEN_EVERY: Duration = Duration::days(1);
+const SEEN_EVERY: SignedDuration = days(1);
+
+/// `count` days of 24 hours.
+#[must_use]
+pub const fn days(count: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * count)
+}
 
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
 
 /// A time as stored: UTC to the second, as text that sorts by time.
 #[must_use]
-pub fn timestamp(time: DateTime<Utc>) -> String {
-    time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+pub fn timestamp(time: Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 /// A new secret for a link or a cookie.
@@ -195,7 +201,7 @@ impl Accounts {
         email: &str,
         language: Language,
         kind: LinkKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<String>> {
         sqlx::query("DELETE FROM login_links WHERE expires_at <= ?")
             .bind(timestamp(now))
@@ -227,9 +233,9 @@ impl Accounts {
         .bind(email)
         .bind(timestamp(now - LINK_INTERVAL))
         .bind(&address)
-        .bind(timestamp(now - Duration::days(1)))
+        .bind(timestamp(now - days(1)))
         .bind(LINKS_PER_ADDRESS_PER_DAY)
-        .bind(timestamp(now - Duration::hours(1)))
+        .bind(timestamp(now - SignedDuration::from_hours(1)))
         .bind(LINKS_PER_HOUR)
         .execute(&self.pool)
         .await?;
@@ -246,9 +252,9 @@ impl Accounts {
 
     /// Whether [`LINKS_PER_HOUR`] links have gone out in the last hour, so
     /// that no more go to anyone for now.
-    pub async fn link_limit_reached(&self, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn link_limit_reached(&self, now: Timestamp) -> Result<bool> {
         let sent: i64 = sqlx::query_scalar("SELECT count(*) FROM link_sends WHERE sent_at > ?")
-            .bind(timestamp(now - Duration::hours(1)))
+            .bind(timestamp(now - SignedDuration::from_hours(1)))
             .fetch_one(&self.pool)
             .await?;
         Ok(sent >= LINKS_PER_HOUR)
@@ -267,7 +273,7 @@ impl Accounts {
     /// Uses up the link with `token`, a registration link making the account
     /// if there is none. None if the link is unknown, used or expired, or a
     /// login link to an account since deleted.
-    pub async fn use_link(&self, token: &str, now: DateTime<Utc>) -> Result<Option<User>> {
+    pub async fn use_link(&self, token: &str, now: Timestamp) -> Result<Option<User>> {
         let mut transaction = self.pool.begin().await?;
         let Some(row) = sqlx::query(
             "DELETE FROM login_links WHERE token_hash = ? AND expires_at > ?
@@ -329,7 +335,7 @@ impl Accounts {
     }
 
     /// Logs a browser in as `user_id`, returning the secret for its cookie.
-    pub async fn new_session(&self, user_id: i64, now: DateTime<Utc>) -> Result<String> {
+    pub async fn new_session(&self, user_id: i64, now: Timestamp) -> Result<String> {
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
             .bind(timestamp(now))
             .execute(&self.pool)
@@ -351,7 +357,7 @@ impl Accounts {
     /// Who is logged in with the cookie secret `token`, if anyone. Using the
     /// site counts as being seen, lifts a warning that the account is to be
     /// deleted, and starts the count of reminders again.
-    pub async fn session_user(&self, token: &str, now: DateTime<Utc>) -> Result<Option<User>> {
+    pub async fn session_user(&self, token: &str, now: Timestamp) -> Result<Option<User>> {
         let user = sqlx::query(
             "SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id
              WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
@@ -389,7 +395,7 @@ impl Accounts {
     }
 
     /// Turns the reminders of `user_id` on or off.
-    pub async fn set_reminders(&self, user_id: i64, on: bool, now: DateTime<Utc>) -> Result<()> {
+    pub async fn set_reminders(&self, user_id: i64, on: bool, now: Timestamp) -> Result<()> {
         if on {
             sqlx::query(
                 "UPDATE users SET reminders_since = COALESCE(reminders_since, ?),
@@ -431,7 +437,7 @@ impl Accounts {
     /// The reminders due at `now`: on, and their users away for
     /// [`FIRST_REMINDER_AFTER`], or after the first one, for
     /// [`SECOND_REMINDER_AFTER`]. No more than those two until they're back.
-    pub async fn to_remind(&self, now: DateTime<Utc>) -> Result<Vec<Reminder>> {
+    pub async fn to_remind(&self, now: Timestamp) -> Result<Vec<Reminder>> {
         sqlx::query(
             "SELECT * FROM users WHERE reminders_since IS NOT NULL
              AND ((reminders_sent = 0 AND last_seen_at < ?)
@@ -461,7 +467,7 @@ impl Accounts {
 
     /// Notes `reminder` sent, unless its user has come back or turned them
     /// off since it was found due. Whether it was noted, and is to be sent.
-    pub async fn mark_reminded(&self, reminder: &Reminder, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn mark_reminded(&self, reminder: &Reminder, now: Timestamp) -> Result<bool> {
         let marked = sqlx::query(
             "UPDATE users SET reminders_sent = reminders_sent + 1, reminded_at = ?
              WHERE id = ? AND reminders_since IS NOT NULL AND reminders_sent = ?
@@ -479,7 +485,7 @@ impl Accounts {
     /// The accounts to warn now that they'll be deleted: unused for nearly
     /// [`INACTIVE_AFTER`], not warned yet, and without a course: the
     /// courses are bought for good.
-    pub async fn to_warn(&self, now: DateTime<Utc>) -> Result<Vec<User>> {
+    pub async fn to_warn(&self, now: Timestamp) -> Result<Vec<User>> {
         sqlx::query(
             "SELECT * FROM users WHERE last_seen_at < ? AND inactivity_warned_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM purchases
@@ -496,7 +502,7 @@ impl Accounts {
     /// Notes that the warning was tried, the first time only, if the
     /// account is still unused as in `to_warn`. Whether it is: one used
     /// since it was found isn't warned.
-    pub async fn mark_warning_tried(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn mark_warning_tried(&self, user_id: i64, now: Timestamp) -> Result<bool> {
         let marked = sqlx::query(
             "UPDATE users SET inactivity_warning_tried_at = COALESCE(inactivity_warning_tried_at, ?)
              WHERE id = ? AND last_seen_at < ?",
@@ -511,7 +517,7 @@ impl Accounts {
 
     /// Notes the warning sent, if the account is still unused: a login
     /// while it was sent cleared the notes, and they stay cleared.
-    pub async fn mark_warned(&self, user_id: i64, now: DateTime<Utc>) -> Result<()> {
+    pub async fn mark_warned(&self, user_id: i64, now: Timestamp) -> Result<()> {
         sqlx::query("UPDATE users SET inactivity_warned_at = ? WHERE id = ? AND last_seen_at < ?")
             .bind(timestamp(now))
             .bind(user_id)
@@ -523,13 +529,13 @@ impl Accounts {
 
     /// Deletes the login links and sessions that have expired, and the
     /// record of links sent a day ago, as the privacy notice promises.
-    pub async fn purge_expired(&self, now: DateTime<Utc>) -> Result<()> {
+    pub async fn purge_expired(&self, now: Timestamp) -> Result<()> {
         sqlx::query("DELETE FROM login_links WHERE expires_at <= ?")
             .bind(timestamp(now))
             .execute(&self.pool)
             .await?;
         sqlx::query("DELETE FROM link_sends WHERE sent_at <= ?")
-            .bind(timestamp(now - Duration::days(1)))
+            .bind(timestamp(now - days(1)))
             .execute(&self.pool)
             .await?;
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
@@ -543,7 +549,7 @@ impl Accounts {
     /// least [`WARNING_AHEAD`] ago (so a warning sent late still gives its
     /// full month), or if the warning couldn't be sent, first tried that
     /// long ago, and without a course.
-    pub async fn to_delete(&self, now: DateTime<Utc>) -> Result<Vec<User>> {
+    pub async fn to_delete(&self, now: Timestamp) -> Result<Vec<User>> {
         Self::bind_due(
             sqlx::query(concat!("SELECT * FROM users WHERE ", due!())),
             now,
@@ -557,7 +563,7 @@ impl Accounts {
 
     /// Whether the account is still to be deleted, as in `to_delete`: not
     /// used again since.
-    pub async fn is_due(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn is_due(&self, user_id: i64, now: Timestamp) -> Result<bool> {
         let query = sqlx::query(concat!("SELECT * FROM users WHERE id = ? AND ", due!()));
         let found = Self::bind_due(query.bind(user_id), now)
             .fetch_optional(&self.pool)
@@ -568,7 +574,7 @@ impl Accounts {
     /// Deletes the unused account as `delete_user` does, if it is still to
     /// be deleted, checked in the same statement, so that a login a moment
     /// before keeps it. Whether it was deleted.
-    pub async fn delete_unused(&self, user_id: i64, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn delete_unused(&self, user_id: i64, now: Timestamp) -> Result<bool> {
         let mut transaction = self.pool.begin().await?;
         let links = sqlx::query(concat!(
             "DELETE FROM login_links WHERE email = (SELECT email FROM users WHERE id = ? AND ",
@@ -589,7 +595,7 @@ impl Accounts {
     /// Binds the times in `due!`.
     fn bind_due(
         query: sqlx::query::Query<'_, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> sqlx::query::Query<'_, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
         query
             .bind(timestamp(now - INACTIVE_AFTER))
@@ -599,7 +605,7 @@ impl Accounts {
 
     /// For tests: as if `user_id` was last seen at `time`.
     #[cfg(test)]
-    pub async fn set_last_seen(&self, user_id: i64, time: DateTime<Utc>) -> Result<()> {
+    pub async fn set_last_seen(&self, user_id: i64, time: Timestamp) -> Result<()> {
         sqlx::query("UPDATE users SET last_seen_at = ? WHERE id = ?")
             .bind(timestamp(time))
             .bind(user_id)
@@ -614,7 +620,7 @@ impl Accounts {
         &self,
         user_id: i64,
         token: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<String>> {
         sqlx::query_scalar(
             "SELECT created_at FROM sessions
@@ -804,7 +810,7 @@ impl Accounts {
         user_id: i64,
         set: &str,
         payment: &Payment<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool> {
         let inserted = sqlx::query(
             "INSERT INTO purchases (user_id, set_slug, stripe_session_id, stripe_payment_intent,
@@ -826,7 +832,7 @@ impl Accounts {
     /// For tests: gives `user_id` the course `set` without a payment, unless
     /// they own it, the same as an `INSERT` by hand.
     #[cfg(test)]
-    pub async fn give_course(&self, user_id: i64, set: &str, now: DateTime<Utc>) -> Result<()> {
+    pub async fn give_course(&self, user_id: i64, set: &str, now: Timestamp) -> Result<()> {
         if !self.courses(user_id).await?.contains(set) {
             sqlx::query("INSERT INTO purchases (user_id, set_slug, purchased_at) VALUES (?, ?, ?)")
                 .bind(user_id)
@@ -851,11 +857,7 @@ impl Accounts {
 
     /// Marks the purchases paid by `payment_intent` refunded, so their
     /// course isn't owned any more. The users and courses refunded now.
-    pub async fn refund(
-        &self,
-        payment_intent: &str,
-        now: DateTime<Utc>,
-    ) -> Result<Vec<(i64, String)>> {
+    pub async fn refund(&self, payment_intent: &str, now: Timestamp) -> Result<Vec<(i64, String)>> {
         sqlx::query_as(
             "UPDATE purchases SET refunded_at = ?
              WHERE stripe_payment_intent = ? AND refunded_at IS NULL
@@ -872,7 +874,7 @@ impl Accounts {
     #[cfg(test)]
     pub async fn give_courses(&self, user_id: i64) -> Result<()> {
         for set in ["slow-set", "fast-set"] {
-            self.give_course(user_id, set, Utc::now()).await?;
+            self.give_course(user_id, set, Timestamp::now()).await?;
         }
         Ok(())
     }
@@ -922,11 +924,7 @@ impl Accounts {
     }
 
     /// The lessons `user_id` has passed since `since`.
-    pub async fn completed_since(
-        &self,
-        user_id: i64,
-        since: DateTime<Utc>,
-    ) -> Result<HashSet<String>> {
+    pub async fn completed_since(&self, user_id: i64, since: Timestamp) -> Result<HashSet<String>> {
         let slugs: Vec<String> = sqlx::query_scalar(
             "SELECT slug FROM completed_lessons WHERE user_id = ? AND completed_at >= ?",
         )
@@ -937,7 +935,7 @@ impl Accounts {
         Ok(slugs.into_iter().collect())
     }
 
-    pub async fn complete(&self, user_id: i64, slug: &str, now: DateTime<Utc>) -> Result<()> {
+    pub async fn complete(&self, user_id: i64, slug: &str, now: Timestamp) -> Result<()> {
         sqlx::query(
             "INSERT INTO completed_lessons (user_id, slug, completed_at) VALUES (?, ?, ?)
              ON CONFLICT DO NOTHING",
@@ -953,17 +951,13 @@ impl Accounts {
     /// Records the quiz questions the course has, as `(question, lesson)`
     /// keys, those not known yet as coming at `now`; the first time, as
     /// coming at the time 0, so that none of them are new to anyone.
-    pub async fn note_questions(
-        &self,
-        questions: &[(&str, &str)],
-        now: DateTime<Utc>,
-    ) -> Result<()> {
+    pub async fn note_questions(&self, questions: &[(&str, &str)], now: Timestamp) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
         let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM known_questions")
             .fetch_one(&mut *transaction)
             .await?;
         let added_at = if known == 0 {
-            timestamp(DateTime::UNIX_EPOCH)
+            timestamp(Timestamp::UNIX_EPOCH)
         } else {
             timestamp(now)
         };
@@ -1006,7 +1000,7 @@ impl Accounts {
         &self,
         user_id: i64,
         question: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<()> {
         sqlx::query(
             "INSERT INTO answered_questions (user_id, question, answered_at) VALUES (?, ?, ?)
@@ -1022,7 +1016,7 @@ impl Accounts {
 
     /// Records that `user_id` watched the video of the lesson `lesson` to
     /// the end, the first time only.
-    pub async fn watch(&self, user_id: i64, lesson: &str, now: DateTime<Utc>) -> Result<()> {
+    pub async fn watch(&self, user_id: i64, lesson: &str, now: Timestamp) -> Result<()> {
         sqlx::query(
             "INSERT INTO watched_videos (user_id, lesson, watched_at) VALUES (?, ?, ?)
              ON CONFLICT DO NOTHING",
@@ -1061,7 +1055,7 @@ impl Accounts {
     /// Development: `slug` passed by `at` at the latest, an earlier time
     /// kept; one passed later, today say, moved back to `at`, so that a
     /// pause after it no longer holds back the next lesson.
-    pub async fn complete_by(&self, user_id: i64, slug: &str, at: DateTime<Utc>) -> Result<()> {
+    pub async fn complete_by(&self, user_id: i64, slug: &str, at: Timestamp) -> Result<()> {
         sqlx::query(
             "INSERT INTO completed_lessons (user_id, slug, completed_at) VALUES (?, ?, ?)
              ON CONFLICT (user_id, slug) DO UPDATE SET completed_at = excluded.completed_at
@@ -1093,13 +1087,12 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    fn time(hour: u32, minute: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 24, hour, minute, 0)
-            .single()
+    fn time(hour: u32, minute: u32) -> Timestamp {
+        format!("2026-11-24T{hour:02}:{minute:02}:00Z")
+            .parse()
             .unwrap_or_default()
     }
 
@@ -1236,7 +1229,7 @@ mod tests {
                 .is_some()
         );
         // A day after the first, one more goes.
-        let next_day = time(12, 1) + Duration::days(1);
+        let next_day = time(12, 1) + days(1);
         assert!(
             accounts
                 .new_link("a@b.fi", Language::En, LinkKind::Register, next_day)
@@ -1244,7 +1237,7 @@ mod tests {
                 .is_some()
         );
         // The record is kept only a day.
-        accounts.purge_expired(next_day + Duration::days(1)).await?;
+        accounts.purge_expired(next_day + days(1)).await?;
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM link_sends")
             .fetch_one(&accounts.pool)
             .await?;
@@ -1406,12 +1399,10 @@ mod tests {
         let now = time(12, 0) + INACTIVE_AFTER;
         accounts.set_last_seen(user.id, time(12, 0)).await?;
         // Tried twice, sent never: the first try counts.
-        accounts
-            .mark_warning_tried(user.id, now - Duration::days(10))
-            .await?;
+        accounts.mark_warning_tried(user.id, now - days(10)).await?;
         accounts.mark_warning_tried(user.id, now).await?;
         assert_eq!(accounts.to_delete(now).await?.len(), 0);
-        let later = now - Duration::days(10) + WARNING_AHEAD;
+        let later = now - days(10) + WARNING_AHEAD;
         assert_eq!(accounts.to_delete(later).await?.len(), 1);
         assert!(accounts.is_due(user.id, later).await?);
         assert!(accounts.delete_unused(user.id, later).await?);
@@ -1646,7 +1637,7 @@ mod tests {
         assert!(accounts.completed_since(user.id, today).await?.is_empty());
         assert_eq!(
             accounts
-                .completed_since(user.id, today - Duration::days(1))
+                .completed_since(user.id, today - days(1))
                 .await?
                 .len(),
             1

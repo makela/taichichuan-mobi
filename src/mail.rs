@@ -103,7 +103,7 @@ pub fn login_link(
     kind: LinkKind,
     link: &str,
 ) -> Result<Message, String> {
-    let minutes = LINK_LIFETIME.num_minutes();
+    let minutes = LINK_LIFETIME.as_mins();
     let site = site_of(link);
     let (subject, greeting, intro, button, expiry, ignore) = match (language, kind) {
         (Language::En, LinkKind::Login) => (
