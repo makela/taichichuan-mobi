@@ -244,6 +244,20 @@ p {
   line-height: 1.5;
 }
 
+/* A class's advice under its video, set apart from the text only by a thin,
+   faint line. Not in the footer quote's handwriting, which has no pinyin's
+   tone marks or characters. */
+main blockquote {
+  margin: 0.5rem 2.25rem 1rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid rgb(147 197 253 / 0.4);
+}
+
+main blockquote p {
+  margin: 0;
+  padding: 0;
+}
+
 .quote {
   margin-inline: 1.5rem;
   font-family: "Gloria Hallelujah", cursive;
