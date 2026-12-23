@@ -1,6 +1,6 @@
 Updated 20 December 2026
 
-This notice tells what personal data taichichuan.mobi handles, why, and what
+This notice tells what personal data TaiChiChuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
 
 ## Controller
@@ -33,7 +33,7 @@ Email: timo@taichichuan.mobi
   They are used to open the courses for you and to confirm each purchase by
   email. Basis: contract.
 - **Payments:** you pay on Stripe's own page. Card details go to Stripe only,
-  never to taichichuan.mobi. Stripe keeps payment records as the law
+  never to TaiChiChuan.mobi. Stripe keeps payment records as the law
   requires. Basis: contract and the duty to keep accounts.
 - **Reminders:** only if you ask for them, you are reminded by email that your
   next class is waiting when you've been away for a while. When you last used

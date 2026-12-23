@@ -1322,7 +1322,7 @@ impl Members {
             }
             notified.insert(key.to_string(), std::time::Instant::now());
         }
-        let subject = format!("taichichuan.mobi: {subject}");
+        let subject = format!("TaiChiChuan.mobi: {subject}");
         let body = format!(
             "{body}\n\nThe server's log tells more.\n{}\n",
             self.site_url
@@ -5211,7 +5211,7 @@ mod tests {
         ] {
             let body = site.get(uri, None).await?.body;
             assert!(
-                body.contains(&format!("<title>{title} ☯ taichichuan.mobi</title>")),
+                body.contains(&format!("<title>{title} ☯ TaiChiChuan.mobi</title>")),
                 "{uri}: {body}"
             );
             assert!(body.contains(heading), "{uri}: {body}");

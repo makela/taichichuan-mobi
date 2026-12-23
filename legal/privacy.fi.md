@@ -1,6 +1,6 @@
 Päivitetty 20.12.2026
 
-Tämä seloste kertoo, mitä henkilötietoja taichichuan.mobi käsittelee, miksi, ja
+Tämä seloste kertoo, mitä henkilötietoja TaiChiChuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
 
 ## Rekisterinpitäjä
@@ -32,7 +32,7 @@ Sähköposti: timo@taichichuan.mobi
   Niitä käytetään kurssien avaamiseen sinulle ja kunkin oston vahvistamiseen
   sähköpostilla. Peruste: sopimus.
 - **Maksut:** maksat Stripen omalla sivulla. Korttitiedot menevät vain
-  Stripelle eivätkä koskaan taichichuan.mobille. Stripe säilyttää maksutiedot lain
+  Stripelle eivätkä koskaan TaiChiChuan.mobille. Stripe säilyttää maksutiedot lain
   vaatimalla tavalla. Peruste: sopimus ja kirjanpitovelvollisuus.
 - **Muistutukset:** vain jos pyydät niitä, sinua muistutetaan sähköpostilla
   odottavasta oppitunnista, kun olet ollut jonkin aikaa poissa. Se, milloin

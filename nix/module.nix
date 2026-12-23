@@ -261,7 +261,7 @@ let
 
         mailFrom = lib.mkOption {
           type = lib.types.str;
-          default = "taichichuan.mobi <timo@taichichuan.mobi>";
+          default = "TaiChiChuan.mobi <timo@taichichuan.mobi>";
           description = "Who the login emails are from (MAIL_FROM). The mail server must be allowed to send for its domain (SPF, DKIM).";
         };
 

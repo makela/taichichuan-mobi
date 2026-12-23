@@ -1,7 +1,7 @@
 Päivitetty 12.12.2026
 
 Nämä ehdot koskevat Taiji-Timon (Y-tunnus 2212553-3) taijin verkko-oppitunteja
-taichichuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
+TaiChiChuan.mobi-sivustolla. Henkilötietojen käsittelystä kerrotaan
 [tietosuojaselosteessa](/privacy?lang=fi).
 
 ## Tili

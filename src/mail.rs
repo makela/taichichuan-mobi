@@ -8,11 +8,11 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use maud::html;
 
-use crate::Language;
 use crate::accounts::{LINK_LIFETIME, LinkKind};
+use crate::{Language, SITE_NAME};
 
 /// Who the emails are from, by default.
-pub const DEFAULT_FROM: &str = "taichichuan.mobi <timo@taichichuan.mobi>";
+pub const DEFAULT_FROM: &str = "TaiChiChuan.mobi <timo@taichichuan.mobi>";
 
 /// How long sending one email may take before giving up.
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -107,7 +107,7 @@ pub fn login_link(
     let site = site_of(link);
     let (subject, greeting, intro, button, expiry, ignore) = match (language, kind) {
         (Language::En, LinkKind::Login) => (
-            "Your link to log in to taichichuan.mobi",
+            "Your link to log in to TaiChiChuan.mobi",
             "Hi!",
             format!("You asked for a link to log in to the classes at {site}. Here it is:"),
             "Log in",
@@ -115,7 +115,7 @@ pub fn login_link(
             "If you didn't ask for it, just ignore this email.",
         ),
         (Language::En, LinkKind::Register) => (
-            "Finish registering to taichichuan.mobi",
+            "Finish registering to TaiChiChuan.mobi",
             "Hi!",
             format!("Thank you for registering to the classes at {site}! Finish with this link:"),
             "Finish registering",
@@ -123,7 +123,7 @@ pub fn login_link(
             "If you didn't register, just ignore this email, and no account is made.",
         ),
         (Language::Fi, LinkKind::Login) => (
-            "Kirjautumislinkkisi taichichuan.mobi-sivustolle",
+            "Kirjautumislinkkisi TaiChiChuan.mobi-sivustolle",
             "Hei!",
             format!("Pyysit linkkiä oppitunneille kirjautumiseen osoitteessa {site}. Tässä se on:"),
             "Kirjaudu sisään",
@@ -131,7 +131,7 @@ pub fn login_link(
             "Jos et pyytänyt linkkiä, voit jättää tämän viestin huomiotta.",
         ),
         (Language::Fi, LinkKind::Register) => (
-            "Viimeistele rekisteröitymisesi taichichuan.mobi-sivustolle",
+            "Viimeistele rekisteröitymisesi TaiChiChuan.mobi-sivustolle",
             "Hei!",
             format!(
                 "Kiitos, että rekisteröidyit oppitunneille osoitteessa {site}! Viimeistele rekisteröityminen tällä linkillä:"
@@ -167,10 +167,10 @@ pub fn inactivity_warning(
 ) -> Result<Message, String> {
     let (subject, greeting, intro, button, outro) = match language {
         Language::En => (
-            "Your taichichuan.mobi account will be deleted",
+            "Your TaiChiChuan.mobi account will be deleted",
             "Hi!",
             format!(
-                "You haven't used your taichichuan.mobi account for almost two years. \
+                "You haven't used your TaiChiChuan.mobi account for almost two years. \
                  So that your personal data isn't kept longer than needed, the account and your \
                  progress will be deleted on {deletion_date}."
             ),
@@ -179,10 +179,10 @@ pub fn inactivity_warning(
              don't have to do anything.",
         ),
         Language::Fi => (
-            "taichichuan.mobi-tilisi poistetaan",
+            "TaiChiChuan.mobi-tilisi poistetaan",
             "Hei!",
             format!(
-                "Et ole käyttänyt taichichuan.mobi-tiliäsi lähes kahteen vuoteen. \
+                "Et ole käyttänyt TaiChiChuan.mobi-tiliäsi lähes kahteen vuoteen. \
                  Jotta henkilötietojasi ei säilytettäisi tarpeettoman pitkään, tili ja \
                  edistymisesi poistetaan {deletion_date}."
             ),
@@ -330,11 +330,18 @@ pub fn reminder(
     )
 }
 
-/// The site's host name in `link`, e.g. taichichuan.mobi, which tells the
-/// reader where the email comes from.
+/// The site `link` goes to, which tells the reader where the email comes
+/// from: the site's name, if the link is to its own address, with or without
+/// www, or else the host name, e.g. test.taichichuan.mobi.
 fn site_of(link: &str) -> &str {
     let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let bare = host.strip_prefix("www.").unwrap_or(host);
+    if bare.eq_ignore_ascii_case(SITE_NAME) {
+        SITE_NAME
+    } else {
+        host
+    }
 }
 
 /// Headers asking Mailjet, which sends the emails, not to track opens or
@@ -466,10 +473,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn site_is_the_links_host() {
+    fn site_is_named_or_the_links_host() {
         assert_eq!(
             site_of("https://taichichuan.mobi/login/confirm?token=x"),
-            "taichichuan.mobi"
+            "TaiChiChuan.mobi"
+        );
+        assert_eq!(
+            site_of("https://www.taichichuan.mobi/login/confirm?token=x"),
+            "TaiChiChuan.mobi"
+        );
+        assert_eq!(
+            site_of("https://test.taichichuan.mobi/login/confirm?token=x"),
+            "test.taichichuan.mobi"
         );
         assert_eq!(
             site_of("http://localhost:3000/login?token=x"),
@@ -493,7 +508,7 @@ mod tests {
         )?;
         let raw = String::from_utf8_lossy(&message.formatted()).replace("=\r\n", "");
         assert!(
-            raw.contains("Subject: Your course at taichichuan.mobi: Slow Set"),
+            raw.contains("Subject: Your course at TaiChiChuan.mobi: Slow Set"),
             "{raw}"
         );
         assert!(raw.contains("lose your right of withdrawal"), "{raw}");
@@ -518,14 +533,14 @@ mod tests {
         let from: Mailbox = DEFAULT_FROM.parse().map_err(|error| format!("{error}"))?;
         let link = "https://taichichuan.mobi/login/confirm?token=x";
         for (language, says) in [
-            (Language::En, "classes at taichichuan.mobi."),
-            (Language::Fi, "osoitteessa taichichuan.mobi."),
+            (Language::En, "classes at TaiChiChuan.mobi."),
+            (Language::Fi, "osoitteessa TaiChiChuan.mobi."),
         ] {
             let message = login_link(&from, "ann@example.fi", language, LinkKind::Login, link)?;
             let raw = String::from_utf8_lossy(&message.formatted()).replace("=\r\n", "");
             assert!(raw.contains(says), "{raw}");
             assert!(
-                raw.contains("taichichuan.mobi =C2=B7"),
+                raw.contains("TaiChiChuan.mobi =C2=B7"),
                 "the signature: {raw}"
             );
         }

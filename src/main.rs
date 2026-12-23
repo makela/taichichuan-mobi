@@ -253,7 +253,7 @@ const DEFAULT_SITE_URL: &str = "https://www.taichichuan.mobi";
 /// The site's name, in the header and page titles. The business behind it,
 /// Taiji-Timo, is named in the footer, the emails' signature and the legal
 /// texts.
-const SITE_NAME: &str = "taichichuan.mobi";
+const SITE_NAME: &str = "TaiChiChuan.mobi";
 
 /// Tells browsers to use only HTTPS for this host for a year. Without
 /// `includeSubDomains`, which from www would only cover *.www anyway: the bare
@@ -1702,7 +1702,7 @@ mod tests {
             body.contains("</blockquote><figcaption>— Master Tung Chen Wei</figcaption></figure>")
         );
         assert!(body.contains(r#"<html lang="en">"#));
-        assert!(body.contains("<title>Online Tai Chi Teaching ☯ taichichuan.mobi</title>"));
+        assert!(body.contains("<title>Online Tai Chi Teaching ☯ TaiChiChuan.mobi</title>"));
         assert!(body.contains(r#"<footer><figure class="quote">"#));
         assert!(
             !body.contains("role='banner'"),
@@ -1726,7 +1726,7 @@ mod tests {
             assert_eq!(status, StatusCode::OK);
             assert!(body.contains(r#"<html lang="fi">"#), "{uri} {accept:?}");
             assert!(
-                body.contains("<title>Taijiopetusta verkossa ☯ taichichuan.mobi</title>"),
+                body.contains("<title>Taijiopetusta verkossa ☯ TaiChiChuan.mobi</title>"),
                 "{uri} {accept:?}"
             );
             assert!(
@@ -1847,12 +1847,12 @@ mod tests {
     async fn only_the_front_page_has_the_name_as_heading() -> TestResult {
         let (_, _, body) = get("/?lang=en", None).await?;
         assert!(
-            body.contains(r#"<h1 class="site-name"><a href="/?lang=en">taichichuan.mobi</a>"#),
+            body.contains(r#"<h1 class="site-name"><a href="/?lang=en">TaiChiChuan.mobi</a>"#),
             "{body}"
         );
         let (_, _, body) = get("/does-not-exist?lang=en", None).await?;
         assert!(
-            body.contains(r#"<p class="site-name"><a href="/?lang=en">taichichuan.mobi</a>"#),
+            body.contains(r#"<p class="site-name"><a href="/?lang=en">TaiChiChuan.mobi</a>"#),
             "{body}"
         );
         assert!(!body.contains("<h1"));
@@ -1866,7 +1866,7 @@ mod tests {
         let (status, headers, body) = get("/does-not-exist?lang=fi", None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(headers[header::VARY], "Accept-Language");
-        assert!(body.contains("<title>Sivua ei löydy ☯ taichichuan.mobi</title>"));
+        assert!(body.contains("<title>Sivua ei löydy ☯ TaiChiChuan.mobi</title>"));
         assert!(body.contains(r#"<a href="/?lang=fi">etusivua</a>"#));
         Ok(())
     }
@@ -2015,7 +2015,7 @@ mod tests {
                 "{uri}"
             );
             assert!(
-                body.contains("<title>Sivua ei löydy ☯ taichichuan.mobi</title>"),
+                body.contains("<title>Sivua ei löydy ☯ TaiChiChuan.mobi</title>"),
                 "{uri}"
             );
         }
