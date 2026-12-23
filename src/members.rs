@@ -39,7 +39,13 @@ mod reminders;
 
 pub use reminders::next_round as next_reminders;
 
-const SESSION_COOKIE: &str = "session";
+/// The session cookie. With the `__Host-` prefix browsers take it only from
+/// this very host over HTTPS, so another site under the same domain can't
+/// set one, e.g. to log the visitor in to someone else's account.
+const SESSION_COOKIE: &str = "__Host-session";
+
+/// The session cookie in development mode: the prefix needs HTTPS.
+const DEV_SESSION_COOKIE: &str = "session";
 
 /// How many wrong choices a quiz question offers besides the answer.
 const QUIZ_OTHER_CHOICES: usize = 3;
@@ -61,10 +67,8 @@ pub struct Members {
     developers: HashSet<String>,
     /// Login links being emailed in the background, see `send_link`.
     sending: std::sync::atomic::AtomicUsize,
-    /// Held while starting a checkout or recording a purchase, so that two
-    /// at once can't both start a checkout page to pay, nor both find a
-    /// course not owned yet and record it twice.
-    buying: tokio::sync::Mutex<()>,
+    /// The locks of the members buying now, by user id, see `buying_alone`.
+    buying: std::sync::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// Where notes about things to do by hand go, by `ADMIN_EMAIL`; none
     /// without it.
     admin: Option<Mailbox>,
@@ -148,7 +152,7 @@ impl Members {
         }
         let members = Self {
             sending: std::sync::atomic::AtomicUsize::new(0),
-            buying: tokio::sync::Mutex::new(()),
+            buying: std::sync::Mutex::default(),
             notified: std::sync::Mutex::default(),
             stripe,
             admin,
@@ -443,26 +447,34 @@ async fn old_courses_url(
     Redirect::permanent(&href("/", language)).into_response()
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|cookie| {
-            let (name, value) = cookie.trim().split_once('=')?;
-            (name == SESSION_COOKIE && !value.is_empty()).then(|| value.to_string())
-        })
-}
-
 impl Members {
+    fn session_cookie_name(&self) -> &'static str {
+        if self.dev {
+            DEV_SESSION_COOKIE
+        } else {
+            SESSION_COOKIE
+        }
+    }
+
+    fn session_token(&self, headers: &HeaderMap) -> Option<String> {
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(';'))
+            .find_map(|cookie| {
+                let (name, value) = cookie.trim().split_once('=')?;
+                (name == self.session_cookie_name() && !value.is_empty()).then(|| value.to_string())
+            })
+    }
+
     async fn visit(
         &self,
         query: Result<Query<LanguageQuery>, QueryRejection>,
         headers: &HeaderMap,
     ) -> Result<Visit, Failure> {
         let language = Language::from_request(&LanguageQuery::or_default(query), headers);
-        let session = session_token(headers);
+        let session = self.session_token(headers);
         let user = match &session {
             Some(token) => self.accounts.session_user(token, Utc::now()).await?,
             None => None,
@@ -489,7 +501,8 @@ impl Members {
 
     fn session_cookie(&self, token: &str) -> String {
         format!(
-            "{SESSION_COOKIE}={token}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
+            "{}={token}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
+            self.session_cookie_name(),
             SESSION_LIFETIME.num_seconds(),
             if self.dev { "" } else { "; Secure" }
         )
@@ -497,7 +510,8 @@ impl Members {
 
     fn removed_cookie(&self) -> String {
         format!(
-            "{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{}",
+            "{}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{}",
+            self.session_cookie_name(),
             if self.dev { "" } else { "; Secure" }
         )
     }
@@ -1484,6 +1498,24 @@ impl Members {
         }
     }
 
+    /// Waits until nothing else starts a checkout or records a purchase for
+    /// `user`, and keeps others from it until the guard is dropped, so that
+    /// two at once can't both start a checkout page to pay, nor both find a
+    /// course not owned yet and record it twice. Other members go on: a
+    /// checkout waits for Stripe while holding it.
+    async fn buying_alone(&self, user: i64) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut buying = self
+                .buying
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Those nobody holds or waits for
+            buying.retain(|_, lock| Arc::strong_count(lock) > 1);
+            Arc::clone(buying.entry(user).or_default())
+        };
+        lock.lock_owned().await
+    }
+
     /// Records the course bought in the checkout `paid`, once, for the
     /// account of its Stripe customer, and emails the buyer. The account
     /// recorded, if any: a payment of no account, or of a course owned
@@ -1491,10 +1523,17 @@ impl Members {
     async fn record_paid(&self, paid: &PaidCheckout) -> Result<Option<i64>, Failure> {
         let now = Utc::now();
         let (user, owned, new) = {
-            let _one_at_a_time = self.buying.lock().await;
             // By the customer, stored before its checkout: the user id in
             // the metadata could be a deleted account's, given to someone
-            // since.
+            // since. Read again after waiting: the account may be gone.
+            let _one_at_a_time = match self
+                .accounts
+                .user_by_stripe_customer(&paid.customer)
+                .await?
+            {
+                Some(user) => Some(self.buying_alone(user.id).await),
+                None => None,
+            };
             let Some(user) = self
                 .accounts
                 .user_by_stripe_customer(&paid.customer)
@@ -1799,10 +1838,10 @@ async fn buy_course(
     let Some(price) = prices.of(&set.slug) else {
         return Ok(redirect(&set_page, language));
     };
-    // One at a time, so that two can't both find the course not owned and
+    // One at a time for a member, so that two can't both find the course not owned and
     // pay for it; the user is read again after waiting, as one before may
     // have changed them, e.g. given them a customer.
-    let _one_at_a_time = members.buying.lock().await;
+    let _one_at_a_time = members.buying_alone(user.id).await;
     let Some(user) = &members.accounts.user_by_id(user.id).await? else {
         return Ok(redirect("/login", language));
     };
@@ -4306,7 +4345,7 @@ mod tests {
             stripe,
             developers: HashSet::new(),
             sending: std::sync::atomic::AtomicUsize::new(0),
-            buying: tokio::sync::Mutex::new(()),
+            buying: std::sync::Mutex::default(),
             admin: Some("admin@example.test".parse()?),
             notified: std::sync::Mutex::default(),
         }))
@@ -4352,7 +4391,11 @@ mod tests {
         /// The session secret set by the reply, if any.
         fn session(&self) -> Option<String> {
             let cookie = self.headers.get(header::SET_COOKIE)?.to_str().ok()?;
-            let value = cookie.strip_prefix("session=")?.split(';').next()?;
+            let (name, value) = cookie.split(';').next()?.split_once('=')?;
+            assert!(
+                [SESSION_COOKIE, DEV_SESSION_COOKIE].contains(&name),
+                "{cookie}"
+            );
             (!value.is_empty()).then(|| value.to_string())
         }
     }
@@ -4367,7 +4410,8 @@ mod tests {
         ) -> Result<Reply, Box<dyn std::error::Error>> {
             let mut request = Request::builder().method(method).uri(uri);
             if let Some(session) = session {
-                request = request.header(header::COOKIE, format!("theme=dark; session={session}"));
+                let name = self.members.session_cookie_name();
+                request = request.header(header::COOKIE, format!("theme=dark; {name}={session}"));
             }
             if form.is_some() {
                 // As browsers send them with a form.
@@ -7039,7 +7083,7 @@ mod tests {
 
         let request = Request::builder()
             .uri("/courses/slow-set/opening/videos/video.mp4?lang=en")
-            .header(header::COOKIE, format!("session={session}"))
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={session}"))
             .header(header::RANGE, "bytes=0-2")
             .header(header::ACCEPT_ENCODING, "gzip, br")
             .body(Body::empty())?;
@@ -7150,7 +7194,7 @@ mod tests {
             .to_string();
         let request = Request::builder()
             .uri("/courses/slow-set/videos/intro.mp4?lang=en")
-            .header(header::COOKIE, format!("session={session}"))
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={session}"))
             .header(header::IF_MODIFIED_SINCE, modified)
             .body(Body::empty())?;
         let again = site.app.clone().oneshot(request).await?;
@@ -7463,6 +7507,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_session_cookie_is_only_from_this_host() -> TestResult {
+        let live = site(false).await?;
+        assert!(
+            live.members
+                .session_cookie("x")
+                .starts_with("__Host-session=x; Path=/; ")
+        );
+        let session = live.register("ann@example.fi").await?;
+        let page = |name: &str| {
+            Request::builder()
+                .uri("/account?lang=en")
+                .header(header::COOKIE, format!("{name}={session}"))
+                .body(Body::empty())
+        };
+        let reply = live.app.clone().oneshot(page("__Host-session")?).await?;
+        assert_eq!(reply.status(), StatusCode::OK);
+        // One without the prefix could be another site's under the domain.
+        let reply = live.app.clone().oneshot(page("session")?).await?;
+        assert_eq!(reply.status(), StatusCode::SEE_OTHER);
+
+        // Over plain HTTP browsers refuse the prefix.
+        let dev = site(true).await?;
+        let cookie = dev.members.session_cookie("x");
+        assert!(cookie.starts_with("session=x; Path=/; "), "{cookie}");
+        assert!(!cookie.contains("Secure"), "{cookie}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn members_buy_without_waiting_for_each_other() -> TestResult {
+        let site = site(false).await?;
+        let moment = std::time::Duration::from_millis(50);
+        let first = site.members.buying_alone(1).await;
+        let other = tokio::time::timeout(moment, site.members.buying_alone(2)).await;
+        assert!(other.is_ok());
+        drop(other);
+        let same = tokio::time::timeout(moment, site.members.buying_alone(1)).await;
+        assert!(same.is_err());
+        drop(first);
+        let same = tokio::time::timeout(moment, site.members.buying_alone(1)).await;
+        assert!(same.is_ok());
+        // The other's lock is forgotten once nobody uses it.
+        let locks = site
+            .members
+            .buying
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        assert_eq!(locks, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn logging_out_ends_the_session() -> TestResult {
         let site = site(false).await?;
         let session = site.register("ann@example.fi").await?;
@@ -7471,7 +7568,7 @@ mod tests {
         assert!(
             reply.headers[header::SET_COOKIE]
                 .to_str()?
-                .starts_with("session=; Path=/; Max-Age=0")
+                .starts_with("__Host-session=; Path=/; Max-Age=0")
         );
         let reply = site.get("/account?lang=en", Some(&session)).await?;
         assert_eq!(reply.location(), "/login?lang=en");
