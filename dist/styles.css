@@ -55,11 +55,11 @@
 :root {
   --text: 227 230 232;
   --background: 24 41 57;
-  --accent: 147 197 253;
-  --accent-strong: 191 219 254;
+  --accent: 236 200 137;
+  --accent-strong: 250 226 182;
   --good: 134 239 172;
   --wrong: 252 165 165;
-  --new: 252 211 77;
+  --new: 147 197 253;
   --muted: 148 163 184;
   --rule: 209 213 219;
   --field: 255 255 255 / 0.06;
@@ -78,11 +78,11 @@
   :root:not([data-theme="dark"]) {
     --text: 30 45 61;
     --background: 246 242 236;
-    --accent: 27 88 156;
-    --accent-strong: 18 58 107;
+    --accent: 133 77 14;
+    --accent-strong: 92 51 8;
     --good: 21 98 52;
     --wrong: 176 28 28;
-    --new: 133 77 14;
+    --new: 27 88 156;
     --muted: 82 96 113;
     --rule: 94 108 124;
     --field: 255 255 255;
@@ -95,11 +95,11 @@
 :root[data-theme="light"] {
   --text: 30 45 61;
   --background: 246 242 236;
-  --accent: 27 88 156;
-  --accent-strong: 18 58 107;
+  --accent: 133 77 14;
+  --accent-strong: 92 51 8;
   --good: 21 98 52;
   --wrong: 176 28 28;
-  --new: 133 77 14;
+  --new: 27 88 156;
   --muted: 82 96 113;
   --rule: 94 108 124;
   --field: 255 255 255;
@@ -761,7 +761,7 @@ main > h2:not(.visually-hidden) + .lesson-nav.lesson-next {
    on the lesson waiting for tomorrow: a note edged in the text's color,
    with a moon. */
 /* A class's questions wait for its video, see watch_first in members.rs:
-   a note like the pause's, in the blue of the open classes */
+   a note like the pause's, in the gold of the open classes */
 .watch-first {
   display: flex;
   align-items: baseline;
@@ -879,7 +879,7 @@ p + .email-form {
   line-height: 1.5;
 }
 
-/* A form's course offer on its page, in the blue box of a quiz. */
+/* A form's course offer on its page, in the gold box of a quiz. */
 .course-offer {
   margin: 0.5rem 0 1.5rem;
   padding: 0.9rem 1rem 1rem;
@@ -892,7 +892,7 @@ p + .email-form {
   margin-top: 0;
 }
 
-/* A quiz in a box like .lesson-passed, in the blue of the buttons, which
+/* A quiz in a box like .lesson-passed, in the gold of the buttons, which
    gives way to the green one once the quiz is passed. */
 .quiz {
   margin: 0.5rem 2.25rem 1rem;
@@ -1151,8 +1151,8 @@ p + .email-form {
   font-size: 0.9375rem;
 }
 
-/* Questions added to a lesson after the member passed it: amber, apart
-   from the blue of what's open and the green of what's passed. */
+/* Questions added to a lesson after the member passed it: blue, apart
+   from the gold of what's open and the green of what's passed. */
 .lesson-meta.new-questions {
   color: rgb(var(--new));
 }
@@ -1178,7 +1178,7 @@ p.new-questions {
   padding: 0.5rem 0.9rem;
   border: 1px solid rgb(var(--new) / 0.45);
   border-radius: 0.375rem;
-  background: rgb(var(--new) / 0.06);
+  background: rgb(var(--field));
 }
 
 h3#new {
@@ -1457,7 +1457,7 @@ header.compact .logo svg {
 }
 
 /* Practicing the names of the movements passed: the way there on a form's
-   page, the round as a quiz, and how it went in a box of the same blue,
+   page, the round as a quiz, and how it went in a box of the same gold,
    right answers in the passed lessons' green and wrong ones in the error's
    red. */
 /* Under the intro's toggle and above the list, as far from them as the
