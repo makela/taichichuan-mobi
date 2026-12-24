@@ -262,8 +262,7 @@ const SITE_NAME: &str = "TaiChiChuan.mobi";
 const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
 
 /// The page loads only its own styles, fonts and images, and runs only its
-/// own script files, none inline: the one reloading a page that waits for
-/// the next day.
+/// own script files, none inline, such as the one setting the theme.
 /// The logo is inline SVG markup, which needs no source of its own. Framing
 /// by other sites, forms to other sites and `<base>` are refused. Forms
 /// may lead on to Stripe's checkout, as the site's answer to buying a
@@ -539,6 +538,9 @@ struct Translations {
     quiz_place: &'static str,
     /// For keyboards and screen readers, first on every page
     skip_link: &'static str,
+    /// The header's button changing the theme, by the one it changes to
+    to_light_theme: &'static str,
+    to_dark_theme: &'static str,
     /// Questions added to a lesson after the member passed it: the heading
     /// over them on the lesson, and the note in the list of lessons
     new_question: &'static str,
@@ -745,6 +747,8 @@ impl Translations {
                 quiz_choose: "Choose…",
                 quiz_place: "Answer {number}",
                 skip_link: "Skip to the content",
+                to_light_theme: "Light theme",
+                to_dark_theme: "Dark theme",
                 new_question: "New question",
                 new_questions: "New questions",
                 new_question_in: "There's a new question for you in {lesson}.",
@@ -913,6 +917,8 @@ impl Translations {
                 quiz_choose: "Valitse…",
                 quiz_place: "Vastaus {number}",
                 skip_link: "Siirry sisältöön",
+                to_light_theme: "Vaalea teema",
+                to_dark_theme: "Tumma teema",
                 new_question: "Uusi kysymys",
                 new_questions: "Uusia kysymyksiä",
                 new_question_in: "Sinulle on uusi kysymys oppitunnilla {lesson}.",
@@ -1117,6 +1123,25 @@ fn site_name(language: Language, t: &Translations) -> Markup {
     }
 }
 
+/// The button changing between the light and dark themes: a sun in the dark
+/// one, a moon in the light. Hidden until dist/theme.js makes it work.
+fn theme_toggle(t: &Translations) -> Markup {
+    html! {
+        button #theme-toggle .theme-toggle type="button" hidden
+            data-to-light=(t.to_light_theme) data-to-dark=(t.to_dark_theme) {
+            svg.sun viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" aria-hidden="true" {
+                circle cx="12" cy="12" r="4" {}
+                path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" {}
+            }
+            svg.moon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linejoin="round" aria-hidden="true" {
+                path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" {}
+            }
+        }
+    }
+}
+
 /// `path` is the page's own path, for the links to it in each language.
 /// Every page starts with the same header: the logo on the left, and
 /// beside it the choice of language, as all else depends on it, above the
@@ -1141,6 +1166,9 @@ fn layout(
                 title { (page_title) " ☯ " (SITE_NAME) }
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 link href=(assets::url("styles.css")) rel="stylesheet";
+                // Not deferred: a theme chosen earlier is set before the page
+                // is first drawn.
+                script src=(assets::url("theme.js")) {}
                 // The .ico for browsers without SVG icons; sizes keeps others from preferring it.
                 link rel="icon" href="/favicon.ico" sizes="32x32";
                 link rel="icon" href=(assets::url("favicon.svg")) type="image/svg+xml";
@@ -1183,6 +1211,7 @@ fn layout(
                             p.site-name { (site_name(language, t)) }
                         }
                     }
+                    (theme_toggle(t))
                 }
                 div.masthead {
                     (under_line)
@@ -1486,6 +1515,32 @@ mod tests {
             let rule = format!(".logo.phase-{second} {{ animation-delay: -{second}s; }}");
             assert!(styles.contains(&rule), "{rule}");
         }
+    }
+
+    #[test]
+    fn light_theme_is_the_same_chosen_or_from_the_system() -> TestResult {
+        let styles = include_str!("../dist/styles.css");
+        let declarations = |selector: &str| -> Result<Vec<&str>, String> {
+            let (_, rest) = styles.split_once(selector).ok_or(selector)?;
+            let (block, _) = rest.split_once('}').ok_or(selector)?;
+            Ok(block
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect())
+        };
+        let system = declarations(r#":root:not([data-theme="dark"]) {"#)?;
+        let chosen = declarations(r#":root[data-theme="light"] {"#)?;
+        assert!(system.contains(&"color-scheme: light;"));
+        assert_eq!(system, chosen);
+        // Every color of the dark theme has its light one.
+        for line in declarations("\n:root {")? {
+            if let Some((name, _)) = line.split_once(':').filter(|_| line.starts_with("--")) {
+                let light = format!("{name}: ");
+                assert!(chosen.iter().any(|line| line.starts_with(&light)), "{name}");
+            }
+        }
+        Ok(())
     }
 
     fn assert_accept_language(value: &'static str, expected: Language) {
@@ -2160,8 +2215,12 @@ mod tests {
     async fn pages_need_nothing_the_policy_blocks() -> TestResult {
         for uri in ["/", "/does-not-exist"] {
             let (_, _, body) = get(uri, None).await?;
-            for blocked in ["<script", "<style", " style=", "<iframe", "<form", "<base"] {
+            for blocked in ["<style", " style=", "<iframe", "<form", "<base"] {
                 assert!(!body.contains(blocked), "{uri}: {blocked}");
+            }
+            // Scripts only from the site's own files, as the policy allows.
+            for script in body.split("<script").skip(1) {
+                assert!(script.starts_with(r#" src="/static/"#), "{uri}: {script}");
             }
             // Images, the stylesheet, icons and fonts all come from the site
             // itself; links and the search engine tags may point anywhere.

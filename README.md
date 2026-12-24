@@ -45,7 +45,8 @@ must pass `/stripe/webhook` through as is, for Stripe's signature to match.
 
 - Texts in both languages: `Translations::for_language` in `src/main.rs`.
   Links inside texts are written as `{name}` and filled in by the handlers.
-- Styles: `dist/styles.css`.
+- Styles: `dist/styles.css`, the colors of the dark and light themes at the
+  top. `dist/theme.js` is the button changing between them.
 - Logo and favicon: `dist/favicon.svg`, also embedded as the page logo.
   `favicon.ico` and `apple-touch-icon.png` are made from it.
 - Fonts are self-hosted in `dist/fonts` (SIL Open Font License). The Latin files

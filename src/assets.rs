@@ -9,6 +9,7 @@ const VERSIONED_FILES: &[&str] = &[
     "styles.css",
     "next-day.js",
     "quiz.js",
+    "theme.js",
     "video-tools.js",
     "watched.js",
     "img/profile.jpg",
