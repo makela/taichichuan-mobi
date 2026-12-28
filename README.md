@@ -110,6 +110,12 @@ questions are answered right. A form that requires another opens when that one
 is finished. Practices open at once, or once a given lesson is passed.
 `/account` has logging out and deleting the account.
 
+Bots use such forms to email strangers, so the forms have a field that only
+bots fill in and a signed time of opening (`src/form_guard.rs`), and links to
+register have low limits in all, 10 an hour and 20 a day
+(`LinkKind::limits` in `src/accounts.rs`). Reaching them pauses registering, not
+logging in, and is told to `ADMIN_EMAIL`.
+
 Quiz questions added to a lesson later (or reworded: a question is known by its
 English text, unless given an `id`) are new to the members who passed the
 lesson before. The course page, the set's page and its list of lessons point to

@@ -124,7 +124,12 @@
         machine.wait_for_open_port(3103)
         members = "http://127.0.0.1:3103"
         machine.succeed(f"curl -sf -m 60 '{members}/?lang=en' | grep >/dev/null 'Slow Set'")
-        machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes' '{members}/register?lang=en' | grep >/dev/null 'on its way'")
+        # The form tells when it was opened, and nobody fills it in at once.
+        form = machine.succeed(f"curl -sf -m 60 '{members}/register?lang=en'")
+        opened = re.search(r'name="opened" value="([0-9a-f.]+)"', form)
+        assert opened is not None, form
+        machine.sleep(3)
+        machine.succeed(f"curl -sf -m 60 -d 'email=ann%40example.fi&terms=yes&opened={opened.group(1)}' '{members}/register?lang=en' | grep >/dev/null 'on its way'")
         machine.wait_until_succeeds("journalctl -u smtp-sink --no-pager -o cat | grep >/dev/null 'ann@example.fi'", timeout=60)
         mail = machine.succeed("journalctl -u smtp-sink --no-pager -o cat")
         # Undo quoted-printable line breaks and escapes.

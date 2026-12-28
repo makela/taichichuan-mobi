@@ -20,10 +20,16 @@ pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 const LINK_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 /// Links at most this many a day to one address.
 const LINKS_PER_ADDRESS_PER_DAY: i64 = 5;
-/// Links at most this many an hour in all, so that a script typing many
-/// addresses can't use up the email service's quota, after which nobody
-/// would get a link. Far more than people register or log in.
-pub const LINKS_PER_HOUR: i64 = 50;
+/// Links to log in at most this many an hour in all, so that a script can't
+/// use up the email service's quota, after which nobody would get a link.
+/// Far more than people log in.
+const LOGIN_LINKS_PER_HOUR: i64 = 50;
+/// Links to register at most this many an hour and a day in all. They go to
+/// any address typed in, so bots use the form to email strangers (some 70 a
+/// day in December 2026, through Tor, each address of theirs sending only a
+/// few). When there are this many newcomers, raise these.
+const REGISTER_LINKS_PER_HOUR: i64 = 10;
+const REGISTER_LINKS_PER_DAY: i64 = 20;
 /// How long a browser stays logged in.
 pub const SESSION_LIFETIME: SignedDuration = days(30);
 /// An account nobody has used for this long is deleted, unless it owns a
@@ -178,6 +184,15 @@ impl LinkKind {
             Self::Register => "register",
         }
     }
+
+    /// The most links of this kind sent in all, in an hour and in a day.
+    #[must_use]
+    pub fn limits(self) -> (i64, i64) {
+        match self {
+            Self::Login => (LOGIN_LINKS_PER_HOUR, 24 * LOGIN_LINKS_PER_HOUR),
+            Self::Register => (REGISTER_LINKS_PER_HOUR, REGISTER_LINKS_PER_DAY),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -194,8 +209,9 @@ impl Accounts {
     /// A new link for `email`, as the secret to put in it. None when no email
     /// should go out: a login for an address without an account, another
     /// link sent to it moments ago, [`LINKS_PER_ADDRESS_PER_DAY`] sent to it
-    /// already, or [`LINKS_PER_HOUR`] sent in all. The page says the same
-    /// either way, so it doesn't tell who has an account.
+    /// already, or as many of the kind sent in all as [`LinkKind::limits`]
+    /// lets. For a login the page says the same either way, so it doesn't
+    /// tell who has an account.
     pub async fn new_link(
         &self,
         email: &str,
@@ -216,13 +232,15 @@ impl Accounts {
         // still get one past them.)
         let token = new_token()?;
         let address = hash(&email.to_lowercase());
+        let (per_hour, per_day) = kind.limits();
         let inserted = sqlx::query(
             "INSERT INTO login_links (token_hash, email, language, created_at, expires_at, kind)
              SELECT ?, ?, ?, ?, ?, ?
              WHERE NOT EXISTS
                  (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)
              AND (SELECT count(*) FROM link_sends WHERE email_hash = ? AND sent_at > ?) < ?
-             AND (SELECT count(*) FROM link_sends WHERE sent_at > ?) < ?",
+             AND (SELECT count(*) FROM link_sends WHERE kind = ? AND sent_at > ?) < ?
+             AND (SELECT count(*) FROM link_sends WHERE kind = ? AND sent_at > ?) < ?",
         )
         .bind(hash(&token))
         .bind(email)
@@ -235,29 +253,40 @@ impl Accounts {
         .bind(&address)
         .bind(timestamp(now - days(1)))
         .bind(LINKS_PER_ADDRESS_PER_DAY)
+        .bind(kind.code())
         .bind(timestamp(now - SignedDuration::from_hours(1)))
-        .bind(LINKS_PER_HOUR)
+        .bind(per_hour)
+        .bind(kind.code())
+        .bind(timestamp(now - days(1)))
+        .bind(per_day)
         .execute(&self.pool)
         .await?;
         if inserted.rows_affected() == 0 {
             return Ok(None);
         }
-        sqlx::query("INSERT INTO link_sends (email_hash, sent_at) VALUES (?, ?)")
+        sqlx::query("INSERT INTO link_sends (email_hash, sent_at, kind) VALUES (?, ?, ?)")
             .bind(&address)
             .bind(timestamp(now))
+            .bind(kind.code())
             .execute(&self.pool)
             .await?;
         Ok(Some(token))
     }
 
-    /// Whether [`LINKS_PER_HOUR`] links have gone out in the last hour, so
-    /// that no more go to anyone for now.
-    pub async fn link_limit_reached(&self, now: Timestamp) -> Result<bool> {
-        let sent: i64 = sqlx::query_scalar("SELECT count(*) FROM link_sends WHERE sent_at > ?")
-            .bind(timestamp(now - SignedDuration::from_hours(1)))
-            .fetch_one(&self.pool)
-            .await?;
-        Ok(sent >= LINKS_PER_HOUR)
+    /// Whether as many links of the kind have gone out as
+    /// [`LinkKind::limits`] lets, so that no more go to anyone for now.
+    pub async fn link_limit_reached(&self, kind: LinkKind, now: Timestamp) -> Result<bool> {
+        let (per_hour, per_day) = kind.limits();
+        let (last_hour, last_day): (i64, i64) = sqlx::query_as(
+            "SELECT count(CASE WHEN sent_at > ? THEN 1 END), count(*)
+             FROM link_sends WHERE kind = ? AND sent_at > ?",
+        )
+        .bind(timestamp(now - SignedDuration::from_hours(1)))
+        .bind(kind.code())
+        .bind(timestamp(now - days(1)))
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(last_hour >= per_hour || last_day >= per_day)
     }
 
     /// Forgets a link whose email could not be sent, so another can be asked
@@ -1245,43 +1274,70 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn links_in_all_are_limited_by_the_hour() -> TestResult {
-        let accounts = accounts().await?;
-        for n in 0..LINKS_PER_HOUR {
-            let email = format!("person{n}@example.fi");
-            assert!(
-                accounts
-                    .new_link(&email, Language::En, LinkKind::Register, time(12, 0))
-                    .await?
-                    .is_some()
-            );
+    /// Registers `count` new addresses at `at`, all of which get a link.
+    async fn registrations(accounts: &Accounts, count: i64, at: Timestamp) -> TestResult {
+        for n in 0..count {
+            let email = format!("person{n}.{}@example.fi", at.as_second());
+            let link = accounts.new_link(&email, Language::En, LinkKind::Register, at);
+            assert!(link.await?.is_some(), "{email}");
         }
-        assert!(accounts.link_limit_reached(time(12, 0)).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_to_register_are_limited_by_the_hour_and_the_day() -> TestResult {
+        let accounts = accounts().await?;
+        let late = |at| accounts.new_link("late@b.fi", Language::En, LinkKind::Register, at);
+        let paused = |at| accounts.link_limit_reached(LinkKind::Register, at);
+        new_user(&accounts, "member@b.fi").await?;
+
+        // The member's own was the first.
+        registrations(&accounts, REGISTER_LINKS_PER_HOUR - 1, time(12, 0)).await?;
+        assert!(paused(time(12, 30)).await?);
+        assert!(late(time(12, 30)).await?.is_none(), "past the hour's limit");
+        // Members still log in.
         assert!(
-            accounts
-                .new_link(
-                    "late@example.fi",
-                    Language::En,
-                    LinkKind::Register,
-                    time(12, 30)
-                )
+            !accounts
+                .link_limit_reached(LinkKind::Login, time(12, 30))
                 .await?
-                .is_none(),
-            "past the limit"
         );
-        // An hour later links go again.
-        assert!(!accounts.link_limit_reached(time(13, 1)).await?);
         assert!(
             accounts
-                .new_link(
-                    "late@example.fi",
-                    Language::En,
-                    LinkKind::Register,
-                    time(13, 1)
-                )
+                .new_link("member@b.fi", Language::En, LinkKind::Login, time(12, 30))
                 .await?
                 .is_some()
+        );
+
+        // An hour later links go again, until the day's limit.
+        assert!(!paused(time(13, 1)).await?);
+        let rest = REGISTER_LINKS_PER_DAY - REGISTER_LINKS_PER_HOUR;
+        registrations(&accounts, rest, time(13, 1)).await?;
+        assert!(paused(time(15, 0)).await?);
+        assert!(late(time(15, 0)).await?.is_none(), "past the day's limit");
+        let next_day = time(12, 1) + days(1);
+        assert!(!paused(next_day).await?);
+        assert!(late(next_day).await?.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn links_to_log_in_are_limited_by_the_hour() -> TestResult {
+        let accounts = accounts().await?;
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+             INSERT INTO link_sends (email_hash, sent_at, kind) SELECT i, ?, 'login' FROM n",
+        )
+        .bind(LOGIN_LINKS_PER_HOUR)
+        .bind(timestamp(time(12, 0)))
+        .execute(&accounts.pool)
+        .await?;
+        let reached = |at| accounts.link_limit_reached(LinkKind::Login, at);
+        assert!(reached(time(12, 30)).await?);
+        assert!(!reached(time(13, 1)).await?);
+        assert!(
+            !accounts
+                .link_limit_reached(LinkKind::Register, time(12, 30))
+                .await?
         );
         Ok(())
     }

@@ -23,6 +23,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User, days};
+use crate::form_guard::{self, FormGuard};
 use crate::lessons::{
     Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Question, Section, Set,
     Shown, VideoGroup, day_start, render_markdown,
@@ -74,6 +75,8 @@ pub struct Members {
     admin: Option<Mailbox>,
     /// When each note last went out, so that one stuck goes once a day.
     notified: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Keeps bots from emailing strangers with the forms.
+    guard: FormGuard,
 }
 
 impl Members {
@@ -154,6 +157,7 @@ impl Members {
             sending: std::sync::atomic::AtomicUsize::new(0),
             buying: std::sync::Mutex::default(),
             notified: std::sync::Mutex::default(),
+            guard: FormGuard::new()?,
             stripe,
             admin,
             developers,
@@ -615,11 +619,13 @@ fn page_with_head(
 /// The form asking for a link to log in or to register. `email` is what was
 /// typed before, if anything.
 /// `invalid`: the address typed wasn't one, as the error above tells.
+/// `stamp`: when the form was opened, from the [`FormGuard`].
 pub fn email_form(
     t: &Translations,
     language: Language,
     kind: LinkKind,
     email: &str,
+    stamp: &str,
     invalid: bool,
 ) -> Markup {
     let action = match kind {
@@ -645,13 +651,20 @@ pub fn email_form(
                     }
                 }
             }
+            (form_guard::fields(t, stamp))
             button type="submit" { (t.send_link) }
         }
     }
 }
 
 /// The login or registration page, with `error` above the form.
-fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -> Markup {
+fn email_page(
+    visit: &Visit,
+    kind: LinkKind,
+    email: &str,
+    stamp: &str,
+    error: Option<&str>,
+) -> Markup {
     let (language, t) = (visit.language, &visit.t);
     let (path, title, intro) = match kind {
         LinkKind::Login => ("/login", t.login_title, t.login_intro),
@@ -682,7 +695,7 @@ fn email_page(visit: &Visit, kind: LinkKind, email: &str, error: Option<&str>) -
             @if let Some(error) = error {
                 p.error #error role="alert" { (error) }
             }
-            (email_form(t, language, kind, email, error == Some(t.invalid_email)))
+            (email_form(t, language, kind, email, stamp, error == Some(t.invalid_email)))
             p { (other) }
         },
     )
@@ -714,7 +727,8 @@ async fn show_email_page(
     if visit.user.is_some() {
         return Ok(redirect("/", visit.language));
     }
-    Ok((page_headers(), email_page(&visit, kind, "", None)).into_response())
+    let stamp = members.guard.stamp(Timestamp::now());
+    Ok((page_headers(), email_page(&visit, kind, "", &stamp, None)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -722,6 +736,63 @@ struct EmailForm {
     email: String,
     /// "yes" when the terms of use are accepted, on registering.
     terms: Option<String>,
+    /// When the form was opened, signed; see [`FormGuard`].
+    #[serde(default)]
+    opened: String,
+    /// The field for bots only, [`form_guard::TRAP`].
+    #[serde(default, rename = "contact_me_by_fax_only")]
+    trap: String,
+}
+
+/// The form again, telling what's wrong in it.
+fn email_form_again(
+    members: &Members,
+    visit: &Visit,
+    kind: LinkKind,
+    form: &EmailForm,
+    error: &str,
+) -> Response {
+    let stamp = members.guard.renewed(&form.opened, Timestamp::now());
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        page_headers(),
+        email_page(visit, kind, &form.email, &stamp, Some(error)),
+    )
+        .into_response()
+}
+
+/// Tells that a link is on its way.
+fn link_sent_page(visit: &Visit, kind: LinkKind) -> Response {
+    let t = &visit.t;
+    let (path, message) = match kind {
+        LinkKind::Login => ("/login", t.link_sent_login),
+        LinkKind::Register => ("/register", t.link_sent_register),
+    };
+    let content = html! {
+        h2 { (t.link_sent_title) }
+        p { (message) }
+    };
+    (
+        page_headers(),
+        page(visit, path, t.link_sent_title, &content),
+    )
+        .into_response()
+}
+
+/// Tells that no more links to register go out for now.
+fn registering_paused_page(visit: &Visit) -> Response {
+    let t = &visit.t;
+    let mailto = teacher_mailto(t.register_title);
+    let content = html! {
+        h2 { (t.registering_paused_title) }
+        p { (linked_markup(t.registering_paused, &[("email", mailto.as_str(), t.ask_teacher_link)])) }
+    };
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        page_headers(),
+        page(visit, "/register", t.registering_paused_title, &content),
+    )
+        .into_response()
 }
 
 async fn login(
@@ -730,7 +801,7 @@ async fn login(
     headers: HeaderMap,
     Form(form): Form<EmailForm>,
 ) -> Page {
-    send_link(&members, query, &headers, LinkKind::Login, &form.email).await
+    send_link(&members, query, &headers, LinkKind::Login, &form).await
 }
 
 async fn register(
@@ -739,66 +810,56 @@ async fn register(
     headers: HeaderMap,
     Form(form): Form<EmailForm>,
 ) -> Page {
-    if form.terms.as_deref() != Some("yes") {
-        let visit = members.visit(query, &headers).await?;
-        let error = visit.t.accept_terms_needed;
-        return Ok((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            page_headers(),
-            email_page(&visit, LinkKind::Register, &form.email, Some(error)),
-        )
-            .into_response());
-    }
-    send_link(&members, query, &headers, LinkKind::Register, &form.email).await
+    send_link(&members, query, &headers, LinkKind::Register, &form).await
 }
 
 /// Emails a link to log in or register, in the background: the page says
 /// the same at once whether there is an account or not and whatever the
 /// sending takes, so it doesn't tell who has one. A link that fails to go
 /// is forgotten, so that another can be asked at once.
+///
+/// A bot that filled in the trap is told the same, but nothing goes. Without
+/// a good stamp the form is only shown again: that can happen to people too,
+/// as when the site has restarted since they opened the page.
 async fn send_link(
     members: &Arc<Members>,
     query: Result<Query<LanguageQuery>, QueryRejection>,
     headers: &HeaderMap,
     kind: LinkKind,
-    typed: &str,
+    form: &EmailForm,
 ) -> Page {
     let visit = members.visit(query, headers).await?;
     let (language, t) = (visit.language, &visit.t);
-    let Some(email) = accounts::parse_email(typed) else {
-        return Ok((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            page_headers(),
-            email_page(&visit, kind, typed, Some(t.invalid_email)),
-        )
-            .into_response());
+    if !form.trap.trim().is_empty() {
+        tracing::info!(?kind, "Ignored a form filled in by a bot");
+        return Ok(link_sent_page(&visit, kind));
+    }
+    let again = |error| Ok(email_form_again(members, &visit, kind, form, error));
+    if kind == LinkKind::Register && form.terms.as_deref() != Some("yes") {
+        return again(t.accept_terms_needed);
+    }
+    let Some(email) = accounts::parse_email(&form.email) else {
+        return again(t.invalid_email);
     };
+    let now = Timestamp::now();
+    if !members.guard.accepts(&form.opened, now) {
+        tracing::info!(
+            ?kind,
+            "A form sent without opening it, too soon or too late"
+        );
+        return again(t.send_again);
+    }
     let token = members
         .accounts
-        .new_link(&email, language, kind, Timestamp::now())
+        .new_link(&email, language, kind, now)
         .await?;
-    if token.is_none()
-        && members
-            .accounts
-            .link_limit_reached(Timestamp::now())
-            .await?
-    {
-        tracing::warn!("Links to log in or register have hit their hourly limit");
-        let notifying = Arc::clone(members);
-        tokio::spawn(async move {
-            notifying
-                .notify_admin(
-                    "link-limit",
-                    "login and registration emails paused",
-                    &format!(
-                        "{} links to log in or register went out in the last hour, the most \
-                         there may be, so none go for now. Most likely someone is using the \
-                         forms to send email; the limit lifts by itself as the hour goes by.",
-                        accounts::LINKS_PER_HOUR
-                    ),
-                )
-                .await;
-        });
+    if token.is_none() && members.accounts.link_limit_reached(kind, now).await? {
+        tell_link_limit(members, kind);
+        // Logging in, the page doesn't tell, as it doesn't tell who has an
+        // account.
+        if kind == LinkKind::Register {
+            return Ok(registering_paused_page(&visit));
+        }
     }
     if let Some(token) = token {
         let link = format!(
@@ -830,23 +891,26 @@ async fn send_link(
                 .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         });
     }
-    let (path, message) = match kind {
-        LinkKind::Login => ("/login", t.link_sent_login),
-        LinkKind::Register => ("/register", t.link_sent_register),
+    Ok(link_sent_page(&visit, kind))
+}
+
+/// Logs that no more links of the kind go out for now, and tells the admin
+/// in the background.
+fn tell_link_limit(members: &Arc<Members>, kind: LinkKind) {
+    tracing::warn!(?kind, "Emailed links have hit their limit");
+    let (key, subject, what) = match kind {
+        LinkKind::Login => ("login-limit", "login emails paused", "log in"),
+        LinkKind::Register => ("register-limit", "registration emails paused", "register"),
     };
-    Ok((
-        page_headers(),
-        page(
-            &visit,
-            path,
-            t.link_sent_title,
-            &html! {
-                h2 { (t.link_sent_title) }
-                p { (message) }
-            },
-        ),
-    )
-        .into_response())
+    let (per_hour, per_day) = kind.limits();
+    let body = format!(
+        "As many links to {what} have gone out as may ({per_hour} an hour, {per_day} a day), \
+         so none go for now. Most likely a bot is using the form to email strangers; the \
+         limit lifts by itself with time. If they are real people, raise the limits in \
+         src/accounts.rs.",
+    );
+    let members = Arc::clone(members);
+    tokio::spawn(async move { members.notify_admin(key, subject, &body).await });
 }
 
 #[derive(Deserialize)]
@@ -4349,6 +4413,7 @@ mod tests {
             buying: std::sync::Mutex::default(),
             admin: Some("admin@example.test".parse()?),
             notified: std::sync::Mutex::default(),
+            guard: FormGuard::new()?,
         }))
     }
 
@@ -4440,13 +4505,26 @@ mod tests {
             self.request("GET", uri, session, None).await
         }
 
+        /// Sends a form; those that email a link as if opened a minute ago,
+        /// unless `form` tells itself when.
         async fn post(
             &self,
             uri: &str,
             session: Option<&str>,
             form: &str,
         ) -> Result<Reply, Box<dyn std::error::Error>> {
+            let emails_link = uri.starts_with("/login?") || uri.starts_with("/register?");
+            if emails_link && !form.contains("opened=") {
+                let stamp = self.stamp(SignedDuration::from_mins(1));
+                let form = format!("{form}&opened={stamp}");
+                return self.request("POST", uri, session, Some(&form)).await;
+            }
             self.request("POST", uri, session, Some(form)).await
+        }
+
+        /// The stamp of a form opened `ago`.
+        fn stamp(&self, ago: SignedDuration) -> String {
+            self.members.guard.stamp(Timestamp::now() - ago)
         }
 
         /// Waits for the emails being sent in the background.
@@ -5278,6 +5356,86 @@ mod tests {
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!reply.body.contains("aria-invalid"), "{}", reply.body);
         assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_bot_filling_in_the_trap_is_told_the_same_but_sends_nothing() -> TestResult {
+        let site = site(false).await?;
+        for (uri, form) in [
+            ("/register?lang=en", "email=ann%40example.fi&terms=yes"),
+            ("/login?lang=en", "email=ann%40example.fi"),
+        ] {
+            let page = site.get(uri, None).await?;
+            assert!(
+                page.body
+                    .contains(&format!(r#"name="{}""#, form_guard::TRAP)),
+                "{}",
+                page.body
+            );
+            let person = site.post(uri, None, form).await?;
+            let sent = site.sent_tokens().await.len();
+            let trapped = format!("{form}&{}=1", form_guard::TRAP);
+            let bot = site.post(uri, None, &trapped).await?;
+            assert_eq!((bot.status, bot.body), (person.status, person.body));
+            assert_eq!(site.sent_tokens().await.len(), sent);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_form_not_opened_or_sent_at_once_is_shown_again() -> TestResult {
+        let site = site(false).await?;
+        let page = site.get("/register?lang=en", None).await?;
+        let opened = |body: &str| -> Option<String> {
+            let rest = body.split(r#"name="opened" value=""#).nth(1)?;
+            rest.split('"').next().map(ToString::to_string)
+        };
+        let new = opened(&page.body).ok_or("no stamp")?;
+        for stamp in ["", "1.00", new.as_str()] {
+            let form = format!("email=ann%40example.fi&terms=yes&opened={stamp}");
+            let reply = site.post("/register?lang=en", None, &form).await?;
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(reply.body.contains("Please press the button once more."));
+            // What was typed stays, and the stamp is one that can be sent.
+            assert!(reply.body.contains(r#"value="ann@example.fi""#));
+            let given = opened(&reply.body).ok_or("no stamp")?;
+            let soon = Timestamp::now() + SignedDuration::from_secs(5);
+            assert!(site.members.guard.accepts(&given, soon));
+        }
+        assert_eq!(site.sent_tokens().await, [] as [std::string::String; 0]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registering_pauses_at_its_limit_but_not_logging_in() -> TestResult {
+        let site = site(false).await?;
+        site.register("ann@example.fi").await?;
+        let (per_hour, _) = LinkKind::Register.limits();
+        for n in 1..per_hour {
+            let form = format!("email=person{n}%40example.fi&terms=yes");
+            let reply = site.post("/register?lang=en", None, &form).await?;
+            assert_eq!(reply.status, StatusCode::OK, "{n}");
+        }
+        let form = "email=late%40example.fi&terms=yes";
+        let reply = site.post("/register?lang=en", None, form).await?;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(reply.body.contains("Registering is paused"));
+        assert!(reply.body.contains(r#"<a href="mailto:"#), "{}", reply.body);
+
+        let sent = site.sent_tokens().await.len();
+        site.post("/login?lang=en", None, "email=ann%40example.fi")
+            .await?;
+        assert_eq!(site.sent_tokens().await.len(), sent + 1);
+
+        // The admin's told, once.
+        site.post("/register?lang=en", None, form).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let messages = site.outbox.messages().await;
+        let notes = messages
+            .iter()
+            .filter(|(_, raw)| raw.contains("registration emails paused"));
+        assert_eq!(notes.count(), 1);
         Ok(())
     }
 

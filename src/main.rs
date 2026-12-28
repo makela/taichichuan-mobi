@@ -1,6 +1,7 @@
 mod accounts;
 mod assets;
 mod db;
+mod form_guard;
 mod lessons;
 mod mail;
 mod members;
@@ -589,6 +590,10 @@ struct Translations {
     link_sent_login: &'static str,
     link_sent_register: &'static str,
     invalid_email: &'static str,
+    send_again: &'static str,
+    trap_label: &'static str,
+    registering_paused_title: &'static str,
+    registering_paused: &'static str,
     confirm_intro: &'static str,
     link_expired: &'static str,
     new_link: &'static str,
@@ -786,6 +791,10 @@ impl Translations {
                 link_sent_login: "If there is an account for this address, a link to log in is on its way to it. Look in the spam folder too if it doesn't arrive.",
                 link_sent_register: "A link to finish registering is on its way to you. Look in the spam folder too if it doesn't arrive.",
                 invalid_email: "Please check the email address.",
+                send_again: "Please press the button once more.",
+                trap_label: "Leave this empty",
+                registering_paused_title: "Registering is paused",
+                registering_paused: "So many links to register have been asked for lately that no more go out for now, and none was sent to you. Please try again tomorrow, or write to {email}.",
                 confirm_intro: "Press the button to log in.",
                 link_expired: "This link has expired or has already been used. {login}.",
                 new_link: "Ask for a new link",
@@ -956,6 +965,10 @@ impl Translations {
                 link_sent_login: "Jos tällä osoitteella on tili, kirjautumislinkki on matkalla siihen. Katso myös roskapostikansio, jos viestiä ei kuulu.",
                 link_sent_register: "Linkki rekisteröitymisen viimeistelyyn on matkalla sinulle. Katso myös roskapostikansio, jos viestiä ei kuulu.",
                 invalid_email: "Tarkista sähköpostiosoite.",
+                send_again: "Paina painiketta vielä kerran.",
+                trap_label: "Jätä tämä tyhjäksi",
+                registering_paused_title: "Rekisteröityminen on tauolla",
+                registering_paused: "Rekisteröitymislinkkejä on pyydetty viime aikoina niin paljon, ettei niitä nyt lähde enempää, eikä sinullekaan lähetetty linkkiä. Yritä uudelleen huomenna tai kirjoita {email}.",
                 confirm_intro: "Kirjaudu sisään painamalla painiketta.",
                 link_expired: "Tämä linkki on vanhentunut tai jo käytetty. {login}.",
                 new_link: "Pyydä uusi linkki",
