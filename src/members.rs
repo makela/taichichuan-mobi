@@ -2208,6 +2208,15 @@ fn places_shown(t: &Translations, places: &[&PlaceVideo]) -> Markup {
     }
 }
 
+/// Whether a lesson of the set is passed.
+fn started(set: &Set, progress: Option<&Progress>) -> bool {
+    progress.is_some_and(|progress| {
+        set.lessons
+            .iter()
+            .any(|lesson| progress.completed.contains(&lesson.key))
+    })
+}
+
 /// A set's intro, if it has one, with its videos for those `logged_in`.
 /// Folded once a lesson of the set is passed: those coming back are here
 /// for the lessons, but can open it again.
@@ -2219,14 +2228,9 @@ fn set_intro(
     language: Language,
 ) -> Markup {
     let intro = set.intro(language, logged_in);
-    let started = progress.is_some_and(|progress| {
-        set.lessons
-            .iter()
-            .any(|lesson| progress.completed.contains(&lesson.key))
-    });
     html! {
         @if !intro.is_empty() {
-            @if started {
+            @if started(set, progress) {
                 details.set-intro-toggle {
                     summary { (t.set_intro_toggle) }
                     div.lesson-text.set-intro { (PreEscaped(intro)) }
@@ -2722,6 +2726,23 @@ impl Members {
         })
     }
 
+    /// [`Self::next_up`] for the top of the form's page and of Courses: none
+    /// while the form's intro is shown in full, as it's to be read before
+    /// the first lesson.
+    fn next_after_intro(
+        &self,
+        set: usize,
+        progress: Option<&Progress>,
+        language: Language,
+    ) -> Option<(&Lesson, bool)> {
+        let form = self.course.sets().get(set)?;
+        let unread = !form.intro(language, true).is_empty() && !started(form, progress);
+        if unread {
+            return None;
+        }
+        self.next_up(set, progress)
+    }
+
     /// The visitor's progress and access to the lesson `id` as its page
     /// opens. A lesson passed by practice is passed once opened: the way on
     /// shows at once, or after a pause, tomorrow.
@@ -2932,7 +2953,7 @@ async fn course_page(
                 // The class to take next first, in each course begun; with
                 // more than one, after the course's name.
                 @let nexts: Vec<_> = members.course.sets().iter().enumerate()
-                    .filter_map(|(position, set)| Some((set, members.next_up(position, progress.as_ref())?)))
+                    .filter_map(|(position, set)| Some((set, members.next_after_intro(position, progress.as_ref(), language)?)))
                     .collect();
                 @for (set, next) in &nexts {
                     p.lesson-nav.lesson-next.set-next {
@@ -3061,7 +3082,7 @@ async fn set_page(
                 // form is under Courses.
                 h2 class=[(set.kind == Kind::Practices).then_some("visually-hidden")] { (set.title(language)) }
                 @if members.waits_tomorrow(position, progress.as_ref()) { (next_day_reload(Timestamp::now())) }
-                @if let Some(next) = members.next_up(position, progress.as_ref()) {
+                @if let Some(next) = members.next_after_intro(position, progress.as_ref(), language) {
                     p.lesson-nav.lesson-next.set-next { (next_up_line(t, set, next, language)) }
                 }
                 (set_intro(t, set, visit.user.is_some(), progress.as_ref(), language))
@@ -5653,26 +5674,12 @@ mod tests {
             .ok_or("no user")?;
         site.members.accounts.give_courses(user.id).await?;
 
-        // The form's page and the list of courses link the first lesson.
-        let next = r#"Next: <a href="/courses/slow-set/preparation?lang=en">Preparation</a> →"#;
-        let reply = site
-            .get("/courses/slow-set?lang=en", Some(&session))
-            .await?;
-        assert!(
-            reply.body.contains(&format!(
-                r#"<p class="lesson-nav lesson-next set-next">{next}</p>"#
-            )),
-            "{}",
-            reply.body
-        );
-        let reply = site.get("/?lang=en", Some(&session)).await?;
-        assert!(
-            reply.body.contains(&format!(
-                r#"<p class="lesson-nav lesson-next set-next">{next}</p>"#
-            )),
-            "{}",
-            reply.body
-        );
+        // The form's intro is still to be read: neither its page nor the
+        // list of courses links past it to the first lesson.
+        for uri in ["/courses/slow-set?lang=en", "/?lang=en"] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert!(!reply.body.contains("set-next"), "{uri}: {}", reply.body);
+        }
         // Visitors have nothing to take next.
         let reply = site.get("/courses/slow-set?lang=en", None).await?;
         assert!(!reply.body.contains("set-next"));
@@ -7339,7 +7346,9 @@ mod tests {
         assert!(reply.body.contains(r#"<video controls preload="metadata" controlslist="nodownload" src="/courses/slow-set/videos/intro.mp4?lang=fi""#));
         assert!(reply.body.contains("<figcaption>Koko sarja</figcaption>"));
         assert!(!reply.body.contains("<details"));
-        // Once a lesson of the set is passed, the intro is folded, to open.
+        assert!(!reply.body.contains("set-next"));
+        // Once a lesson of the set is passed, the intro is folded, to open,
+        // and the next lesson linked above it.
         site.get("/courses/slow-set/preparation?lang=fi", Some(&session))
             .await?;
         let reply = site
@@ -7350,6 +7359,10 @@ mod tests {
             "{}",
             reply.body
         );
+        for uri in ["/courses/slow-set?lang=fi", "/?lang=fi"] {
+            let reply = site.get(uri, Some(&session)).await?;
+            assert!(reply.body.contains("set-next"), "{uri}: {}", reply.body);
+        }
         let reply = site
             .get("/courses/slow-set/videos/intro.mp4?lang=en", Some(&session))
             .await?;
