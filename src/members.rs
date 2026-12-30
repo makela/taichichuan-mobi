@@ -100,6 +100,7 @@ impl Members {
             .parse()
             .map_err(|error| format!("MAIL_FROM isn't an address: {error}"))?;
         let mailer = mailer_from(&setting, dev)?;
+        let mut not_on_sale = Vec::new();
         let stripe = match setting("STRIPE_SECRET_KEY_FILE") {
             None => {
                 tracing::info!("STRIPE_SECRET_KEY_FILE isn't set: courses can't be bought");
@@ -112,6 +113,9 @@ impl Members {
                         .map_err(|error| format!("{name} {file}: {error}"))
                 };
                 let required = |name: &str| setting(name).ok_or(format!("payments need {name}"));
+                let course_prices;
+                (course_prices, not_on_sale) =
+                    self::course_prices(&required("STRIPE_COURSE_PRICES")?, &course)?;
                 let settings = stripe::Settings {
                     api_url: setting("STRIPE_API_URL")
                         .unwrap_or("https://api.stripe.com".to_string()),
@@ -120,7 +124,7 @@ impl Members {
                         "STRIPE_WEBHOOK_SECRET_FILE",
                         &required("STRIPE_WEBHOOK_SECRET_FILE")?,
                     )?,
-                    course_prices: course_prices(&required("STRIPE_COURSE_PRICES")?, &course)?,
+                    course_prices,
                     automatic_tax: crate::flag_enabled(setting("STRIPE_AUTOMATIC_TAX").as_deref()),
                 };
                 let stripe = Stripe::connect(settings).await?;
@@ -169,7 +173,27 @@ impl Members {
             dev,
         };
         members.note_questions(Timestamp::now()).await?;
+        members.tell_not_on_sale(&not_on_sale).await;
         Ok(members)
+    }
+
+    /// Tells the admin of the prices that sell nothing, see `course_prices`.
+    async fn tell_not_on_sale(&self, problems: &[String]) {
+        if problems.is_empty() {
+            return;
+        }
+        let problems = problems.join("\n");
+        tracing::error!(%problems, "Prices that sell nothing");
+        let body = format!(
+            "The site started, but these prices sell nothing:\n{problems}\n\nWas a course \
+             renamed or left out of course.toml?"
+        );
+        // The site doesn't wait long for an email service that's down.
+        let notice = self.notify_admin("prices", "a course isn't on sale", &body);
+        let wait = std::time::Duration::from_secs(10);
+        if tokio::time::timeout(wait, notice).await.is_err() {
+            tracing::error!("The admin wasn't told of the prices in time");
+        }
     }
 
     /// Records the course's quiz questions, those not known yet as coming
@@ -194,27 +218,35 @@ impl Members {
     }
 }
 
+/// The sets' slugs with their Stripe prices.
+type CoursePrices = Vec<(String, String)>;
+
 /// The courses' Stripe prices in `text`, `STRIPE_COURSE_PRICES`: each the
-/// price of a form in `course`.
-fn course_prices(text: &str, course: &Course) -> Result<Vec<(String, String)>, String> {
+/// price of a form in `course`. Others are told apart, not refused, so that a
+/// course renamed or left out doesn't keep the whole site from starting.
+fn course_prices(text: &str, course: &Course) -> Result<(CoursePrices, Vec<String>), String> {
     let prices = stripe::parse_course_prices(text)
         .map_err(|error| format!("STRIPE_COURSE_PRICES: {error}"))?;
-    for (set, _) in &prices {
-        match course.find_set(set) {
-            Some((_, found)) if found.kind == Kind::Form => {}
+    let mut unknown = Vec::new();
+    let known = prices
+        .into_iter()
+        .filter(|(set, _)| match course.find_set(set) {
+            Some((_, found)) if found.kind == Kind::Form => true,
             Some(_) => {
-                return Err(format!(
+                unknown.push(format!(
                     "STRIPE_COURSE_PRICES: {set:?} is practices, which are open to all"
                 ));
+                false
             }
             None => {
-                return Err(format!(
+                unknown.push(format!(
                     "STRIPE_COURSE_PRICES: no set {set:?} in the course"
                 ));
+                false
             }
-        }
-    }
-    Ok(prices)
+        })
+        .collect();
+    Ok((known, unknown))
 }
 
 /// The addresses in `file`, if set, as `read_addresses` reads them; `name`
@@ -8522,18 +8554,19 @@ mod tests {
     #[test]
     fn course_prices_are_for_the_forms() -> TestResult {
         let course = Course::load(Path::new("tests/lessons"))?;
+        let slow_set = ("slow-set".to_string(), "price_1".to_string());
         assert_eq!(
             course_prices("slow-set=price_1", &course)?,
-            [("slow-set".to_string(), "price_1".to_string())]
+            (vec![slow_set.clone()], vec![])
         );
-        let practices = course_prices("practices=price_1", &course)
-            .err()
-            .ok_or("accepted")?;
-        assert!(practices.contains("open to all"), "{practices}");
-        let unknown = course_prices("slow=price_1", &course)
-            .err()
-            .ok_or("accepted")?;
-        assert!(unknown.contains("no set \"slow\""), "{unknown}");
+        // Others are told of, and the rest stay on sale.
+        let (known, unknown) =
+            course_prices("practices=price_2 slow-set=price_1 slow=price_3", &course)?;
+        assert_eq!(known, [slow_set]);
+        assert_eq!(unknown.len(), 2);
+        assert!(unknown[0].contains("open to all"), "{unknown:?}");
+        assert!(unknown[1].contains("no set \"slow\""), "{unknown:?}");
+        assert!(course_prices("slow-set", &course).is_err());
         Ok(())
     }
 
