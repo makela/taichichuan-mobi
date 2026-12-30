@@ -22,7 +22,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::accounts::{self, Accounts, LinkKind, SESSION_LIFETIME, User, days};
+use crate::accounts::{self, Accounts, LinkKind, Refused, SESSION_LIFETIME, User, days};
 use crate::form_guard::{self, FormGuard};
 use crate::lessons::{
     Access, Course, Kind, Learner, Lesson, LessonId, Passing, PlaceVideo, Question, Section, Set,
@@ -47,6 +47,10 @@ const SESSION_COOKIE: &str = "__Host-session";
 
 /// The session cookie in development mode: the prefix needs HTTPS.
 const DEV_SESSION_COOKIE: &str = "session";
+
+/// The header in which nginx tells the sender's address of the forms that
+/// email a link (see nix/module.nix).
+const LINK_SENDER: &str = "x-link-sender";
 
 /// How many wrong choices a quiz question offers besides the answer.
 const QUIZ_OTHER_CHOICES: usize = 3;
@@ -881,19 +885,25 @@ async fn send_link(
         );
         return again(t.send_again);
     }
-    let token = members
+    let network = headers
+        .get(LINK_SENDER)
+        .filter(|_| kind == LinkKind::Register)
+        .and_then(|address| members.guard.network(address.to_str().ok()?));
+    let link = members
         .accounts
-        .new_link(&email, language, kind, now)
+        .new_link(&email, language, kind, network.as_deref(), now)
         .await?;
-    if token.is_none() && members.accounts.link_limit_reached(kind, now).await? {
-        tell_link_limit(members, kind);
-        // Logging in, the page doesn't tell, as it doesn't tell who has an
-        // account.
-        if kind == LinkKind::Register {
-            return Ok(registering_paused_page(&visit));
-        }
+    match link {
+        Err(Refused::Limit) => tell_link_limit(members, kind),
+        Err(Refused::Network) => tracing::warn!("Too many links to register from one network"),
+        Err(Refused::Address) | Ok(_) => {}
     }
-    if let Some(token) = token {
+    // Logging in, the page doesn't tell, as it doesn't tell who has an
+    // account.
+    if kind == LinkKind::Register && matches!(link, Err(Refused::Limit | Refused::Network)) {
+        return Ok(registering_paused_page(&visit));
+    }
+    if let Ok(token) = link {
         let link = format!(
             "{}/login/confirm?token={token}&lang={}",
             members.site_url,
@@ -934,9 +944,11 @@ fn tell_link_limit(members: &Arc<Members>, kind: LinkKind) {
         LinkKind::Login => ("login-limit", "login emails paused", "log in"),
         LinkKind::Register => ("register-limit", "registration emails paused", "register"),
     };
-    let (per_hour, per_day) = kind.limits();
+    let limits = kind.limits();
+    let (per_hour, per_day, with_used) = (limits.hour, limits.day, limits.day_with_used);
     let body = format!(
-        "As many links to {what} have gone out as may ({per_hour} an hour, {per_day} a day), \
+        "As many links to {what} have gone out as may (not yet used: {per_hour} an hour, \
+         {per_day} a day; in all: {with_used} a day), \
          so none go for now. Most likely a bot is using the form to email strangers; the \
          limit lifts by itself with time. If they are real people, raise the limits in \
          src/accounts.rs.",
@@ -5057,10 +5069,11 @@ mod tests {
                 "ann@example.fi",
                 Language::En,
                 LinkKind::Login,
+                None,
                 Timestamp::now() + SignedDuration::from_mins(2),
             )
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         site.post("/login/confirm?lang=en", None, &format!("token={token}"))
             .await?;
         assert_eq!(language().await?, Some(Language::En));
@@ -5464,8 +5477,8 @@ mod tests {
     async fn registering_pauses_at_its_limit_but_not_logging_in() -> TestResult {
         let site = site(false).await?;
         site.register("ann@example.fi").await?;
-        let (per_hour, _) = LinkKind::Register.limits();
-        for n in 1..per_hour {
+        // Ann's link is used, so it doesn't count.
+        for n in 0..LinkKind::Register.limits().hour {
             let form = format!("email=person{n}%40example.fi&terms=yes");
             let reply = site.post("/register?lang=en", None, &form).await?;
             assert_eq!(reply.status, StatusCode::OK, "{n}");

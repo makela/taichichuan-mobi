@@ -39,7 +39,9 @@ put a reverse proxy with TLS in front yourself (`nginxLocations` has the
 locations for nginx). Usage is described at the top of the module. With `contentDir` set, an instance also has the lessons and members'
 pages, with its database in `/var/lib/taichichuan-mobi-<name>`, and the SMTP
 and Stripe secrets read from files outside the Nix store. The reverse proxy
-must pass `/stripe/webhook` through as is, for Stripe's signature to match.
+must pass `/stripe/webhook` through as is, for Stripe's signature to match,
+and tell the sender's address of `/register` in the header `X-Link-Sender`,
+for the limit on registrations from one network (the module's nginx does).
 
 ## Content
 

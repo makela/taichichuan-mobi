@@ -174,10 +174,11 @@ let
             let
               proxyPass = "http://${listenAddressOf config.host config.port}";
               # Each address may send the forms that email a link a few
-              # times a minute (the site limits the emails too)
+              # times a minute (the site limits the emails too, also those
+              # from one network, for which it needs the sender's address)
               emailsLinks = {
                 inherit proxyPass;
-                extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429;";
+                extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429; proxy_set_header X-Link-Sender $remote_addr;";
               };
             in
             {
@@ -200,7 +201,7 @@ let
             {
               "/".proxyPass = "http://127.0.0.1:3100";
               "= /stripe/webhook" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "auth_basic off;"; };
-              "= /login" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429;"; };
+              "= /login" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "limit_req zone=taichichuan_mobi_links burst=5 nodelay; limit_req_status 429; proxy_set_header X-Link-Sender $remote_addr;"; };
               "= /register" = { …the same as /login… };
               "= /login/confirm" = { proxyPass = "http://127.0.0.1:3100"; extraConfig = "access_log off;"; };
             }

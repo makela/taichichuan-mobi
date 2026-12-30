@@ -20,6 +20,7 @@
       members = {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         port = 3103;
+        domain = "members.taichichuan.mobi";
         contentDir = "/srv/course";
         developersFile = "${pkgs.writeText "developers" "# Helping\nann@example.fi\n"}";
         adminEmail = "admin@example.test";
@@ -48,7 +49,10 @@
         port = 3102;
       };
     };
-    environment.systemPackages = [ pkgs.curl ];
+    environment.systemPackages = [
+      pkgs.curl
+      pkgs.sqlite
+    ];
 
     # The test site behind a password, which joins the module's virtual host.
     # Without Let's Encrypt here, nginx serves the self-signed certificate
@@ -58,7 +62,10 @@
       acceptTerms = true;
       defaults.email = "admin@example.test";
     };
-    networking.hosts."127.0.0.1" = [ "test.taichichuan.mobi" ];
+    networking.hosts."127.0.0.1" = [
+      "test.taichichuan.mobi"
+      "members.taichichuan.mobi"
+    ];
 
     # The course, readable by the group only, as on a server.
     systemd.tmpfiles.rules = [
@@ -189,6 +196,19 @@
         machine.succeed("test -n \"$(ls /var/log/nginx)\"")
         machine.fail("grep -r notlogged0123456789 /var/log/nginx")
         machine.fail("journalctl -b --no-pager | grep -q notlogged0123456789")
+
+    with subtest("the site knows registrations from one network, whatever the sender says"):
+        # Room again in nginx's limit
+        machine.sleep(25)
+        host = "https://members.taichichuan.mobi/register?lang=en"
+        form = machine.succeed(f"curl -skf -m 60 '{host}'")
+        opened = re.search(r'name="opened" value="([0-9a-f.]+)"', form)
+        assert opened is not None, form
+        machine.sleep(3)
+        for n in [1, 2]:
+            machine.succeed(f"curl -skf -m 60 -H 'X-Link-Sender: 203.0.{n}.9' -d 'email=bob{n}%40example.fi&terms=yes&opened={opened.group(1)}' '{host}' | grep >/dev/null 'on its way'")
+        networks = machine.succeed("sqlite3 /var/lib/taichichuan-mobi-members/taichichuan-mobi.db 'SELECT count(network), count(DISTINCT network) FROM link_sends'").strip()
+        assert networks == "2|1", networks
 
     with subtest("a disabled instance does not run"):
         machine.fail("systemctl cat taichichuan-mobi-off.service")

@@ -18,18 +18,25 @@ pub const LINK_LIFETIME: SignedDuration = SignedDuration::from_mins(30);
 /// Links at most this often to one address, so the forms can't be used to
 /// flood someone's inbox.
 const LINK_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
-/// Links at most this many a day to one address.
+/// Links of a kind at most this many a day to one address: apart, so that
+/// nobody can use up someone's links to log in by registering their address.
 const LINKS_PER_ADDRESS_PER_DAY: i64 = 5;
 /// Links to log in at most this many an hour in all, so that a script can't
 /// use up the email service's quota, after which nobody would get a link.
 /// Far more than people log in.
 const LOGIN_LINKS_PER_HOUR: i64 = 50;
-/// Links to register at most this many an hour and a day in all. They go to
-/// any address typed in, so bots use the form to email strangers (some 70 a
-/// day in December 2026, through Tor, each address of theirs sending only a
-/// few). When there are this many newcomers, raise these.
+/// Links to register at most this many an hour and a day in all, not counting
+/// those already used. They go to any address typed in, so bots use the form
+/// to email strangers (some 70 a day in December 2026, through Tor, each
+/// address of theirs sending only a few), who don't use the links.
 const REGISTER_LINKS_PER_HOUR: i64 = 10;
 const REGISTER_LINKS_PER_DAY: i64 = 20;
+/// Links to register at most this many a day, the used ones too: a bot can
+/// use links sent to addresses of its own.
+const REGISTER_LINKS_PER_DAY_WITH_USED: i64 = 100;
+/// Links to register not used at most this many a day from one network, so
+/// that one sender can't use up everyone's.
+const REGISTER_LINKS_PER_NETWORK_PER_DAY: i64 = 5;
 /// How long a browser stays logged in.
 pub const SESSION_LIFETIME: SignedDuration = days(30);
 /// An account nobody has used for this long is deleted, unless it owns a
@@ -185,14 +192,42 @@ impl LinkKind {
         }
     }
 
-    /// The most links of this kind sent in all, in an hour and in a day.
+    /// The most links of this kind sent in all.
     #[must_use]
-    pub fn limits(self) -> (i64, i64) {
+    pub fn limits(self) -> Limits {
         match self {
-            Self::Login => (LOGIN_LINKS_PER_HOUR, 24 * LOGIN_LINKS_PER_HOUR),
-            Self::Register => (REGISTER_LINKS_PER_HOUR, REGISTER_LINKS_PER_DAY),
+            Self::Login => Limits {
+                hour: LOGIN_LINKS_PER_HOUR,
+                day: 24 * LOGIN_LINKS_PER_HOUR,
+                day_with_used: 24 * LOGIN_LINKS_PER_HOUR,
+            },
+            Self::Register => Limits {
+                hour: REGISTER_LINKS_PER_HOUR,
+                day: REGISTER_LINKS_PER_DAY,
+                day_with_used: REGISTER_LINKS_PER_DAY_WITH_USED,
+            },
         }
     }
+}
+
+/// The most links sent in all: not used yet in an hour and in a day, and
+/// the used ones too in a day.
+pub struct Limits {
+    pub hour: i64,
+    pub day: i64,
+    pub day_with_used: i64,
+}
+
+/// Why no link goes out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// Nothing more to this address now: a login without an account, or a
+    /// link was sent to it moments ago or too many today.
+    Address,
+    /// Too many from the same network today.
+    Network,
+    /// As many in all as [`LinkKind::limits`] lets.
+    Limit,
 }
 
 #[derive(Clone)]
@@ -206,41 +241,62 @@ impl Accounts {
         Self { pool }
     }
 
-    /// A new link for `email`, as the secret to put in it. None when no email
-    /// should go out: a login for an address without an account, another
-    /// link sent to it moments ago, [`LINKS_PER_ADDRESS_PER_DAY`] sent to it
-    /// already, or as many of the kind sent in all as [`LinkKind::limits`]
-    /// lets. For a login the page says the same either way, so it doesn't
-    /// tell who has an account.
+    /// A new link for `email`, as the secret to put in it, or why no email
+    /// should go out. For a login the page says the same either way, so it
+    /// doesn't tell who has an account. `network` is where a form to
+    /// register came from, if known, see `FormGuard::network`.
     pub async fn new_link(
         &self,
         email: &str,
         language: Language,
         kind: LinkKind,
+        network: Option<&str>,
         now: Timestamp,
-    ) -> Result<Option<String>> {
-        sqlx::query("DELETE FROM login_links WHERE expires_at <= ?")
-            .bind(timestamp(now))
-            .execute(&self.pool)
-            .await?;
+    ) -> Result<std::result::Result<String, Refused>> {
         if kind == LinkKind::Login && self.user_by_email(email).await?.is_none() {
-            return Ok(None);
+            return Ok(Err(Refused::Address));
         }
-        // One statement, so that requests at the same moment can't all find
-        // no recent link and each send one. (The daily and hourly counts are
-        // recorded just after, so requests at the very same moment may each
-        // still get one past them.)
-        let token = new_token()?;
+        // Locked for writing from the start, so that of requests at the same
+        // moment each counts the links of those before it.
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let recent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)",
+        )
+        .bind(email)
+        .bind(timestamp(now - LINK_INTERVAL))
+        .fetch_one(&mut *transaction)
+        .await?;
         let address = hash(&email.to_lowercase());
-        let (per_hour, per_day) = kind.limits();
-        let inserted = sqlx::query(
+        let (to_address, from_network, last_hour, last_day, with_used): (i64, i64, i64, i64, i64) =
+            sqlx::query_as(
+                "SELECT count(CASE WHEN email_hash = ? THEN 1 END),
+                     count(CASE WHEN network = ? AND NOT used THEN 1 END),
+                     count(CASE WHEN sent_at > ? AND NOT used THEN 1 END),
+                     count(CASE WHEN NOT used THEN 1 END),
+                     count(*)
+                 FROM link_sends WHERE kind = ? AND sent_at > ?",
+            )
+            .bind(&address)
+            .bind(network)
+            .bind(timestamp(now - SignedDuration::from_hours(1)))
+            .bind(kind.code())
+            .bind(timestamp(now - days(1)))
+            .fetch_one(&mut *transaction)
+            .await?;
+        let limits = kind.limits();
+        if recent || to_address >= LINKS_PER_ADDRESS_PER_DAY {
+            return Ok(Err(Refused::Address));
+        }
+        if from_network >= REGISTER_LINKS_PER_NETWORK_PER_DAY {
+            return Ok(Err(Refused::Network));
+        }
+        if last_hour >= limits.hour || last_day >= limits.day || with_used >= limits.day_with_used {
+            return Ok(Err(Refused::Limit));
+        }
+        let token = new_token()?;
+        sqlx::query(
             "INSERT INTO login_links (token_hash, email, language, created_at, expires_at, kind)
-             SELECT ?, ?, ?, ?, ?, ?
-             WHERE NOT EXISTS
-                 (SELECT 1 FROM login_links WHERE email = ? AND created_at > ?)
-             AND (SELECT count(*) FROM link_sends WHERE email_hash = ? AND sent_at > ?) < ?
-             AND (SELECT count(*) FROM link_sends WHERE kind = ? AND sent_at > ?) < ?
-             AND (SELECT count(*) FROM link_sends WHERE kind = ? AND sent_at > ?) < ?",
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(hash(&token))
         .bind(email)
@@ -248,55 +304,37 @@ impl Accounts {
         .bind(timestamp(now))
         .bind(timestamp(now + LINK_LIFETIME))
         .bind(kind.code())
-        .bind(email)
-        .bind(timestamp(now - LINK_INTERVAL))
-        .bind(&address)
-        .bind(timestamp(now - days(1)))
-        .bind(LINKS_PER_ADDRESS_PER_DAY)
-        .bind(kind.code())
-        .bind(timestamp(now - SignedDuration::from_hours(1)))
-        .bind(per_hour)
-        .bind(kind.code())
-        .bind(timestamp(now - days(1)))
-        .bind(per_day)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
-        if inserted.rows_affected() == 0 {
-            return Ok(None);
-        }
-        sqlx::query("INSERT INTO link_sends (email_hash, sent_at, kind) VALUES (?, ?, ?)")
-            .bind(&address)
-            .bind(timestamp(now))
-            .bind(kind.code())
-            .execute(&self.pool)
-            .await?;
-        Ok(Some(token))
-    }
-
-    /// Whether as many links of the kind have gone out as
-    /// [`LinkKind::limits`] lets, so that no more go to anyone for now.
-    pub async fn link_limit_reached(&self, kind: LinkKind, now: Timestamp) -> Result<bool> {
-        let (per_hour, per_day) = kind.limits();
-        let (last_hour, last_day): (i64, i64) = sqlx::query_as(
-            "SELECT count(CASE WHEN sent_at > ? THEN 1 END), count(*)
-             FROM link_sends WHERE kind = ? AND sent_at > ?",
+        sqlx::query(
+            "INSERT INTO link_sends (email_hash, sent_at, kind, token_hash, network)
+             VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(timestamp(now - SignedDuration::from_hours(1)))
+        .bind(&address)
+        .bind(timestamp(now))
         .bind(kind.code())
-        .bind(timestamp(now - days(1)))
-        .fetch_one(&self.pool)
+        .bind(hash(&token))
+        .bind(network)
+        .execute(&mut *transaction)
         .await?;
-        Ok(last_hour >= per_hour || last_day >= per_day)
+        transaction.commit().await?;
+        Ok(Ok(token))
     }
 
     /// Forgets a link whose email could not be sent, so another can be asked
-    /// for at once.
+    /// for at once, and it doesn't count in the limits.
     pub async fn forget_link(&self, token: &str) -> Result<()> {
+        let token = hash(token);
+        let mut transaction = self.pool.begin().await?;
         sqlx::query("DELETE FROM login_links WHERE token_hash = ?")
-            .bind(hash(token))
-            .execute(&self.pool)
+            .bind(&token)
+            .execute(&mut *transaction)
             .await?;
-        Ok(())
+        sqlx::query("DELETE FROM link_sends WHERE token_hash = ?")
+            .bind(&token)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await
     }
 
     /// Uses up the link with `token`, a registration link making the account
@@ -315,6 +353,10 @@ impl Accounts {
         else {
             return Ok(None);
         };
+        sqlx::query("UPDATE link_sends SET used = 1 WHERE token_hash = ?")
+            .bind(hash(token))
+            .execute(&mut *transaction)
+            .await?;
         let email: String = row.try_get("email")?;
         let language: String = row.try_get("language")?;
         let kind: String = row.try_get("kind")?;
@@ -1142,9 +1184,15 @@ mod tests {
         let accounts = accounts().await?;
         let now = time(12, 0);
         let token = accounts
-            .new_link("Ann@Example.fi", Language::Fi, LinkKind::Register, now)
+            .new_link(
+                "Ann@Example.fi",
+                Language::Fi,
+                LinkKind::Register,
+                None,
+                now,
+            )
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         assert_eq!(token.len(), 64);
         assert!(accounts.user_by_email("ann@example.fi").await?.is_none());
 
@@ -1173,20 +1221,26 @@ mod tests {
         let now = time(12, 0);
         assert!(
             accounts
-                .new_link("ann@example.fi", Language::En, LinkKind::Login, now)
+                .new_link("ann@example.fi", Language::En, LinkKind::Login, None, now)
                 .await?
-                .is_none()
+                .is_err()
         );
         let token = accounts
-            .new_link("ann@example.fi", Language::En, LinkKind::Register, now)
+            .new_link(
+                "ann@example.fi",
+                Language::En,
+                LinkKind::Register,
+                None,
+                now,
+            )
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         accounts.use_link(&token, now).await?;
         let later = time(12, 5);
         let token = accounts
-            .new_link("ANN@example.fi", Language::En, LinkKind::Login, later)
+            .new_link("ANN@example.fi", Language::En, LinkKind::Login, None, later)
             .await?
-            .ok_or("no login link")?;
+            .map_err(|_| "no login link")?;
         // Registering again just logs in to the same account.
         let user = accounts.use_link(&token, later).await?.ok_or("refused")?;
         assert_eq!(user.email, "ann@example.fi");
@@ -1197,20 +1251,38 @@ mod tests {
     async fn links_expire_and_are_not_sent_too_often() -> TestResult {
         let accounts = accounts().await?;
         let token = accounts
-            .new_link("a@b.fi", Language::En, LinkKind::Register, time(12, 0))
+            .new_link(
+                "a@b.fi",
+                Language::En,
+                LinkKind::Register,
+                None,
+                time(12, 0),
+            )
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         assert!(
             accounts
-                .new_link("a@b.fi", Language::En, LinkKind::Register, time(12, 0))
+                .new_link(
+                    "a@b.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    None,
+                    time(12, 0)
+                )
                 .await?
-                .is_none(),
+                .is_err(),
             "a second link at once"
         );
         let second = accounts
-            .new_link("a@b.fi", Language::En, LinkKind::Register, time(12, 2))
+            .new_link(
+                "a@b.fi",
+                Language::En,
+                LinkKind::Register,
+                None,
+                time(12, 2),
+            )
             .await?
-            .ok_or("no second link")?;
+            .map_err(|_| "no second link")?;
         assert!(
             accounts.use_link(&token, time(12, 30)).await?.is_none(),
             "expired"
@@ -1218,16 +1290,28 @@ mod tests {
         assert!(accounts.use_link(&second, time(12, 31)).await?.is_some());
 
         let failed = accounts
-            .new_link("c@d.fi", Language::En, LinkKind::Register, time(13, 0))
+            .new_link(
+                "c@d.fi",
+                Language::En,
+                LinkKind::Register,
+                None,
+                time(13, 0),
+            )
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         accounts.forget_link(&failed).await?;
         assert!(accounts.use_link(&failed, time(13, 0)).await?.is_none());
         assert!(
             accounts
-                .new_link("c@d.fi", Language::En, LinkKind::Register, time(13, 0))
+                .new_link(
+                    "c@d.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    None,
+                    time(13, 0)
+                )
                 .await?
-                .is_some(),
+                .is_ok(),
             "a new link at once after a failed email"
         );
         Ok(())
@@ -1237,33 +1321,51 @@ mod tests {
     async fn links_to_one_address_are_limited_by_the_day() -> TestResult {
         let accounts = accounts().await?;
         let link = |minute| {
-            accounts.new_link("a@b.fi", Language::En, LinkKind::Register, time(12, minute))
+            accounts.new_link(
+                "a@b.fi",
+                Language::En,
+                LinkKind::Register,
+                None,
+                time(12, minute),
+            )
         };
         for minute in 0..5 {
-            assert!(link(minute * 2).await?.is_some(), "link {minute}");
+            assert!(link(minute * 2).await?.is_ok(), "link {minute}");
         }
-        assert!(link(20).await?.is_none(), "a sixth the same day");
+        assert!(link(20).await?.is_err(), "a sixth the same day");
         // In other case it's the same address.
         assert!(
             accounts
-                .new_link("A@B.fi", Language::En, LinkKind::Register, time(12, 30))
+                .new_link(
+                    "A@B.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    None,
+                    time(12, 30)
+                )
                 .await?
-                .is_none()
+                .is_err()
         );
         // Others still get theirs.
         assert!(
             accounts
-                .new_link("c@d.fi", Language::En, LinkKind::Register, time(12, 30))
+                .new_link(
+                    "c@d.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    None,
+                    time(12, 30)
+                )
                 .await?
-                .is_some()
+                .is_ok()
         );
         // A day after the first, one more goes.
         let next_day = time(12, 1) + days(1);
         assert!(
             accounts
-                .new_link("a@b.fi", Language::En, LinkKind::Register, next_day)
+                .new_link("a@b.fi", Language::En, LinkKind::Register, None, next_day)
                 .await?
-                .is_some()
+                .is_ok()
         );
         // The record is kept only a day.
         accounts.purge_expired(next_day + days(1)).await?;
@@ -1278,8 +1380,8 @@ mod tests {
     async fn registrations(accounts: &Accounts, count: i64, at: Timestamp) -> TestResult {
         for n in 0..count {
             let email = format!("person{n}.{}@example.fi", at.as_second());
-            let link = accounts.new_link(&email, Language::En, LinkKind::Register, at);
-            assert!(link.await?.is_some(), "{email}");
+            let link = accounts.new_link(&email, Language::En, LinkKind::Register, None, at);
+            assert!(link.await?.is_ok(), "{email}");
         }
         Ok(())
     }
@@ -1287,42 +1389,133 @@ mod tests {
     #[tokio::test]
     async fn links_to_register_are_limited_by_the_hour_and_the_day() -> TestResult {
         let accounts = accounts().await?;
-        let late = |at| accounts.new_link("late@b.fi", Language::En, LinkKind::Register, at);
-        let paused = |at| accounts.link_limit_reached(LinkKind::Register, at);
+        let late = |at| accounts.new_link("late@b.fi", Language::En, LinkKind::Register, None, at);
+        // The member's own is used: it doesn't count.
         new_user(&accounts, "member@b.fi").await?;
 
-        // The member's own was the first.
-        registrations(&accounts, REGISTER_LINKS_PER_HOUR - 1, time(12, 0)).await?;
-        assert!(paused(time(12, 30)).await?);
-        assert!(late(time(12, 30)).await?.is_none(), "past the hour's limit");
+        registrations(&accounts, REGISTER_LINKS_PER_HOUR, time(12, 0)).await?;
+        assert_eq!(late(time(12, 30)).await?, Err(Refused::Limit), "the hour's");
+        // Someone just sent a link isn't told that none was.
+        let again = format!("person0.{}@example.fi", time(12, 0).as_second());
+        assert_eq!(
+            accounts
+                .new_link(&again, Language::En, LinkKind::Register, None, time(12, 0))
+                .await?,
+            Err(Refused::Address)
+        );
         // Members still log in.
         assert!(
-            !accounts
-                .link_limit_reached(LinkKind::Login, time(12, 30))
-                .await?
-        );
-        assert!(
             accounts
-                .new_link("member@b.fi", Language::En, LinkKind::Login, time(12, 30))
+                .new_link(
+                    "member@b.fi",
+                    Language::En,
+                    LinkKind::Login,
+                    None,
+                    time(12, 30)
+                )
                 .await?
-                .is_some()
+                .is_ok()
         );
 
         // An hour later links go again, until the day's limit.
-        assert!(!paused(time(13, 1)).await?);
         let rest = REGISTER_LINKS_PER_DAY - REGISTER_LINKS_PER_HOUR;
         registrations(&accounts, rest, time(13, 1)).await?;
-        assert!(paused(time(15, 0)).await?);
-        assert!(late(time(15, 0)).await?.is_none(), "past the day's limit");
-        let next_day = time(12, 1) + days(1);
-        assert!(!paused(next_day).await?);
-        assert!(late(next_day).await?.is_some());
+        assert_eq!(late(time(15, 0)).await?, Err(Refused::Limit), "the day's");
+        assert!(late(time(12, 1) + days(1)).await?.is_ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn used_and_failed_links_leave_room_for_others() -> TestResult {
+        let accounts = accounts().await?;
+        for n in 0..REGISTER_LINKS_PER_DAY_WITH_USED {
+            let token = accounts
+                .new_link(
+                    &format!("person{n}@b.fi"),
+                    Language::En,
+                    LinkKind::Register,
+                    Some("class"),
+                    time(12, 0),
+                )
+                .await?
+                .map_err(|refused| format!("{n}: {refused:?}"))?;
+            // Each other one fails to go, and is asked again.
+            if n % 2 == 0 {
+                accounts.forget_link(&token).await?;
+                let token = accounts
+                    .new_link(
+                        &format!("person{n}@b.fi"),
+                        Language::En,
+                        LinkKind::Register,
+                        Some("class"),
+                        time(12, 0),
+                    )
+                    .await?
+                    .map_err(|refused| format!("{n} again: {refused:?}"))?;
+                accounts.use_link(&token, time(12, 1)).await?;
+            } else {
+                accounts.use_link(&token, time(12, 1)).await?;
+            }
+        }
+        // Even used, there's a limit.
+        assert_eq!(
+            accounts
+                .new_link(
+                    "late@b.fi",
+                    Language::En,
+                    LinkKind::Register,
+                    None,
+                    time(12, 2)
+                )
+                .await?,
+            Err(Refused::Limit)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_network_cant_use_up_the_links_to_register() -> TestResult {
+        let accounts = accounts().await?;
+        let ask = async |n: i64, network: Option<&str>| {
+            let email = format!("person{n}@b.fi");
+            accounts
+                .new_link(
+                    &email,
+                    Language::En,
+                    LinkKind::Register,
+                    network,
+                    time(12, 0),
+                )
+                .await
+        };
+        for n in 0..REGISTER_LINKS_PER_NETWORK_PER_DAY {
+            assert!(ask(n, Some("one")).await?.is_ok(), "{n}");
+        }
+        assert_eq!(ask(10, Some("one")).await?, Err(Refused::Network));
+        assert!(ask(10, Some("other")).await?.is_ok());
+        assert!(ask(11, None).await?.is_ok(), "an unknown network");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registering_an_address_doesnt_use_up_its_logins() -> TestResult {
+        let accounts = accounts().await?;
+        new_user(&accounts, "a@b.fi").await?;
+        let ask =
+            |kind, minute| accounts.new_link("a@b.fi", Language::En, kind, None, time(13, minute));
+        // The first was the member's own.
+        for minute in [0, 2, 4, 6] {
+            assert!(ask(LinkKind::Register, minute).await?.is_ok(), "{minute}");
+        }
+        assert_eq!(ask(LinkKind::Register, 20).await?, Err(Refused::Address));
+        assert!(ask(LinkKind::Login, 20).await?.is_ok());
         Ok(())
     }
 
     #[tokio::test]
     async fn links_to_log_in_are_limited_by_the_hour() -> TestResult {
         let accounts = accounts().await?;
+        new_user(&accounts, "a@b.fi").await?;
         sqlx::query(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
              INSERT INTO link_sends (email_hash, sent_at, kind) SELECT i, ?, 'login' FROM n",
@@ -1331,14 +1524,36 @@ mod tests {
         .bind(timestamp(time(12, 0)))
         .execute(&accounts.pool)
         .await?;
-        let reached = |at| accounts.link_limit_reached(LinkKind::Login, at);
-        assert!(reached(time(12, 30)).await?);
-        assert!(!reached(time(13, 1)).await?);
-        assert!(
-            !accounts
-                .link_limit_reached(LinkKind::Register, time(12, 30))
-                .await?
-        );
+        let ask = |at| accounts.new_link("a@b.fi", Language::En, LinkKind::Login, None, at);
+        assert_eq!(ask(time(12, 30)).await?, Err(Refused::Limit));
+        assert!(ask(time(13, 1)).await?.is_ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registrations_at_the_same_moment_stay_within_the_limit() -> TestResult {
+        // A file, so that there are several connections as on the server
+        let path = std::env::temp_dir().join(format!("links-{}.db", new_token()?));
+        let pool = crate::db::open(&format!("sqlite://{}", path.display())).await?;
+        let mut asks = tokio::task::JoinSet::new();
+        for n in 0..50 {
+            let accounts = Accounts::new(pool.clone());
+            asks.spawn(async move {
+                let email = format!("person{n}@b.fi");
+                accounts
+                    .new_link(&email, Language::En, LinkKind::Register, None, time(12, 0))
+                    .await
+            });
+        }
+        let mut sent = 0;
+        while let Some(link) = asks.join_next().await {
+            sent += i64::from(link??.is_ok());
+        }
+        pool.close().await;
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", path.display()));
+        }
+        assert_eq!(sent, REGISTER_LINKS_PER_HOUR);
         Ok(())
     }
 
@@ -1347,9 +1562,9 @@ mod tests {
         email: &str,
     ) -> std::result::Result<User, Box<dyn std::error::Error>> {
         let token = accounts
-            .new_link(email, Language::En, LinkKind::Register, time(12, 0))
+            .new_link(email, Language::En, LinkKind::Register, None, time(12, 0))
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         Ok(accounts
             .use_link(&token, time(12, 0))
             .await?
@@ -1384,9 +1599,9 @@ mod tests {
         let user = new_user(&accounts, "a@b.fi").await?;
         let now = time(12, 0);
         let login = accounts
-            .new_link("a@b.fi", Language::En, LinkKind::Login, now)
+            .new_link("a@b.fi", Language::En, LinkKind::Login, None, now)
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         accounts.delete_user(user.id).await?;
         assert!(accounts.use_link(&login, now).await?.is_none());
         assert!(accounts.user_by_email("a@b.fi").await?.is_none());
@@ -1395,9 +1610,9 @@ mod tests {
         let user = new_user(&accounts, "c@d.fi").await?;
         let later = now + LINK_INTERVAL;
         let login = accounts
-            .new_link("c@d.fi", Language::En, LinkKind::Login, later)
+            .new_link("c@d.fi", Language::En, LinkKind::Login, None, later)
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         sqlx::query("DELETE FROM users WHERE id = ?")
             .bind(user.id)
             .execute(&accounts.pool)
@@ -1431,9 +1646,9 @@ mod tests {
         let user = new_user(&accounts, "a@b.fi").await?;
         let now = time(12, 0);
         accounts
-            .new_link("stranger@b.fi", Language::En, LinkKind::Register, now)
+            .new_link("stranger@b.fi", Language::En, LinkKind::Register, None, now)
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         accounts.new_session(user.id, now).await?;
         accounts.purge_expired(now + LINK_LIFETIME).await?;
         let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_links")
@@ -1478,9 +1693,9 @@ mod tests {
         assert!(accounts.is_due(user.id, now).await?);
         // They log in between the sweep finding the account and deleting it.
         let token = accounts
-            .new_link("a@b.fi", Language::En, LinkKind::Login, now)
+            .new_link("a@b.fi", Language::En, LinkKind::Login, None, now)
             .await?
-            .ok_or("no link")?;
+            .map_err(|_| "no link")?;
         accounts.use_link(&token, now).await?.ok_or("refused")?;
         assert!(!accounts.delete_unused(user.id, now).await?);
         assert!(accounts.user_by_id(user.id).await?.is_some());
@@ -1581,13 +1796,19 @@ mod tests {
             let accounts = Accounts::new(pool.clone());
             asks.spawn(async move {
                 accounts
-                    .new_link("ann@example.fi", Language::En, LinkKind::Register, now)
+                    .new_link(
+                        "ann@example.fi",
+                        Language::En,
+                        LinkKind::Register,
+                        None,
+                        now,
+                    )
                     .await
             });
         }
         let mut sent = 0;
         while let Some(token) = asks.join_next().await {
-            sent += usize::from(token??.is_some());
+            sent += usize::from(token??.is_ok());
         }
         assert_eq!(sent, 1);
         Ok(())

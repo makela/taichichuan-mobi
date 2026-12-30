@@ -1,4 +1,4 @@
-Päivitetty 20.12.2026
+Päivitetty 31.12.2026
 
 Tämä seloste kertoo, mitä henkilötietoja TaiChiChuan.mobi käsittelee, miksi, ja
 mitkä oikeutesi ovat. Pelkkä etusivu ei kerää henkilötietoja.
@@ -89,8 +89,10 @@ myydä tai käytetä markkinointiin.
   sen tai et enää auta koulun kehittämisessä.
 - Muistutuksia varten tallennetut tiedot säilytetään yhtä kauan kuin tilisi,
   myös kun olet lopettanut ne, jotta vanhojen muistutusten linkit toimivat.
-- Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua ja
-  niiden lähetysajat vuorokauden kuluttua. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
+- Kirjautumislinkit poistetaan käytettyinä tai 30 minuutin kuluttua. Niiden
+  lähetysajat poistetaan vuorokauden kuluttua, samoin rekisteröitymisen
+  verkkoa vastaava koodi, joka rajoittaa väärinkäyttöä eikä kerro
+  IP-osoitetta. Kirjautuminen päättyy 30 päivän kuluttua tai kun kirjaudut ulos.
 - Minulle lähettämäsi sähköpostit poistetaan vuoden kuluessa viimeisestä
   viestistä tai aiemmin, jos pyydät.
 - Palvelimen varmuuskopiot, joilla palvelu palautetaan vikatilanteessa,

@@ -1,4 +1,4 @@
-Updated 20 December 2026
+Updated 31 December 2026
 
 This notice tells what personal data TaiChiChuan.mobi handles, why, and what
 your rights are. The front page alone collects no personal data.
@@ -89,8 +89,9 @@ used for marketing.
   taken off it, or you no longer help to develop the school.
 - What's stored for the reminders is kept as long as your account, also after
   you turn them off, so that the links in old reminders keep working.
-- Login links are removed once used, or after 30 minutes, and the times they
-  were sent after a day. A login ends after 30 days, or when you log out.
+- Login links are removed once used, or after 30 minutes. When they were sent
+  is removed after a day, and so is a code for the network a registration came
+  from, which limits misuse and doesn't tell the IP address. A login ends after 30 days, or when you log out.
 - Emails you send me are deleted within a year of the last message, or sooner
   if you ask.
 - Backups of the server, for recovering from a failure, are kept for up to 3

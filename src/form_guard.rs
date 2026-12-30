@@ -10,6 +10,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use jiff::{SignedDuration, Timestamp};
 use maud::{Markup, html};
 use sha2::Sha256;
+use std::net::IpAddr;
 
 use crate::{Translations, accounts::hex, stripe::decode_hex};
 
@@ -35,9 +36,32 @@ impl FormGuard {
     }
 
     fn mac(&self, seconds: i64) -> Option<Hmac<Sha256>> {
+        self.mac_of(&seconds.to_string())
+    }
+
+    fn mac_of(&self, text: &str) -> Option<Hmac<Sha256>> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).ok()?;
-        mac.update(seconds.to_string().as_bytes());
+        mac.update(text.as_bytes());
         Some(mac)
+    }
+
+    /// The network of the sender's IP `address`, as a code that tells only
+    /// whether two are the same: the key isn't stored, so it can't be turned
+    /// back into the address. What one sender easily has many addresses of
+    /// is one network: an IPv6 /64, an IPv4 /24.
+    pub fn network(&self, address: &str) -> Option<String> {
+        let network = match address.trim().parse::<IpAddr>().ok()?.to_canonical() {
+            IpAddr::V4(address) => {
+                let [a, b, c, _] = address.octets();
+                format!("network {a}.{b}.{c}")
+            }
+            IpAddr::V6(address) => {
+                let [a, b, c, d, ..] = address.segments();
+                format!("network {a:x}:{b:x}:{c:x}:{d:x}")
+            }
+        };
+        let mac = self.mac_of(&network)?;
+        Some(hex(&mac.finalize().into_bytes()))
     }
 
     /// The time now, signed, to put in a form.
@@ -92,6 +116,23 @@ pub fn fields(t: &Translations, stamp: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighbours_are_one_network() -> Result<(), String> {
+        let guard = FormGuard::new()?;
+        let one = guard.network("192.0.2.1");
+        assert!(one.is_some());
+        assert_eq!(one, guard.network("192.0.2.200"));
+        assert_eq!(one, guard.network("::ffff:192.0.2.1"));
+        assert_ne!(one, guard.network("192.0.3.1"));
+        assert_ne!(one, FormGuard::new()?.network("192.0.2.1"), "another key");
+        let six = guard.network("2001:db8:1:2::1");
+        assert_eq!(six, guard.network("2001:db8:1:2:ffff::9"));
+        assert_ne!(six, guard.network("2001:db8:1:3::1"));
+        assert_eq!(guard.network(""), None);
+        assert_eq!(guard.network("unknown"), None);
+        Ok(())
+    }
 
     #[test]
     fn takes_only_its_own_stamps_neither_new_nor_old() -> Result<(), String> {
